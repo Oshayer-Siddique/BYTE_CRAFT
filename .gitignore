@@ -5,3 +5,5 @@ out/
 *.tsbuildinfo
 next-env.d.ts
 /apps/desktop/src-tauri/gen/schemas/
+
+/scripts/__pycache__/
