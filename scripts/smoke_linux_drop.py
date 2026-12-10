@@ -11,6 +11,7 @@ import gi
 import pyatspi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk
 
 
@@ -36,11 +37,8 @@ def document_text():
         if node is None:
             return []
         text = [node.name or ""]
-        if node.getRole() in (pyatspi.ROLE_TEXT, pyatspi.ROLE_PARAGRAPH, pyatspi.ROLE_STATIC):
-            try:
-                text.append(node.queryText().getText(0, -1))
-            except NotImplementedError:
-                pass
+        if "Text" in node.get_interfaces():
+            text.append(node.queryText().getText(0, -1))
         for child in node:
             text.extend(visit(child))
         return text
