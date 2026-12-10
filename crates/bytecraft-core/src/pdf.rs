@@ -2,7 +2,7 @@ use crate::output::StagedOutput;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -10,12 +10,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const CAPTURE_LIMIT: u64 = 4096;
+const DOCUMENT_INSPECTION_LIMIT: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum PdfError {
     Io(io::Error),
     InvalidInput(&'static str),
     Encrypted { input: usize },
+    SignedDocument,
+    InspectionLimit,
     InputFailed { input: usize, source: Box<Self> },
     EngineFailed(ExitStatus),
     InvalidOutput(&'static str),
@@ -35,6 +38,8 @@ impl fmt::Display for PdfError {
             Self::Io(error) => write!(f, "{error}"),
             Self::InvalidInput(message) | Self::InvalidOutput(message) => f.write_str(message),
             Self::Encrypted { input } => write!(f, "input {input} is encrypted"),
+            Self::SignedDocument => f.write_str("compression would invalidate this PDF signature"),
+            Self::InspectionLimit => f.write_str("PDF metadata exceeds the inspection limit"),
             Self::InputFailed { input, source } => write!(f, "input {input}: {source}"),
             Self::EngineFailed(status) => write!(f, "QPDF exited with {status}"),
             Self::Cancelled => f.write_str("PDF operation cancelled"),
@@ -57,6 +62,19 @@ impl std::error::Error for PdfError {
 pub struct PdfResult {
     pub path: PathBuf,
     pub pages: u32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CompressionResult {
+    Compressed {
+        pdf: PdfResult,
+        input_bytes: u64,
+        output_bytes: u64,
+    },
+    NoSavings {
+        input_bytes: u64,
+        candidate_bytes: u64,
+    },
 }
 
 pub struct Qpdf {
@@ -154,6 +172,46 @@ impl Qpdf {
         operation.publish(output, expected_pages)
     }
 
+    /// Recompress PDF structure and compatible lossless streams without
+    /// downsampling or running QPDF's lossy image optimization.
+    pub fn compress_lossless(
+        &self,
+        input: &Path,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<CompressionResult, PdfError> {
+        let operation = self.operation(&cancelled)?;
+        operation.check_active()?;
+        let output = StagedOutput::new(destination)?;
+        let (source, input_bytes) = operation.snapshot_input(input, output.path())?;
+        let (input, pages) = operation.inspect_input(&source, 1)?;
+        operation.reject_signatures(&input)?;
+        operation.expect_success([
+            OsStr::new("--object-streams=generate"),
+            OsStr::new("--recompress-flate"),
+            OsStr::new("--compression-level=9"),
+            input.as_os_str(),
+            output.path().as_os_str(),
+        ])?;
+        operation.validate_pages(output.path(), pages)?;
+
+        let candidate_bytes = fs::metadata(output.path())?.len();
+        operation.check_active()?;
+        if candidate_bytes >= input_bytes {
+            return Ok(CompressionResult::NoSavings {
+                input_bytes,
+                candidate_bytes,
+            });
+        }
+
+        let (path, ()) = output.validate_and_publish(|_| operation.check_active())?;
+        Ok(CompressionResult::Compressed {
+            pdf: PdfResult { path, pages },
+            input_bytes,
+            output_bytes: candidate_bytes,
+        })
+    }
+
     fn operation<'a>(&'a self, cancelled: &'a dyn Fn() -> bool) -> Result<Operation<'a>, PdfError> {
         let deadline = Instant::now()
             .checked_add(self.timeout)
@@ -208,19 +266,83 @@ impl Operation<'_> {
             .ok_or(PdfError::InvalidOutput("could not verify PDF page count"))
     }
 
-    fn publish(&self, output: StagedOutput, expected_pages: u32) -> Result<PdfResult, PdfError> {
-        let (path, pages) = output.validate_and_publish(|path| {
-            self.expect_success([OsStr::new("--check"), path.as_os_str()])?;
-            let pages = self.count_pages(path)?;
-            if pages != expected_pages {
-                return Err(PdfError::InvalidOutput(
-                    "PDF page count differs from the requested result",
-                ));
-            }
+    fn snapshot_input(
+        &self,
+        input: &Path,
+        staging_path: &Path,
+    ) -> Result<(tempfile::TempPath, u64), PdfError> {
+        let input = input.canonicalize()?;
+        if !fs::metadata(&input)?.is_file() {
+            return Err(PdfError::InvalidInput("input must be a regular file"));
+        }
+        let directory = staging_path
+            .parent()
+            .ok_or(PdfError::InvalidOutput("staging directory is missing"))?;
+        let mut snapshot = tempfile::NamedTempFile::new_in(directory)?;
+        let mut file = fs::File::open(input)?;
+        let mut chunk = [0; 64 * 1024];
+        let mut size = 0_u64;
+        loop {
             self.check_active()?;
-            Ok(pages)
-        })?;
-        Ok(PdfResult { path, pages })
+            let read = file.read(&mut chunk)?;
+            if read == 0 {
+                break;
+            }
+            snapshot.write_all(&chunk[..read])?;
+            size += read as u64;
+        }
+        Ok((snapshot.into_temp_path(), size))
+    }
+
+    fn reject_signatures(&self, path: &Path) -> Result<(), PdfError> {
+        let (status, metadata) = self.run_with_limit(
+            [
+                OsStr::new("--json=2"),
+                OsStr::new("--json-key=qpdf"),
+                OsStr::new("--json-stream-data=none"),
+                path.as_os_str(),
+            ],
+            DOCUMENT_INSPECTION_LIMIT + 1,
+        )?;
+        if !status.success() {
+            return Err(PdfError::EngineFailed(status));
+        }
+        if metadata.len() as u64 > DOCUMENT_INSPECTION_LIMIT {
+            return Err(PdfError::InspectionLimit);
+        }
+        let document: serde_json::Value = serde_json::from_slice(&metadata)
+            .map_err(|_| PdfError::InvalidInput("could not inspect PDF signature metadata"))?;
+        let objects = document
+            .get("qpdf")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|entries| entries.get(1))
+            .and_then(serde_json::Value::as_object)
+            .ok_or(PdfError::InvalidInput(
+                "could not inspect PDF signature metadata",
+            ))?;
+        if objects.values().any(has_signature) {
+            return Err(PdfError::SignedDocument);
+        }
+        Ok(())
+    }
+
+    fn validate_pages(&self, path: &Path, expected_pages: u32) -> Result<(), PdfError> {
+        self.expect_success([OsStr::new("--check"), path.as_os_str()])?;
+        if self.count_pages(path)? != expected_pages {
+            return Err(PdfError::InvalidOutput(
+                "PDF page count differs from the requested result",
+            ));
+        }
+        self.check_active()
+    }
+
+    fn publish(&self, output: StagedOutput, expected_pages: u32) -> Result<PdfResult, PdfError> {
+        let (path, ()) =
+            output.validate_and_publish(|path| self.validate_pages(path, expected_pages))?;
+        Ok(PdfResult {
+            path,
+            pages: expected_pages,
+        })
     }
 
     fn check_active(&self) -> Result<(), PdfError> {
@@ -249,6 +371,14 @@ impl Operation<'_> {
         &self,
         args: impl IntoIterator<Item = &'a OsStr>,
     ) -> Result<(ExitStatus, Vec<u8>), PdfError> {
+        self.run_with_limit(args, CAPTURE_LIMIT)
+    }
+
+    fn run_with_limit<'a>(
+        &self,
+        args: impl IntoIterator<Item = &'a OsStr>,
+        limit: u64,
+    ) -> Result<(ExitStatus, Vec<u8>), PdfError> {
         self.check_active()?;
         let mut command = Command::new(&self.qpdf.executable);
         command
@@ -267,7 +397,7 @@ impl Operation<'_> {
             .stdout
             .take()
             .expect("QPDF was spawned with a stdout pipe");
-        let capture = match thread::Builder::new().spawn(move || limited_capture(stdout)) {
+        let capture = match thread::Builder::new().spawn(move || limited_capture(stdout, limit)) {
             Ok(capture) => capture,
             Err(error) => {
                 let _ = child.kill();
@@ -301,11 +431,24 @@ impl Operation<'_> {
     }
 }
 
-fn limited_capture(mut stdout: impl Read) -> io::Result<Vec<u8>> {
+fn limited_capture(mut stdout: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     let mut captured = Vec::new();
-    (&mut stdout)
-        .take(CAPTURE_LIMIT)
-        .read_to_end(&mut captured)?;
+    (&mut stdout).take(limit).read_to_end(&mut captured)?;
     io::copy(&mut stdout, &mut io::sink())?;
     Ok(captured)
+}
+
+fn has_signature(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(dictionary) => {
+            dictionary.contains_key("/ByteRange")
+                || matches!(
+                    dictionary.get("/Type").and_then(serde_json::Value::as_str),
+                    Some("/Sig" | "/DocTimeStamp")
+                )
+                || dictionary.values().any(has_signature)
+        }
+        serde_json::Value::Array(entries) => entries.iter().any(has_signature),
+        _ => false,
+    }
 }

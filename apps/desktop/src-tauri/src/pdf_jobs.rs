@@ -1,6 +1,6 @@
 use bytecraft_core::{
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
-    pdf::{PdfError, PdfResult, Qpdf},
+    pdf::{CompressionResult, PdfError, PdfResult, Qpdf},
     tools,
 };
 use serde::{Deserialize, Serialize};
@@ -54,28 +54,35 @@ impl Drop for Interaction<'_> {
 pub enum PdfAction {
     Merge { order: Vec<usize> },
     Extract { ranges: String },
+    Compress,
 }
 
 enum Operation {
     Merge,
     Extract(Vec<RangeInclusive<u32>>),
+    Compress,
 }
 
 #[derive(Serialize)]
-pub struct ResultSummary {
-    path: String,
-    pages: u32,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ResultSummary {
+    Saved {
+        path: String,
+        pages: u32,
+        saved_bytes: Option<u64>,
+    },
+    NoSavings,
 }
 
-impl From<PdfResult> for ResultSummary {
-    fn from(result: PdfResult) -> Self {
-        Self {
+impl ResultSummary {
+    fn saved(result: PdfResult, saved_bytes: Option<u64>) -> Self {
+        Self::Saved {
             path: result.path.to_string_lossy().into_owned(),
             pages: result.pages,
+            saved_bytes,
         }
     }
 }
-
 #[tauri::command]
 pub async fn pick_pdfs(app: AppHandle) -> Result<Option<Vec<String>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -133,6 +140,17 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     "extracted.pdf",
                 )
             }
+            PdfAction::Compress => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to compress.".to_owned());
+                }
+                (
+                    "pdf.compress",
+                    selection,
+                    Operation::Compress,
+                    "compressed.pdf",
+                )
+            }
         };
         let executable = std::env::var_os("BYTECRAFT_QPDF")
             .map(PathBuf::from)
@@ -183,15 +201,31 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         };
         let cancelled = || started.cancellation.is_requested();
         let result = match operation {
-            Operation::Merge => {
-                engine.merge(&started.request.inputs, &started.request.output, cancelled)
-            }
-            Operation::Extract(ranges) => engine.extract_pages(
-                &started.request.inputs[0],
-                &ranges,
-                &started.request.output,
-                cancelled,
-            ),
+            Operation::Merge => engine
+                .merge(&started.request.inputs, &started.request.output, cancelled)
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::Extract(ranges) => engine
+                .extract_pages(
+                    &started.request.inputs[0],
+                    &ranges,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::Compress => engine
+                .compress_lossless(
+                    &started.request.inputs[0],
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|result| match result {
+                    CompressionResult::Compressed {
+                        pdf,
+                        input_bytes,
+                        output_bytes,
+                    } => ResultSummary::saved(pdf, Some(input_bytes - output_bytes)),
+                    CompressionResult::NoSavings { .. } => ResultSummary::NoSavings,
+                }),
         };
         let outcome = match &result {
             Ok(_) => JobOutcome::Succeeded,
@@ -204,9 +238,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             .finish(started.id, outcome)
             .map_err(|error| format!("Could not finish PDF job: {error:?}"))?;
         state.1 = None;
-        result
-            .map(|pdf| Some(pdf.into()))
-            .map_err(|error| error.to_string())
+        result.map(Some).map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?
