@@ -3,6 +3,8 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import PdfReader from "./pdf-reader";
+import { usePdfPreview } from "./pdf-preview";
 import ResultPanel, { formatBytes, type PdfResult, type SourceFile } from "./pdf-result";
 import ToolSearch from "./tool-search";
 import PdfEditor, { type PdfAction } from "./pdf-editor";
@@ -43,6 +45,9 @@ export default function Home() {
   const [menu, setMenu] = useState(false);
   const [dragging, setDragging] = useState(false);
   const interaction = useRef(false);
+  const [reader, setReader] = useState(false);
+  const [thumbnails, setThumbnails] = useState(false);
+  const preview = usePdfPreview(reader || thumbnails, selectionVersion);
   const title = useRef<HTMLHeadingElement>(null);
   const busy = activity !== "idle";
   const compatible = tools.filter((item) => !files.length || acceptsFiles(item.id, files.length));
@@ -77,6 +82,8 @@ export default function Home() {
   }
 
   function navigate(next: StudioTool | null, filter: Filter = group) {
+    setReader(false);
+    setThumbnails(false);
     setTool(next);
     setGroup(filter);
     setMenu(false);
@@ -98,6 +105,8 @@ export default function Home() {
         ? await invoke<void>(source).then(() => [])
         : await invoke<SourceFile[] | null>(source);
       if (selection) {
+        setReader(false);
+        setThumbnails(false);
         setFiles(selection);
         setOrder(selection.map((_, index) => index));
         setSelectionVersion((version) => version + 1);
@@ -165,7 +174,7 @@ export default function Home() {
       {select}{!desktop && <small>File access requires the desktop app.</small>}
     </div><PaperStack />
   </section> : <section className="source-panel" aria-label="Selected PDFs">
-    <div className="section-line"><h2>Source {files.length === 1 ? "file" : "files"} <span className="count">{files.length}</span></h2><div className="source-controls"><button className="clear-files" disabled={busy} onClick={() => selectFiles("clear_pdf_selection")}>Clear</button>{select}</div></div>
+    <div className="section-line"><h2>Source {files.length === 1 ? "file" : "files"} <span className="count">{files.length}</span></h2><div className="source-controls">{files.length === 1 && <button className="secondary" disabled={busy} onClick={() => setReader(true)}><Icon name="file" size={15} />Preview PDF</button>}<button className="clear-files" disabled={busy} onClick={() => selectFiles("clear_pdf_selection")}>Clear</button>{select}</div></div>
     <ol className="source-list">{order.map((file, position) => <li key={file}><Icon name="file" size={19} /><span className="filename" title={files[file].name}>{files[file].name}</span><span className="source-size">{formatBytes(files[file].bytes)}</span>
       {order.length > 1 && <div className="file-actions">
         <button className="icon-button" disabled={busy || position === 0} onClick={() => move(position, -1)} aria-label={`Move ${files[file].name} up`}><Icon name="up" size={16} /></button>
@@ -175,6 +184,7 @@ export default function Home() {
 
   return <div className="studio-shell">
     {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop to open PDFs</strong>{files.length > 0 && <span>Replace the current selection</span>}</div></div>}
+    {reader && files.length === 1 && <PdfReader name={files[0].name} preview={preview} onClose={() => setReader(false)} />}
     <a className="skip-link" href="#content">Skip to workspace</a>
     <aside className={`rail ${menu ? "expanded" : ""}`}>
       <div className="brand-line"><Brand /><button className="menu-toggle icon-button" aria-expanded={menu} aria-controls="studio-nav" aria-label="Workspace navigation" onClick={() => setMenu(!menu)}><Icon name={menu ? "close" : "menu"} /></button></div>
@@ -188,7 +198,7 @@ export default function Home() {
       <div className="rail-foot"><Icon name="shield" size={17} /><span>Local processing</span></div>
     </aside>
     <main id="content" className="workspace">
-      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>PDF Studio</b></div><div className="top-actions"><ToolSearch items={compatible} disabled={busy} onChoose={(item) => navigate(item, null)} /><span className="local-indicator"><i />On device</span></div></header>
+      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>PDF Studio</b></div><div className="top-actions"><ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} /><span className="local-indicator"><i />On device</span></div></header>
       <div className="desk">
         {tool && <button className="back" disabled={busy} onClick={() => navigate(null)}><Icon name="back" size={16} />Back to tools</button>}
         <header className="page-heading"><div className="title-line"><h1 tabIndex={-1} ref={title}>{tool?.name ?? group ?? "PDF Studio"}</h1>{tool && <FavoriteButton item={tool} saved={favorites.includes(tool.id)} toggle={() => toggleFavorite(tool.id)} />}</div><p>{tool?.description ?? (group === "Favorites" ? "Your saved tools, ready to use." : group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>
@@ -198,7 +208,7 @@ export default function Home() {
         {running && <button className="secondary" disabled={cancelling} onClick={cancel}>Cancel job</button>}
         {error && <p className="error-box" role="alert">{error}</p>}
         {tool ? files.length > 0 && (acceptsFiles(tool.id, files.length)
-          ? <PdfEditor key={`${tool.id}-${selectionVersion}`} id={tool.id} order={order} busy={busy} run={processPdf} />
+          ? <PdfEditor key={`${tool.id}-${selectionVersion}`} id={tool.id} order={order} busy={busy} run={processPdf} preview={preview} showThumbnails={thumbnails} setShowThumbnails={setThumbnails} />
           : <p className="setting-note">{selectionHint(tool.id)}</p>)
           : <section className="library" aria-label="Tool library">
             <div className="section-line"><h2>{files.length ? "Compatible tools" : "Tool library"} <span className="count">{visible.length}</span></h2></div>

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { ToolId } from "./studio-tools";
 import { Icon } from "./studio-icon";
+import type { Preview } from "./pdf-preview";
 import PdfThumbnails from "./pdf-thumbnails";
 
 const PAPER_SIZES = {
@@ -33,15 +34,17 @@ type Props = {
   id: ToolId;
   order: number[];
   busy: boolean;
+  preview: Preview;
+  showThumbnails: boolean;
+  setShowThumbnails: (open: boolean) => void;
   run: (action: PdfAction) => void;
 };
 
-export default function PdfEditor({ id, order, busy, run }: Props) {
+export default function PdfEditor({ id, order, busy, run, preview, showThumbnails, setShowThumbnails }: Props) {
   const [ranges, setRanges] = useState("");
   const [mode, setMode] = useState<"default" | "range">("default");
   const [after, setAfter] = useState("0");
   const [rotation, setRotation] = useState(90);
-  const [showThumbnails, setShowThumbnails] = useState(false);
   const [paper, setPaper] = useState<PaperSize>("A4");
   const [landscape, setLandscape] = useState(false);
   const [width, setWidth] = useState("");
@@ -138,6 +141,6 @@ export default function PdfEditor({ id, order, busy, run }: Props) {
         {id === "reorder" && <button className="secondary" type="button" disabled={busy} onClick={() => setShowThumbnails(true)}>Show thumbnails</button>}
       </div>}
     </form>
-    {id === "reorder" && showThumbnails && <PdfThumbnails busy={busy} onClose={() => setShowThumbnails(false)} onSave={(pages) => run({ kind: "reorder", order: pages.join(", ") })} />}
+    {id === "reorder" && showThumbnails && <PdfThumbnails preview={preview} busy={busy} onClose={() => setShowThumbnails(false)} onSave={(pages) => run({ kind: "reorder", order: pages.join(", ") })} />}
   </section>;
 }

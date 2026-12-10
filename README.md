@@ -42,7 +42,7 @@ The test launches its own ByteCraft window and a temporary WebView2 profile, dri
 
 For Split PDF, choose one PDF and either enter the number of pages per output file or enter explicit ranges. Choose the parent folder when prompted. ByteCraft publishes all parts together in a new `<source-name>-split` folder after validation. An existing folder with that name is preserved.
 
-Choose one PDF to remove a set of pages, reorder the document by entering every page number once, or rotate selected pages or the whole document clockwise. The page editor writes a new PDF and blocks edits when it detects signature metadata. Reorder by entering page numbers or by dragging thumbnails. The optional preview works locally with PDFs up to 32 MiB and 1,000 pages. Explicit page-number ordering remains available for larger documents.
+Choose one PDF to remove a set of pages, reorder the document by entering every page number once, or rotate selected pages or the whole document clockwise. The page editor writes a new PDF and blocks edits when it detects signature metadata. Reorder by entering page numbers or by dragging thumbnails. Choose **Preview PDF** to inspect a single document with a thumbnail strip, direct page entry, fit-to-page, and zoom. Arrow keys turn pages and Escape closes the reader. Previews work locally with PDFs up to 32 MiB and 1,000 pages. Explicit page-number ordering remains available for larger documents.
 
 To duplicate pages, choose one PDF, enter the source ranges and an insertion position, and select **Duplicate selected pages**. To insert pages from another PDF, choose two PDFs and place the base document first. Enter source ranges or leave them blank to take all pages from the second PDF. Position 0 inserts before the first page.
 

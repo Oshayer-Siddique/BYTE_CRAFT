@@ -293,7 +293,7 @@ pub async fn preview_pdf(app: AppHandle) -> Result<tauri::ipc::Response, String>
         };
 
         let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
-        let too_large = "Thumbnail preview supports PDFs up to 32 MiB. You can still reorder by page number.";
+        let too_large = "Preview supports PDFs up to 32 MiB. You can still use the editing tools.";
         if !metadata.is_file() {
             return Err("Select a regular file to preview.".to_owned());
         }

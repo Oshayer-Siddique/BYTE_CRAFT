@@ -257,6 +257,20 @@ try {
   assert(secondMarker >= 0 && firstMarker > secondMarker, "The GUI-selected merge order was not preserved.");
 
   await changeFiles(merged);
+  await click("Preview PDF");
+  const pageCanvas = '.reader-area canvas:not([hidden])';
+  await poll(() => evaluate(`document.querySelector(${JSON.stringify(pageCanvas)})?.getAttribute("aria-label") === "Preview of page 1"`), "The first full page did not render.");
+  await click("Next page", true);
+  await poll(() => evaluate(`document.querySelector(${JSON.stringify(pageCanvas)})?.getAttribute("aria-label") === "Preview of page 2"`), "Page navigation failed.");
+  const widthBeforeZoom = await evaluate(`document.querySelector(${JSON.stringify(pageCanvas)}).getBoundingClientRect().width`);
+  await evaluate(`(() => {
+    const zoom = document.querySelector(".reader-zoom select");
+    zoom.value = "2";
+    zoom.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await poll(() => evaluate(`document.querySelector(${JSON.stringify(pageCanvas)})?.getBoundingClientRect().width > ${widthBeforeZoom * 1.8}`), "Preview zoom did not enlarge the page.");
+  await key("Escape", "Escape", 27);
+  await poll(() => evaluate('!document.querySelector(".reader[open]")'), "Escape did not close the reader.");
   await openTool("Split PDF");
   await click("Split PDF");
   await nativeDialog(app.pid);

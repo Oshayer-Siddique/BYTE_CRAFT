@@ -204,3 +204,29 @@ kbd { display: inline-block; border: 1px solid #cdd0da; border-radius: 3px; padd
 .result-destination { padding-top: 10px; border-top: 1px solid #d7e1db; }
 .result-destination p { font-size: 13px; overflow-wrap: anywhere; user-select: all; }
 .result-panel .secondary { margin-top: 12px; }
+.reader { position: fixed; inset: 0; margin: auto; width: min(1060px, 94vw); height: min(840px, 91vh); max-height: none; max-width: none; padding: 0; border: 1px solid #aaaebe; border-radius: 9px; color: #242735; background: #fff; box-shadow: 0 12px 60px #18213c38; }
+.reader[open] { display: flex; flex-direction: column; }
+.reader::backdrop { background: #10162973; }
+.reader-title, .reader-tools { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); padding: 8px 15px; }
+.reader-title h2 { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-title .icon-button { margin-left: auto; }
+.reader-tools { gap: 4px; font-size: 12px; }
+.reader-tools form, .reader-tools label { display: flex; align-items: center; gap: 7px; }
+.reader-tools input, .reader-tools select { border: 1px solid #bdc3d0; background: white; border-radius: 4px; padding: 3px 6px; min-height: 28px; }
+.reader-tools input { width: 4.5em; }
+.reader-zoom { margin-left: auto; }
+.reader-body { display: flex; flex: 1; min-height: 0; }
+.filmstrip { width: 98px; flex-shrink: 0; overflow: auto; padding: 8px; border-right: 1px solid var(--line); background: #f8f9fb; }
+.filmstrip button { display: grid; justify-items: center; gap: 3px; width: 100%; border-radius: 4px; border: 1px solid transparent; padding: 5px; margin-bottom: 3px; font-size: 11px; }
+.filmstrip button[aria-current] { border-color: #788bd5; background: #e8edfc; color: #34448e; }
+.mini-sheet { height: 85px; width: 100%; display: grid; place-items: center; }
+.mini-sheet canvas, .reader-sheet canvas { background: #fff; box-shadow: 0 1px 5px #20283833; max-width: none; }
+.reader-area { flex: 1; min-width: 0; overflow: auto; scrollbar-gutter: stable; background: #e7e9ee; }
+.reader-sheet { display: grid; place-items: center; padding: 16px; min-width: 100%; min-height: 100%; width: max-content; }
+.reader-sheet p, .reader-sheet .thumb-placeholder { padding: 14px; }
+@media (max-width: 660px) {
+  .reader { width: 98vw; height: 95vh; }
+  .filmstrip { display: none; }
+  .source-controls { flex-wrap: wrap; }
+  .reader-tools { padding-inline: 6px; }
+}
