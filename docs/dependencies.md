@@ -1,0 +1,19 @@
+# ByteCraft dependency and capability matrix
+
+Installation observations are from the [environment report](environment-report.md). Proposed runtimes require version pins, platform capability probes, provenance and redistribution review before packaging.
+
+| Dependency | Observed | Purpose and strategy | Release review |
+| --- | --- | --- | --- |
+| Rust and Cargo | Absent | Install with user-level rustup and pin a supported stable toolchain | Development only |
+| Node and npm | 24.22.3 and 11.19.1 | Use existing user toolchain and commit npm lockfile | Development only |
+| Tauri WebKitGTK and related headers | pkg-config absent, headers unverified | Install documented Ubuntu prerequisites, verify native Linux and Windows WebView2 | Runtime webview requirements by OS |
+| QPDF and Zopfli | QPDF absent, Zopfli build support unverified | Pin and probe QPDF sidecar, optional Zopfli build for benchmarks | Review binary and linked codec notices |
+| PDFium and PDF.js | Unverified | Pin candidate native PDFium build and evaluate PDF.js for preview | Review native third-party notices and web asset licenses |
+| FFmpeg and FFprobe | Absent | Probe actual supported codecs, containers and encoders in pinned build | Audit configure flags, GPL components, source obligations and codec patent exposure |
+| LibreOffice | Absent | Isolated headless profiles, verify system or controlled distribution strategy | Audit exact distribution and filters bundled |
+| Pandoc | Absent | Pinned adapter for verified text and markup routes | Review GPL obligations and dependencies before redistribution |
+| libarchive and 7-Zip | 7z/7zz absent, libarchive unverified | Evaluate against selected archive features and extraction limits | Review 7-Zip components and RAR restrictions before any RAR support |
+| Image codecs | WebP and HEIF runtime libraries present, development support unverified, AVIF unverified | Prefer tested Rust codecs, add native dependencies for verified routes | Audit each codec and linked backend separately |
+| JBIG2 and JPEG 2000 | Unverified | Candidate benchmark dependencies only | Verify exact codec build, licensing and Windows/Linux reader compatibility |
+
+Use the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), [QPDF manual](https://qpdf.readthedocs.io/en/stable/cli.html), and [FFmpeg legal guidance](https://ffmpeg.org/legal.html). Record each shipped binary version, build flags, provenance, license text, and notices in the release licensing record. System detection is a development aid until the installer and capability tests establish an end-user route.

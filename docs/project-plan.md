@@ -1,0 +1,36 @@
+# ByteCraft v0.1 project plan
+
+ByteCraft is a local-first desktop application for Windows and Linux. Users drop files into the app, choose a compatible operation, see progress, and save verified output locally. The frozen release scope is 70 tools, including 32 PDF tools. The application runs on the CPU and requires no runtime AI or user account.
+
+## Starting point and decisions
+
+- The master spec is the product authority. This plan and AGENTS.md are the durable project record in Git.
+- `main` is the local integration baseline. `BYCR-1` contains environment discovery and architecture planning. Each new feature gets the next unused `BYCR-<number>` branch, one branch per feature. Sprint-day numbers are independent of feature numbers.
+- Start implementation after the owner reviews the architecture and dependency proposals. Keep version and redistribution choices provisional until checked against actual binaries.
+- Use the configured Git author identity. Set the upstream only when the intended GitHub repository and authentication are available.
+
+## Architecture and setup
+
+See [architecture](architecture.md), [environment report](environment-report.md), and [dependency matrix](dependencies.md). Provision Rust with rustup, keep Node under the existing user-level setup, use npm with a lockfile, and install the verified Tauri Linux build prerequisites. Pin the Rust toolchain, frontend dependencies, and runtime sidecar versions as implementation begins. Set up native Windows and Linux CI alongside the first working desktop shell.
+
+## PDF compression strategy
+
+1. Inspect object and image streams. Track their size, encoding, bit depth, color space, transparency, and reuse. Prioritize streams with the greatest potential savings. Preserve text, vectors, links, annotations, forms, and the existing image resolution in lossless mode.
+2. Use QPDF and standard DEFLATE for structure. Evaluate Zopfli for a bounded maximum-lossless preset. Deduplicate byte-identical resources only when their interpretation and dependencies match.
+3. Compare the existing stream with format-appropriate candidates. For 1-bit images compare CCITT Group 4 and lossless JBIG2. For flat-color raster assets try reversible predictors plus DEFLATE. For suitable color or grayscale images evaluate lossless JPEG 2000 with exact sample and rendering checks. Preserve existing JPEG streams in the baseline.
+4. For Balanced and Strong presets, permit JPEG or JPEG 2000 recompression of selected raster images within the chosen quality and resolution limits. Preserve text and vector objects. Exclude lossy JBIG2 symbol substitution. Keep compatibility limits explicit.
+5. For Target Size, first try lossless choices. If the user permits loss, search a bounded set of image quality settings and then permitted resolutions. Encode every candidate from the source. Evaluate actual file sizes because codec settings and size are not strictly monotonic. Return the highest-quality verified result found within the target, or the smallest verified result respecting the quality floor with its size shortfall.
+6. Reparse each final candidate, inspect document invariants, and verify changed lossless image samples and representative page rendering. Detect signed PDFs before rewriting and require an explicit choice to produce a copy whose original signature cannot be preserved. Publish only after validation. If no valid candidate saves space, report that result and retain the original.
+7. Benchmark structural DEFLATE against Zopfli first. Benchmark image encoders separately on text-heavy documents, repeated assets, bitonal scans, color scans, and already optimized files. Record bytes saved, wall time, peak memory, validation results, and reader compatibility. Use the results to decide which optional encoders ship.
+
+## Delivery milestones
+
+| Milestone | Evidence required |
+| --- | --- |
+| Architecture review | Environment facts, exact tool catalog, dependency and licensing risks, security and testing plans |
+| Foundation | Static desktop shell, typed bridge, safe output path, bounded job lifecycle, Linux and Windows CI |
+| PDF workflow | Real PDF fixtures through drag-and-drop, organization, compression, validation, and result inspection |
+| Remaining studios | Native engine capabilities verified against installed and packaged builds |
+| Beta | All 70 tools meet the spec definition of done and native packages install and run on both platforms |
+
+See the [28-day roadmap](roadmap.md), [tool catalog](tool-catalog.md), [security plan](security.md), and [testing plan](testing.md). If schedule pressure grows, reduce optional format breadth before reducing data safety or verification.
