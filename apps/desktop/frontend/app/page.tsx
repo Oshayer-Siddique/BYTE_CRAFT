@@ -3,6 +3,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import ResultPanel, { formatBytes, type PdfResult, type SourceFile } from "./pdf-result";
 import ToolSearch from "./tool-search";
 import PdfEditor, { type PdfAction } from "./pdf-editor";
 import { Brand, Icon, groupIcon } from "./studio-icon";
@@ -18,11 +19,6 @@ function FavoriteButton({ item, saved, toggle }: { item: StudioTool; saved: bool
   </button>;
 }
 
-type PdfResult =
-  | { kind: "saved"; path: string; pages: number; saved_bytes: number | null }
-  | { kind: "split"; path: string; parts: number }
-  | { kind: "no_savings" };
-
 function PaperStack() {
   return <div className="paper-art" aria-hidden="true"><i className="register top" /><i className="register bottom" />
     <div className="paper-stack"><div className="sheet sheet-back" /><div className="sheet sheet-mid" />
@@ -36,7 +32,7 @@ export default function Home() {
   const [activity, setActivity] = useState<"idle" | "selecting" | "processing">("idle");
   const [running, setRunning] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const [files, setFiles] = useState<string[]>([]);
+  const [files, setFiles] = useState<SourceFile[]>([]);
   const [selectionVersion, setSelectionVersion] = useState(0);
   const [order, setOrder] = useState<number[]>([]);
   const [result, setResult] = useState<PdfResult | null>(null);
@@ -92,7 +88,7 @@ export default function Home() {
     });
   }
 
-  async function selectFiles(source: "pick_pdfs" | "take_pdf_drop" | "clear_pdf_selection") {
+  async function selectFiles(source: "pick_pdfs" | "take_pdf_drop" | "clear_pdf_selection" | "select_saved_pdf") {
     if (interaction.current) return;
     interaction.current = true;
     setActivity("selecting");
@@ -100,13 +96,14 @@ export default function Home() {
     try {
       const selection = source === "clear_pdf_selection"
         ? await invoke<void>(source).then(() => [])
-        : await invoke<string[] | null>(source);
+        : await invoke<SourceFile[] | null>(source);
       if (selection) {
         setFiles(selection);
         setOrder(selection.map((_, index) => index));
         setSelectionVersion((version) => version + 1);
         setResult(null);
-        if (!tool) setGroup(null);
+        if (source === "select_saved_pdf") navigate(null, null);
+        else if (!tool) setGroup(null);
       }
     } catch (error) {
       setError(String(error));
@@ -159,7 +156,7 @@ export default function Home() {
 
   const status = activity === "selecting" ? "Choose PDF files."
     : activity === "processing" ? cancelling ? "Cancelling PDF job…" : running ? "Processing PDF…" : "Choose an output location."
-    : result?.kind === "no_savings" ? "This PDF is already optimized. No smaller copy was produced."
+    : result?.kind === "no_savings" ? "No smaller copy was produced by lossless compression."
     : result?.kind === "split" ? `Saved ${result.parts} PDF ${result.parts === 1 ? "file" : "files"}.`
     : result?.kind === "saved" ? `Saved ${result.pages} ${result.pages === 1 ? "page" : "pages"}.` : "";
   const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles("pick_pdfs")}><Icon name="folder" size={17} />{files.length ? "Change files" : "Choose PDFs"}</button>;
@@ -169,10 +166,10 @@ export default function Home() {
     </div><PaperStack />
   </section> : <section className="source-panel" aria-label="Selected PDFs">
     <div className="section-line"><h2>Source {files.length === 1 ? "file" : "files"} <span className="count">{files.length}</span></h2><div className="source-controls"><button className="clear-files" disabled={busy} onClick={() => selectFiles("clear_pdf_selection")}>Clear</button>{select}</div></div>
-    <ol className="source-list">{order.map((file, position) => <li key={file}><Icon name="file" size={19} /><span className="filename" title={files[file]}>{files[file]}</span>
+    <ol className="source-list">{order.map((file, position) => <li key={file}><Icon name="file" size={19} /><span className="filename" title={files[file].name}>{files[file].name}</span><span className="source-size">{formatBytes(files[file].bytes)}</span>
       {order.length > 1 && <div className="file-actions">
-        <button className="icon-button" disabled={busy || position === 0} onClick={() => move(position, -1)} aria-label={`Move ${files[file]} up`}><Icon name="up" size={16} /></button>
-        <button className="icon-button" disabled={busy || position === order.length - 1} onClick={() => move(position, 1)} aria-label={`Move ${files[file]} down`}><Icon name="down" size={16} /></button>
+        <button className="icon-button" disabled={busy || position === 0} onClick={() => move(position, -1)} aria-label={`Move ${files[file].name} up`}><Icon name="up" size={16} /></button>
+        <button className="icon-button" disabled={busy || position === order.length - 1} onClick={() => move(position, 1)} aria-label={`Move ${files[file].name} down`}><Icon name="down" size={16} /></button>
       </div>}</li>)}</ol>
   </section>;
 
@@ -196,10 +193,8 @@ export default function Home() {
         {tool && <button className="back" disabled={busy} onClick={() => navigate(null)}><Icon name="back" size={16} />Back to tools</button>}
         <header className="page-heading"><div className="title-line"><h1 tabIndex={-1} ref={title}>{tool?.name ?? group ?? "PDF Studio"}</h1>{tool && <FavoriteButton item={tool} saved={favorites.includes(tool.id)} toggle={() => toggleFavorite(tool.id)} />}</div><p>{tool?.description ?? (group === "Favorites" ? "Your saved tools, ready to use." : group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>
         {(tool || !group || files.length > 0) && intake}
-        <div className="feedback" role="status" aria-live="polite">{status && <div className={result ? "result-box" : "progress-box"}>{result && <Icon name="check" size={18} />}<div><strong>{status}</strong>
-          {result && result.kind !== "no_savings" && <p className="output-path">{result.path}</p>}
-          {result?.kind === "saved" && result.saved_bytes !== null && <p>Reduced by {result.saved_bytes.toLocaleString()} bytes.</p>}
-        </div></div>}</div>
+        <div className="feedback" role="status" aria-live="polite">{status && <div className={result ? "completion-status" : "progress-box"}>{status}</div>}</div>
+        {result && <ResultPanel result={result} selectedBytes={files.reduce((total, file) => total + file.bytes, 0)} busy={busy} onUse={() => selectFiles("select_saved_pdf")} />}
         {running && <button className="secondary" disabled={cancelling} onClick={cancel}>Cancel job</button>}
         {error && <p className="error-box" role="alert">{error}</p>}
         {tool ? files.length > 0 && (acceptsFiles(tool.id, files.length)

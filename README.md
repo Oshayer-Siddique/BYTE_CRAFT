@@ -26,6 +26,8 @@ The example preserves source files and validates the resulting page count. Encry
 
 To try merge and extraction in the desktop workspace, set `BYTECRAFT_QPDF` to the absolute path of a trusted QPDF executable before running `npm run tauri -- dev`. On WSL, a user-local QPDF build may also require its library directory in `LD_LIBRARY_PATH`. Choose multiple PDFs to merge in the displayed order or one PDF to extract page ranges.
 
+After a job, the results panel shows the local output path and file size. Compression also reports the original size and percentage saved. Choose **Use saved PDF** to run another operation on that output.
+
 The desktop workspace also supports lossless structural PDF compression. It preserves image quality, rejects encrypted PDFs and PDFs with signature markers, and saves a new file only when the result is smaller.
 
 ## Verify the Windows PDF workspace

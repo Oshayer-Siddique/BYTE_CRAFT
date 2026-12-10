@@ -38,8 +38,10 @@ fn splits_real_pdfs_and_publishes_only_complete_results() -> Result<(), Box<dyn 
         assert_eq!(result.parts, expected.len());
         assert_eq!(result.directory, destination.canonicalize()?);
         assert_eq!(destination.read_dir()?.count(), expected.len());
+        let mut total_bytes = 0;
         for (index, pages) in expected.iter().enumerate() {
             let part = destination.join(format!("part-{:03}.pdf", index + 1));
+            total_bytes += fs::metadata(&part)?.len();
             let count = Command::new(&executable)
                 .arg("--show-npages")
                 .arg(part)
@@ -50,6 +52,7 @@ fn splits_real_pdfs_and_publishes_only_complete_results() -> Result<(), Box<dyn 
                 *pages
             );
         }
+        assert_eq!(result.output_bytes, total_bytes);
         assert!(matches!(
             qpdf.split(&source, mode, &destination, || false),
             Err(PdfError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists

@@ -25,6 +25,7 @@ use tauri_plugin_dialog::DialogExt;
 
 pub struct PdfJobs {
     selection: Mutex<Vec<PathBuf>>,
+    last_saved_pdf: Mutex<Option<PathBuf>>,
     dropped: Mutex<Option<Result<Vec<PathBuf>, String>>>,
     queue: Mutex<(JobQueue, Option<JobId>)>,
     interaction: AtomicBool,
@@ -35,6 +36,7 @@ impl Default for PdfJobs {
         Self {
             selection: Mutex::default(),
             dropped: Mutex::default(),
+            last_saved_pdf: Mutex::default(),
             queue: Mutex::new((JobQueue::new(NonZeroUsize::MIN, NonZeroUsize::MIN), None)),
             interaction: AtomicBool::new(false),
         }
@@ -120,31 +122,42 @@ enum Operation {
 }
 
 #[derive(Serialize)]
+pub struct SourceFile {
+    name: String,
+    bytes: u64,
+}
+
+#[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResultSummary {
     Saved {
         path: String,
         pages: u32,
-        saved_bytes: Option<u64>,
+        output_bytes: u64,
+        compressed_from: Option<u64>,
     },
-    NoSavings,
+    NoSavings {
+        input_bytes: u64,
+    },
     Split {
         path: String,
         parts: usize,
+        output_bytes: u64,
     },
 }
 
 impl ResultSummary {
-    fn saved(result: PdfResult, saved_bytes: Option<u64>) -> Self {
+    fn saved(result: PdfResult, compressed_from: Option<u64>) -> Self {
         Self::Saved {
             path: result.path.to_string_lossy().into_owned(),
             pages: result.pages,
-            saved_bytes,
+            output_bytes: result.output_bytes,
+            compressed_from,
         }
     }
 }
 #[tauri::command]
-pub async fn pick_pdfs(app: AppHandle) -> Result<Option<Vec<String>>, String> {
+pub async fn pick_pdfs(app: AppHandle) -> Result<Option<Vec<SourceFile>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&jobs.interaction)?;
@@ -166,7 +179,7 @@ pub async fn pick_pdfs(app: AppHandle) -> Result<Option<Vec<String>>, String> {
     .map_err(|error| error.to_string())?
 }
 
-fn replace_selection(jobs: &PdfJobs, paths: Vec<PathBuf>) -> Result<Vec<String>, String> {
+fn replace_selection(jobs: &PdfJobs, paths: Vec<PathBuf>) -> Result<Vec<SourceFile>, String> {
     let mut names = Vec::with_capacity(paths.len());
     for path in &paths {
         let name = path
@@ -182,8 +195,12 @@ fn replace_selection(jobs: &PdfJobs, paths: Vec<PathBuf>) -> Result<Vec<String>,
         if detection.format != Some(FileFormat::Pdf) {
             return Err(format!("{name} is not a recognized PDF."));
         }
-        names.push(name.into_owned());
+        names.push(SourceFile {
+            name: name.into_owned(),
+            bytes: metadata.len(),
+        });
     }
+    *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
     *jobs.selection.lock().map_err(lock_error)? = paths;
     Ok(names)
 }
@@ -217,7 +234,7 @@ pub fn file_drop(window: &Window, event: &WindowEvent) {
 }
 
 #[tauri::command]
-pub async fn take_pdf_drop(app: AppHandle) -> Result<Option<Vec<String>>, String> {
+pub async fn take_pdf_drop(app: AppHandle) -> Result<Option<Vec<SourceFile>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&jobs.interaction)?;
@@ -238,8 +255,26 @@ pub async fn take_pdf_drop(app: AppHandle) -> Result<Option<Vec<String>>, String
 #[tauri::command]
 pub fn clear_pdf_selection(jobs: State<'_, PdfJobs>) -> Result<(), String> {
     let _interaction = Interaction::acquire(&jobs.interaction)?;
+    *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
     jobs.selection.lock().map_err(lock_error)?.clear();
     Ok(())
+}
+
+#[tauri::command]
+pub async fn select_saved_pdf(app: AppHandle) -> Result<Vec<SourceFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let path = jobs
+            .last_saved_pdf
+            .lock()
+            .map_err(lock_error)?
+            .clone()
+            .ok_or_else(|| "There is no saved PDF to use.".to_owned())?;
+        replace_selection(&jobs, vec![path])
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -284,6 +319,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&jobs.interaction)?;
+        *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
         let selection = jobs.selection.lock().map_err(lock_error)?.clone();
         let (tool, inputs, operation, output_name) = match action {
             PdfAction::Merge { order } => (
@@ -608,6 +644,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 .map(|result| ResultSummary::Split {
                     path: result.directory.to_string_lossy().into_owned(),
                     parts: result.parts,
+                    output_bytes: result.output_bytes,
                 }),
             Operation::SplitRanges(ranges) => engine
                 .split(
@@ -619,6 +656,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 .map(|result| ResultSummary::Split {
                     path: result.directory.to_string_lossy().into_owned(),
                     parts: result.parts,
+                    output_bytes: result.output_bytes,
                 }),
             Operation::Compress => engine
                 .compress_lossless(
@@ -628,11 +666,11 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 )
                 .map(|result| match result {
                     CompressionResult::Compressed {
-                        pdf,
-                        input_bytes,
-                        output_bytes,
-                    } => ResultSummary::saved(pdf, Some(input_bytes - output_bytes)),
-                    CompressionResult::NoSavings { .. } => ResultSummary::NoSavings,
+                        pdf, input_bytes, ..
+                    } => ResultSummary::saved(pdf, Some(input_bytes)),
+                    CompressionResult::NoSavings { input_bytes, .. } => {
+                        ResultSummary::NoSavings { input_bytes }
+                    }
                 }),
         };
         let outcome = match &result {
@@ -646,6 +684,9 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             .finish(started.id, outcome)
             .map_err(|error| format!("Could not finish PDF job: {error:?}"))?;
         state.1 = None;
+        if matches!(&result, Ok(ResultSummary::Saved { .. })) {
+            *jobs.last_saved_pdf.lock().map_err(lock_error)? = Some(started.request.output);
+        }
         result.map(Some).map_err(|error| error.to_string())
     })
     .await

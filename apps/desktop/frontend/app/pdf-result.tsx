@@ -1,0 +1,44 @@
+import { useEffect, useRef } from "react";
+import { Icon } from "./studio-icon";
+
+export type SourceFile = { name: string; bytes: number };
+export type PdfResult =
+  | { kind: "saved"; path: string; pages: number; output_bytes: number; compressed_from: number | null }
+  | { kind: "split"; path: string; parts: number; output_bytes: number }
+  | { kind: "no_savings"; input_bytes: number };
+
+export function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes.toLocaleString()} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+  let amount = bytes / 1024;
+  let index = 0;
+  while (amount >= 1024 && index < units.length - 1) { amount /= 1024; index++; }
+  return `${amount.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[index]}`;
+}
+
+function Measurement({ label, bytes }: { label: string; bytes: number }) {
+  return <div><dt>{label}</dt><dd title={`${bytes.toLocaleString()} bytes`}>{formatBytes(bytes)}</dd></div>;
+}
+
+export default function ResultPanel({ result, selectedBytes, busy, onUse }: { result: PdfResult; selectedBytes: number; busy: boolean; onUse: () => void }) {
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => { panel.current?.scrollIntoView({ block: "nearest" }); }, [result]);
+  const compressed = result.kind === "saved" && result.compressed_from !== null;
+  const inputBytes = result.kind === "no_savings" ? result.input_bytes : result.kind === "saved" ? result.compressed_from ?? selectedBytes : selectedBytes;
+  const savings = compressed ? inputBytes - result.output_bytes : 0;
+  const percentage = savings > 0 ? (savings / inputBytes) * 100 : 0;
+  const percentLabel = percentage > 0 && percentage < 0.1 ? "<0.1" : percentage.toLocaleString(undefined, { maximumFractionDigits: 1 });
+
+  return <section ref={panel} className="result-panel" aria-label="Processing result">
+    <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span>
+      <h2>{result.kind === "no_savings" ? "Original retained" : compressed ? "Compression complete" : result.kind === "split" ? "Split files saved" : "PDF saved"}</h2>
+    </div>
+    <dl className="result-measures">
+      <Measurement label={compressed || result.kind === "no_savings" ? "Original size" : "Input at selection"} bytes={inputBytes} />
+      {result.kind !== "no_savings" && <Measurement label={result.kind === "split" ? "Combined output" : "Output size"} bytes={result.output_bytes} />}
+      {compressed && <div className="savings"><dt>Space saved</dt><dd title={`${savings.toLocaleString()} bytes`}>{percentLabel}% <small>({formatBytes(savings)})</small></dd></div>}
+    </dl>
+    {result.kind !== "no_savings" && <div className="result-destination"><span>{result.kind === "split" ? "Output folder" : "Saved file"}</span><p>{result.path}</p></div>}
+    {result.kind === "saved" && <button className="secondary" disabled={busy} onClick={onUse}>Use saved PDF<Icon name="arrow" size={15} /></button>}
+  </section>;
+}

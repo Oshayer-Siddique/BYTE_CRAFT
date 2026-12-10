@@ -225,6 +225,16 @@ try {
   await save("Compress losslessly", compressed, 1);
   const output = await readFile(compressed);
   assert(output.length < original.length);
+  const sizes = await evaluate('Array.from(document.querySelectorAll(".result-measures dd"), d => d.title.replace(/[^0-9]/g, ""))');
+  assert.deepEqual(sizes.map(Number), [original.length, output.length, original.length - output.length]);
+  await click("Use saved PDF");
+  await poll(() => evaluate('document.querySelector(".source-list .filename")?.textContent === "compressed.pdf"'), "The saved file did not become the new source.");
+  await openTool("Compress PDF");
+  await click("Compress losslessly");
+  const redundant = join(directory, "redundant.pdf");
+  await nativeDialog(app.pid, redundant);
+  await poll(() => evaluate('document.querySelector(".result-heading h2")?.textContent === "Original retained"'), "Compression did not report a no-savings result.");
+  await assert.rejects(readFile(redundant), { code: "ENOENT" });
 
   await switchTool("Extract pages");
   await evaluate('document.querySelector(".editor-fields input").focus()');

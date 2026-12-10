@@ -63,6 +63,7 @@ impl std::error::Error for PdfError {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct PdfResult {
+    pub output_bytes: u64,
     pub path: PathBuf,
     pub pages: u32,
 }
@@ -95,6 +96,7 @@ pub enum SplitMode<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct SplitResult {
+    pub output_bytes: u64,
     pub directory: PathBuf,
     pub parts: usize,
 }
@@ -224,6 +226,7 @@ impl Qpdf {
 
         let output = StagedDirectory::new(destination)?;
         let width = 3.max(parts.ilog10() as usize + 1);
+        let mut output_bytes = 0_u64;
         for (index, range) in ranges.enumerate() {
             let part = output
                 .path()
@@ -231,9 +234,13 @@ impl Qpdf {
             let selection = format!("{}-{}", range.start(), range.end());
             operation.copy_pages(&input, &selection, &part)?;
             operation.validate_pages(&part, range_length(&range, pages)?)?;
+            output_bytes = output_bytes.checked_add(fs::metadata(&part)?.len()).ok_or(
+                PdfError::InvalidOutput("split output size exceeds the supported limit"),
+            )?;
         }
         operation.check_active()?;
         Ok(SplitResult {
+            output_bytes,
             directory: output.publish()?,
             parts,
         })
@@ -511,7 +518,11 @@ impl Qpdf {
 
         let (path, ()) = output.validate_and_publish(|_| operation.check_active())?;
         Ok(CompressionResult::Compressed {
-            pdf: PdfResult { path, pages },
+            pdf: PdfResult {
+                path,
+                pages,
+                output_bytes: candidate_bytes,
+            },
             input_bytes,
             output_bytes: candidate_bytes,
         })
@@ -750,11 +761,14 @@ impl Operation<'_> {
     }
 
     fn publish(&self, output: StagedOutput, expected_pages: u32) -> Result<PdfResult, PdfError> {
-        let (path, ()) =
-            output.validate_and_publish(|path| self.validate_pages(path, expected_pages))?;
+        let (path, output_bytes) = output.validate_and_publish(|path| {
+            self.validate_pages(path, expected_pages)?;
+            Ok::<_, PdfError>(fs::metadata(path)?.len())
+        })?;
         Ok(PdfResult {
             path,
             pages: expected_pages,
+            output_bytes,
         })
     }
 
