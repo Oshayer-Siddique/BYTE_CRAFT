@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+
+const execute = promisify(execFile);
+const arguments_ = process.argv.slice(2);
+assert.equal(process.platform, "win32", "Run this smoke test in a Windows desktop session.");
+assert.equal(arguments_.length, 2, "usage: node scripts/smoke_windows_pdf.mjs <ByteCraft.exe> <qpdf.exe>");
+const [exe, qpdf] = arguments_.map((path) => resolve(path));
+const directory = await mkdtemp(join(tmpdir(), "bytecraft-desktop-smoke-"));
+const input = join(directory, "input.pdf");
+const second = join(directory, "second.pdf");
+const compressed = join(directory, "compressed.pdf");
+const extracted = join(directory, "extracted.pdf");
+const merged = join(directory, "merged.pdf");
+
+function fixture(pageMarker) {
+  const content = `BT /F1 8 Tf 10 10 Td (${pageMarker} ${"ByteCraft desktop PDF smoke test ".repeat(300)}) Tj ET\n`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${content.length} >>\nstream\n${content}endstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = pdf.length;
+  pdf += "xref\n0 6\n0000000000 65535 f \n";
+  for (const offset of offsets) pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  return Buffer.from(pdf + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+}
+
+async function poll(check, message, milliseconds = 15_000) {
+  const deadline = Date.now() + milliseconds;
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) return value;
+    await delay(150);
+  }
+  throw new Error(message);
+}
+
+async function availablePort() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await new Promise((resolve, reject) => {
+    server.once("listening", resolve);
+    server.once("error", reject);
+  });
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+async function nativeDialog(pid, filename) {
+  const script = String.raw`
+    $ErrorActionPreference = 'Stop'
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $ProgressPreference = 'SilentlyContinue'
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class ByteCraftDialog {
+      [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", CharSet=CharSet.Unicode)]
+      public static extern IntPtr Text(IntPtr window, uint message, IntPtr wParam, string text, uint flags, uint milliseconds, out IntPtr result);
+      [DllImport("user32.dll", EntryPoint="PostMessageW")]
+      public static extern bool Post(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+}
+'@
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$env:BYTECRAFT_SMOKE_PID)
+    $scope = [System.Windows.Automation.TreeScope]::Subtree
+    $class = [System.Windows.Automation.AutomationElement]::ClassNameProperty
+    $dialogCondition = [System.Windows.Automation.AndCondition]::new($condition, [System.Windows.Automation.PropertyCondition]::new($class, '#32770'))
+    $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
+    $editType = [System.Windows.Automation.PropertyCondition]::new($class, 'Edit')
+    $deadline = (Get-Date).AddSeconds(12)
+    do {
+      $dialog = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $dialogCondition)
+      if ($dialog) {
+        $field = $dialog.FindFirst($scope, $editType)
+        $button = $dialog.FindFirst($scope, [System.Windows.Automation.PropertyCondition]::new($id, '1'))
+        if ($field -and $button) {
+          $result = [IntPtr]::Zero
+          $sent = [ByteCraftDialog]::Text([IntPtr]$field.Current.NativeWindowHandle, 0x000C, [IntPtr]::Zero, $env:BYTECRAFT_SMOKE_FILE, 2, 3000, [ref]$result)
+          if ($sent -eq [IntPtr]::Zero -or $result -eq [IntPtr]::Zero) { throw 'Could not set file name.' }
+          if (-not [ByteCraftDialog]::Post([IntPtr]$dialog.Current.NativeWindowHandle, 0x0111, [IntPtr]1, [IntPtr]$button.Current.NativeWindowHandle)) { throw 'Could not submit file dialog.' }
+          exit 0
+        }
+      }
+      Start-Sleep -Milliseconds 150
+    } while ((Get-Date) -lt $deadline)
+    if (-not $dialog) { throw 'Could not locate the native dialog.' }
+    if (-not $field) { throw 'Could not locate the file name edit field.' }
+    throw 'Could not locate the dialog submit button.'
+  `;
+  try {
+    await execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
+      timeout: 20_000,
+      env: { ...process.env, BYTECRAFT_SMOKE_PID: String(pid), BYTECRAFT_SMOKE_FILE: filename },
+    });
+  } catch (error) {
+    throw new Error(error.stderr?.match(/<S S="Error">(.*?)<\/S>/)?.[1] ?? "Windows file dialog automation failed.");
+  }
+}
+
+const original = fixture("Input marker.");
+const secondOriginal = fixture("Second marker.");
+await Promise.all([writeFile(input, original), writeFile(second, secondOriginal)]);
+
+const port = await availablePort();
+const app = spawn(exe, [], {
+  env: {
+    ...process.env,
+    BYTECRAFT_QPDF: qpdf,
+    WEBVIEW2_USER_DATA_FOLDER: join(directory, "webview-profile"),
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+  },
+  stdio: "inherit",
+});
+const closed = new Promise((resolveExit) => {
+  app.once("exit", resolveExit);
+  app.once("error", resolveExit);
+});
+let socket;
+try {
+  const target = await poll(async () => {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) });
+      return (await response.json()).find(({ type }) => type === "page");
+    } catch { return null; }
+  }, "ByteCraft WebView2 did not start.");
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  let nextId = 0;
+  function command(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timeout = setTimeout(() => reject(new Error("WebView2 debugger timed out.")), 4_000);
+      const handle = (event) => {
+        const response = JSON.parse(event.data);
+        if (response.id !== id) return;
+        clearTimeout(timeout);
+        socket.removeEventListener("message", handle);
+        if (response.error || response.result?.exceptionDetails) {
+          reject(new Error(JSON.stringify(response)));
+        } else resolve(response.result);
+      };
+      socket.addEventListener("message", handle);
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async function evaluate(expression) {
+    return (await command("Runtime.evaluate", { expression, returnByValue: true })).result.value;
+  }
+  async function click(label, accessible = false) {
+    const field = accessible ? 'button.getAttribute("aria-label")' : "button.textContent";
+    const button = `[...document.querySelectorAll("button")].find(button => ${field} === ${JSON.stringify(label)} && !button.disabled)`;
+    await poll(() => evaluate(`Boolean(${button})`), `"${label}" never became ready.`);
+    await evaluate(`${button}.click()`);
+  }
+  async function save(label, path, pages) {
+    await click(label);
+    await nativeDialog(app.pid, path);
+    const errorExpression = 'document.querySelector("[role=alert]")?.textContent';
+    await poll(
+      () => evaluate(`${errorExpression} || document.querySelector("[role=status]")?.textContent?.startsWith("Saved ")`),
+      `"${label}" did not finish.`,
+    );
+    const error = await evaluate(errorExpression);
+    assert(!error, error);
+    await execute(qpdf, ["--check", path]);
+    const count = await execute(qpdf, ["--show-npages", path]);
+    assert.equal(Number(count.stdout.trim()), pages);
+  }
+
+  await click("Choose PDFs");
+  await nativeDialog(app.pid, input);
+  await save("Compress losslessly", compressed, 1);
+  const output = await readFile(compressed);
+  assert(output.length < original.length);
+
+  await evaluate('document.querySelector("input").focus()');
+  await command("Input.insertText", { text: "1" });
+  await save("Extract pages", extracted, 1);
+
+  await click("Choose PDFs");
+  await nativeDialog(app.pid, `"${input}" "${second}"`);
+  const first = await poll(
+    () => evaluate('document.querySelectorAll("ol li").length === 2 && document.querySelector("ol li span").textContent'),
+    "Two selected PDFs never reached the workspace.",
+  );
+  if (first === "input.pdf") await click("Move input.pdf down", true);
+  await save("Merge PDFs", merged, 2);
+  const inspected = join(directory, "merge-check.qdf");
+  await execute(qpdf, ["--qdf", "--stream-data=uncompress", merged, inspected]);
+  const mergedContent = await readFile(inspected, "latin1");
+  const firstMarker = mergedContent.indexOf("Input marker.");
+  const secondMarker = mergedContent.indexOf("Second marker.");
+  assert(secondMarker >= 0 && firstMarker > secondMarker, "The GUI-selected merge order was not preserved.");
+
+  assert.deepEqual(await readFile(input), original);
+  assert.deepEqual(await readFile(second), secondOriginal);
+  console.log(`Desktop native dialogs, merge order, extraction, and compression passed (${original.length} → ${output.length} bytes).`);
+} finally {
+  socket?.close();
+  app.kill();
+  await closed;
+  await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch((error) => {
+    console.warn(`Could not remove the smoke-test workspace: ${error.code}`);
+  });
+}

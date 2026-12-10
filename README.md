@@ -27,3 +27,13 @@ The example preserves source files and validates the resulting page count. Encry
 To try merge and extraction in the desktop workspace, set `BYTECRAFT_QPDF` to the absolute path of a trusted QPDF executable before running `npm run tauri -- dev`. On WSL, a user-local QPDF build may also require its library directory in `LD_LIBRARY_PATH`. Choose multiple PDFs to merge in the displayed order or one PDF to extract page ranges.
 
 The desktop workspace also supports lossless structural PDF compression. It preserves image quality, rejects encrypted PDFs and PDFs with signature markers, and saves a new file only when the result is smaller.
+
+## Verify the Windows PDF workspace
+
+From an interactive Windows desktop session, build the debug executable with `npm run tauri -- build --debug --no-bundle` in `apps/desktop`. Then run this command from the repo root, using the path to your QPDF installation.
+
+```powershell
+node scripts/smoke_windows_pdf.mjs ./target/debug/bytecraft-desktop.exe 'C:\path\to\qpdf.exe'
+```
+
+The test launches its own ByteCraft window and a temporary WebView2 profile, drives the native dialogs, and validates compressed, extracted, and merged PDFs using generated fixtures.
