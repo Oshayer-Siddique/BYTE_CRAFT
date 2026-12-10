@@ -2,3 +2,6 @@
 name = "bytecraft-core"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+tempfile = "3.27.0"
