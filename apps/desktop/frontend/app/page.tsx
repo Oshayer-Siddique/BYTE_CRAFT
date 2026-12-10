@@ -1,7 +1,8 @@
 "use client";
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import ToolSearch from "./tool-search";
 import PdfEditor, { type PdfAction } from "./pdf-editor";
 import { Brand, Icon, groupIcon } from "./studio-icon";
@@ -44,6 +45,8 @@ export default function Home() {
   const [favorites, setFavorites] = useState<ToolId[]>([]);
   const [tool, setTool] = useState<StudioTool | null>(null);
   const [menu, setMenu] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const interaction = useRef(false);
   const title = useRef<HTMLHeadingElement>(null);
   const busy = activity !== "idle";
   const compatible = tools.filter((item) => !files.length || acceptsFiles(item.id, files.length));
@@ -89,11 +92,15 @@ export default function Home() {
     });
   }
 
-  async function selectFiles() {
+  async function selectFiles(source: "pick_pdfs" | "take_pdf_drop" | "clear_pdf_selection") {
+    if (interaction.current) return;
+    interaction.current = true;
     setActivity("selecting");
     setError("");
     try {
-      const selection = await invoke<string[] | null>("pick_pdfs");
+      const selection = source === "clear_pdf_selection"
+        ? await invoke<void>(source).then(() => [])
+        : await invoke<string[] | null>(source);
       if (selection) {
         setFiles(selection);
         setOrder(selection.map((_, index) => index));
@@ -103,8 +110,25 @@ export default function Home() {
       }
     } catch (error) {
       setError(String(error));
-    } finally { setActivity("idle"); }
+    } finally { interaction.current = false; setActivity("idle"); }
   }
+
+  const onFileDrag = useEffectEvent((phase: string) => {
+    setDragging(phase === "enter" && !interaction.current);
+    if (phase === "drop" && !interaction.current) {
+      document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
+      void selectFiles("take_pdf_drop");
+    }
+  });
+  useEffect(() => {
+    if (!desktop) return;
+    let active = true;
+    const subscription = listen<string>("studio-file-drag", ({ payload }) => {
+      if (active) onFileDrag(payload);
+    }, { target: "main" });
+    void subscription.catch(() => { if (active) setError("File drop is unavailable. Use Choose PDFs to open files."); });
+    return () => { active = false; void subscription.then((unlisten) => unlisten()).catch(() => {}); };
+  }, [desktop]);
 
   function move(position: number, offset: number) {
     setOrder((previous) => {
@@ -118,12 +142,14 @@ export default function Home() {
   }
 
   async function processPdf(action: PdfAction) {
+    if (interaction.current) return;
+    interaction.current = true;
     setActivity("processing");
     setResult(null);
     setError("");
     try { setResult(await invoke<PdfResult | null>("run_pdf", { action })); }
     catch (error) { setError(String(error)); }
-    finally { setRunning(false); setCancelling(false); setActivity("idle"); }
+    finally { interaction.current = false; setRunning(false); setCancelling(false); setActivity("idle"); }
   }
 
   async function cancel() {
@@ -136,13 +162,13 @@ export default function Home() {
     : result?.kind === "no_savings" ? "This PDF is already optimized. No smaller copy was produced."
     : result?.kind === "split" ? `Saved ${result.parts} PDF ${result.parts === 1 ? "file" : "files"}.`
     : result?.kind === "saved" ? `Saved ${result.pages} ${result.pages === 1 ? "page" : "pages"}.` : "";
-  const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={selectFiles}><Icon name="folder" size={17} />{files.length ? "Change files" : "Choose PDFs"}</button>;
+  const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles("pick_pdfs")}><Icon name="folder" size={17} />{files.length ? "Change files" : "Choose PDFs"}</button>;
   const intake = !files.length ? <section className="intake" aria-label="Open files">
-    <div className="intake-copy"><h2>Open your documents</h2><p>{tool ? selectionHint(tool.id) : "Choose PDFs to start working on your files."}</p>
+    <div className="intake-copy"><h2>Drop your PDFs here</h2><p>{tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
       {select}{!desktop && <small>File access requires the desktop app.</small>}
     </div><PaperStack />
   </section> : <section className="source-panel" aria-label="Selected PDFs">
-    <div className="section-line"><h2>Source {files.length === 1 ? "file" : "files"} <span className="count">{files.length}</span></h2>{select}</div>
+    <div className="section-line"><h2>Source {files.length === 1 ? "file" : "files"} <span className="count">{files.length}</span></h2><div className="source-controls"><button className="clear-files" disabled={busy} onClick={() => selectFiles("clear_pdf_selection")}>Clear</button>{select}</div></div>
     <ol className="source-list">{order.map((file, position) => <li key={file}><Icon name="file" size={19} /><span className="filename" title={files[file]}>{files[file]}</span>
       {order.length > 1 && <div className="file-actions">
         <button className="icon-button" disabled={busy || position === 0} onClick={() => move(position, -1)} aria-label={`Move ${files[file]} up`}><Icon name="up" size={16} /></button>
@@ -151,6 +177,7 @@ export default function Home() {
   </section>;
 
   return <div className="studio-shell">
+    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop to open PDFs</strong>{files.length > 0 && <span>Replace the current selection</span>}</div></div>}
     <a className="skip-link" href="#content">Skip to workspace</a>
     <aside className={`rail ${menu ? "expanded" : ""}`}>
       <div className="brand-line"><Brand /><button className="menu-toggle icon-button" aria-expanded={menu} aria-controls="studio-nav" aria-label="Workspace navigation" onClick={() => setMenu(!menu)}><Icon name={menu ? "close" : "menu"} /></button></div>

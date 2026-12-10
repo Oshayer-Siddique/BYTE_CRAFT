@@ -20,11 +20,12 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, Window, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 pub struct PdfJobs {
     selection: Mutex<Vec<PathBuf>>,
+    dropped: Mutex<Option<Result<Vec<PathBuf>, String>>>,
     queue: Mutex<(JobQueue, Option<JobId>)>,
     interaction: AtomicBool,
 }
@@ -33,6 +34,7 @@ impl Default for PdfJobs {
     fn default() -> Self {
         Self {
             selection: Mutex::default(),
+            dropped: Mutex::default(),
             queue: Mutex::new((JobQueue::new(NonZeroUsize::MIN, NonZeroUsize::MIN), None)),
             interaction: AtomicBool::new(false),
         }
@@ -158,20 +160,86 @@ pub async fn pick_pdfs(app: AppHandle) -> Result<Option<Vec<String>>, String> {
             .into_iter()
             .map(|file| file.into_path().map_err(|error| error.to_string()))
             .collect::<Result<Vec<_>, _>>()?;
-        let names = paths
-            .iter()
-            .map(|path| {
-                path.file_name()
-                    .unwrap_or(path.as_os_str())
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
-        *jobs.selection.lock().map_err(lock_error)? = paths;
-        Ok(Some(names))
+        replace_selection(&jobs, paths).map(Some)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn replace_selection(jobs: &PdfJobs, paths: Vec<PathBuf>) -> Result<Vec<String>, String> {
+    let mut names = Vec::with_capacity(paths.len());
+    for path in &paths {
+        let name = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy();
+        let metadata = fs::metadata(path).map_err(|error| format!("{name}: {error}"))?;
+        if !metadata.is_file() {
+            return Err(format!("{name} is not a regular PDF file."));
+        }
+        let file = File::open(path).map_err(|error| format!("{name}: {error}"))?;
+        let detection = detect(file, Some(path)).map_err(|error| format!("{name}: {error}"))?;
+        if detection.format != Some(FileFormat::Pdf) {
+            return Err(format!("{name} is not a recognized PDF."));
+        }
+        names.push(name.into_owned());
+    }
+    *jobs.selection.lock().map_err(lock_error)? = paths;
+    Ok(names)
+}
+
+// Only the native window can supply paths. The renderer consumes an already received drop.
+pub fn file_drop(window: &Window, event: &WindowEvent) {
+    let WindowEvent::DragDrop(event) = event else {
+        return;
+    };
+    let phase = match event {
+        DragDropEvent::Enter { paths, .. } if !paths.is_empty() => "enter",
+        DragDropEvent::Leave => "leave",
+        DragDropEvent::Drop { paths, .. } if !paths.is_empty() => {
+            let jobs = window.state::<PdfJobs>();
+            if jobs.interaction.load(Ordering::Acquire) {
+                "leave"
+            } else if let Ok(mut dropped) = jobs.dropped.lock() {
+                *dropped = Some(if paths.len() > 256 {
+                    Err("Drop up to 256 PDFs at a time.".to_owned())
+                } else {
+                    Ok(paths.clone())
+                });
+                "drop"
+            } else {
+                "leave"
+            }
+        }
+        _ => return,
+    };
+    let _ = window.emit_to(window.label(), "studio-file-drag", phase);
+}
+
+#[tauri::command]
+pub async fn take_pdf_drop(app: AppHandle) -> Result<Option<Vec<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let pending = jobs
+            .dropped
+            .lock()
+            .map_err(lock_error)?
+            .take()
+            .transpose()?;
+        pending
+            .map(|paths| replace_selection(&jobs, paths))
+            .transpose()
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn clear_pdf_selection(jobs: State<'_, PdfJobs>) -> Result<(), String> {
+    let _interaction = Interaction::acquire(&jobs.interaction)?;
+    jobs.selection.lock().map_err(lock_error)?.clear();
+    Ok(())
 }
 
 #[tauri::command]

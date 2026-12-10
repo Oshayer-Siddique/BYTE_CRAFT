@@ -12,7 +12,7 @@ npm ci
 npm run tauri -- dev
 ```
 
-Run `npm run build` followed by `npm test` to verify the static export. Use `npm run tauri -- build --no-bundle` to build a native executable. PDF Studio shows the implemented tools. Open a tool to see its input requirements, or choose PDFs first to browse compatible operations. The native file picker and save dialogs keep document processing on the device.
+Run `npm run build` followed by `npm test` to verify the static export. Use `npm run tauri -- build --no-bundle` to build a native executable. PDF Studio shows the implemented tools. Open a tool to see its input requirements, or drop PDFs into the window to browse compatible operations. You can also browse with **Choose PDFs**. Use **Ctrl+K** to find a compatible tool and the star beside a tool to keep it in Favorites. A new drop replaces the current selection once all files pass PDF signature checks.
 
 ## Try PDF merging with a local QPDF installation
 

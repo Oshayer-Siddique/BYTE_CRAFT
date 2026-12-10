@@ -182,3 +182,10 @@ kbd { display: inline-block; border: 1px solid #cdd0da; border-radius: 3px; padd
   .top-actions .local-indicator, .search-launch kbd { display: none; }
   .search-launch { font-size: 11px; min-height: 26px; }
 }
+.source-controls { display: flex; gap: 10px; align-items: center; }
+.clear-files { color: var(--muted); padding: 6px; font-size: 13px; }
+.clear-files:enabled:hover { text-decoration: underline; }
+.drop-overlay { position: fixed; inset: 8px; z-index: 5; pointer-events: none; border: 2px dashed #5265bd; border-radius: 10px; background: #edf0f9ed; display: grid; place-items: center; }
+.drop-overlay > div { display: grid; justify-items: center; gap: 9px; color: #324584; }
+.drop-overlay strong { font-size: 24px; font-weight: 575; }
+.drop-overlay span { font-size: 14px; }

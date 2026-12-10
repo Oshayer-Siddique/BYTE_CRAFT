@@ -379,6 +379,8 @@ try {
   const reversedInput = reversedText.indexOf("Input marker.");
   assert(reversedInput >= 0 && reversedText.indexOf("Second marker.") > reversedInput);
 
+  await click("Clear");
+  await poll(() => evaluate('document.querySelector(".intake-button")?.textContent === "Choose PDFs" && !document.querySelector(".source-list")'), "Clear did not empty the source list.");
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readFile(second), secondOriginal);
   console.log(`Desktop native dialogs, PDF jobs and thumbnail drag-and-drop passed (${original.length} → ${output.length} bytes).`);

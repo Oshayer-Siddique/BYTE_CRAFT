@@ -11,9 +11,12 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(pdf_jobs::PdfJobs::default())
+        .on_window_event(pdf_jobs::file_drop)
         .invoke_handler(tauri::generate_handler![
             app_version,
             pdf_jobs::pick_pdfs,
+            pdf_jobs::take_pdf_drop,
+            pdf_jobs::clear_pdf_selection,
             pdf_jobs::preview_pdf,
             pdf_jobs::run_pdf,
             pdf_jobs::cancel_pdf,
