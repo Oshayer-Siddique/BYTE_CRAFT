@@ -258,6 +258,44 @@ impl Qpdf {
         operation.publish(output, kept_pages)
     }
 
+    /// Reorder all pages according to an explicit one-based permutation.
+    pub fn reorder_pages(
+        &self,
+        input: &Path,
+        order: &[u32],
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PdfResult, PdfError> {
+        let operation = self.operation(&cancelled)?;
+        let output = StagedOutput::new(destination)?;
+        let (source, pages) = operation.prepare_edit(input, &output)?;
+        if order.len() != pages as usize {
+            return Err(PdfError::InvalidInput(
+                "the page order must include every page exactly once",
+            ));
+        }
+        let mut seen = vec![false; order.len()];
+        let mut selection = Vec::with_capacity(order.len());
+        for &page in order {
+            let index = page
+                .checked_sub(1)
+                .and_then(|index| seen.get_mut(index as usize));
+            let Some(seen_page) = index else {
+                return Err(PdfError::InvalidInput(
+                    "the page order contains a page outside the input",
+                ));
+            };
+            if std::mem::replace(seen_page, true) {
+                return Err(PdfError::InvalidInput(
+                    "the page order contains a duplicate page",
+                ));
+            }
+            selection.push(page.to_string());
+        }
+        operation.edit_page_selection(&source, &selection.join(","), output.path())?;
+        operation.publish(output, pages)
+    }
+
     /// Recompress PDF structure and compatible lossless streams without
     /// downsampling or running QPDF's lossy image optimization.
     pub fn compress_lossless(

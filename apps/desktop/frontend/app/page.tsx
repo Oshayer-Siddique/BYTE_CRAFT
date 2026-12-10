@@ -7,6 +7,7 @@ type PdfAction =
   | { kind: "merge"; order: number[] }
   | { kind: "extract"; ranges: string }
   | { kind: "remove"; ranges: string }
+  | { kind: "reorder"; order: string }
   | { kind: "split_every"; pages: number }
   | { kind: "split_ranges"; ranges: string }
   | { kind: "compress" };
@@ -24,6 +25,7 @@ export default function Home() {
   const [files, setFiles] = useState<string[]>([]);
   const [order, setOrder] = useState<number[]>([]);
   const [ranges, setRanges] = useState("");
+  const [pageOrder, setPageOrder] = useState("");
   const [pagesPerFile, setPagesPerFile] = useState("1");
   const [result, setResult] = useState<PdfResult | null>(null);
   const [error, setError] = useState("");
@@ -59,6 +61,7 @@ export default function Home() {
         setFiles(selection);
         setOrder(selection.map((_, index) => index));
         setRanges("");
+        setPageOrder("");
         setPagesPerFile("1");
         setResult(null);
       }
@@ -156,6 +159,13 @@ export default function Home() {
               </label>
               <button className={button} disabled={busy || !validSplitSize} onClick={() => processPdf({ kind: "split_every", pages: splitSize })}>Split PDF</button>
               <button className={button} disabled={busy} onClick={() => processPdf({ kind: "compress" })}>Compress losslessly</button>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="grid gap-2 text-sm">
+                Full page order
+                <input className="rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" value={pageOrder} onChange={(event) => setPageOrder(event.target.value)} placeholder="3, 1, 2" disabled={busy} />
+              </label>
+              <button className={button} disabled={busy || !pageOrder.trim()} onClick={() => processPdf({ kind: "reorder", order: pageOrder })}>Reorder pages</button>
             </div>
           </>
         )}

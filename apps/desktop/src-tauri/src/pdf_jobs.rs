@@ -55,6 +55,7 @@ pub enum PdfAction {
     Merge { order: Vec<usize> },
     Extract { ranges: String },
     Remove { ranges: String },
+    Reorder { order: String },
     SplitEvery { pages: NonZeroU32 },
     SplitRanges { ranges: String },
     Compress,
@@ -64,6 +65,7 @@ enum Operation {
     Merge,
     Extract(Vec<RangeInclusive<u32>>),
     Remove(Vec<RangeInclusive<u32>>),
+    Reorder(Vec<u32>),
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
     Compress,
@@ -159,6 +161,28 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     selection,
                     Operation::Remove(parse_ranges(&ranges)?),
                     "pages-removed.pdf",
+                )
+            }
+            PdfAction::Reorder { order } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to reorder pages.".to_owned());
+                }
+                let order = order
+                    .split(',')
+                    .map(|page| {
+                        page.trim()
+                            .parse::<NonZeroU32>()
+                            .map(NonZeroU32::get)
+                            .map_err(|_| {
+                                "Enter the full page order, for example 3, 1, 2.".to_owned()
+                            })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                (
+                    "pdf.reorder-pdf-pages",
+                    selection,
+                    Operation::Reorder(order),
+                    "reordered.pdf",
                 )
             }
             PdfAction::SplitEvery { pages } => (
@@ -273,6 +297,14 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 .remove_pages(
                     &started.request.inputs[0],
                     &ranges,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::Reorder(order) => engine
+                .reorder_pages(
+                    &started.request.inputs[0],
+                    &order,
                     &started.request.output,
                     cancelled,
                 )
