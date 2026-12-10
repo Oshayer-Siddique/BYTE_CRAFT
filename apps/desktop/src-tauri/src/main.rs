@@ -14,6 +14,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_version,
             pdf_jobs::pick_pdfs,
+            pdf_jobs::preview_pdf,
             pdf_jobs::run_pdf,
             pdf_jobs::cancel_pdf,
             pdf_jobs::pdf_is_running,

@@ -2,6 +2,7 @@
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
+import PdfThumbnails from "./pdf-thumbnails";
 
 type PdfAction =
   | { kind: "merge"; order: number[] }
@@ -29,6 +30,7 @@ export default function Home() {
   const [order, setOrder] = useState<number[]>([]);
   const [ranges, setRanges] = useState("");
   const [pageOrder, setPageOrder] = useState("");
+  const [showThumbnails, setShowThumbnails] = useState(false);
   const [rotation, setRotation] = useState(90);
   const [insertionPoint, setInsertionPoint] = useState("0");
   const [insertRanges, setInsertRanges] = useState("");
@@ -70,6 +72,7 @@ export default function Home() {
         setOrder(selection.map((_, index) => index));
         setRanges("");
         setPageOrder("");
+        setShowThumbnails(false);
         setRotation(90);
         setInsertionPoint("0");
         setInsertRanges("");
@@ -190,7 +193,15 @@ export default function Home() {
                 <input className="rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" value={pageOrder} onChange={(event) => setPageOrder(event.target.value)} placeholder="3, 1, 2" disabled={busy} />
               </label>
               <button className={button} disabled={busy || !pageOrder.trim()} onClick={() => processPdf({ kind: "reorder", order: pageOrder })}>Reorder pages</button>
+              {!showThumbnails && <button className={button} disabled={busy} onClick={() => setShowThumbnails(true)}>Show thumbnails</button>}
             </div>
+            {showThumbnails && (
+              <PdfThumbnails
+                busy={busy}
+                onClose={() => setShowThumbnails(false)}
+                onSave={(order) => processPdf({ kind: "reorder", order: order.join(", ") })}
+              />
+            )}
             <div className="flex flex-wrap items-end gap-3">
               <label className="grid gap-2 text-sm">
                 Clockwise rotation

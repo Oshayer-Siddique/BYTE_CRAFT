@@ -7,3 +7,5 @@ next-env.d.ts
 /apps/desktop/src-tauri/gen/schemas/
 
 /scripts/__pycache__/
+
+/apps/desktop/frontend/public/pdf-preview/

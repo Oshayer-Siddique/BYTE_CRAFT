@@ -6,5 +6,5 @@ export default defineConfig([
   ...coreWebVitals,
   ...typescript,
   { settings: { next: { rootDir: "frontend/" } } },
-  globalIgnores(["frontend/.next/**", "frontend/out/**", "frontend/next-env.d.ts"]),
+  globalIgnores(["frontend/.next/**", "frontend/out/**", "frontend/next-env.d.ts", "frontend/public/pdf-preview/**"]),
 ]);

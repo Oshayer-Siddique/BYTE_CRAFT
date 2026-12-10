@@ -10,5 +10,7 @@ test("the desktop export contains the home page and its local JavaScript", async
 
   const scripts = [...html.matchAll(/<script[^>]+src="(\/_next\/[^"]+\.js)"/g)];
   assert.ok(scripts.length > 0, "the export must include its hydration scripts");
+  await access(new URL("pdf-preview/pdf.worker.mjs", output));
+  await access(new URL("pdf-preview/LICENSE", output));
   await Promise.all(scripts.map(([, path]) => access(new URL(path.slice(1), output))));
 });

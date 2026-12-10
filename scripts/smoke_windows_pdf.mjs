@@ -264,9 +264,59 @@ try {
     [0, 90],
   );
 
+  await save("Duplicate selected pages", join(directory, "duplicated.pdf"), 3);
+
+  await click("Choose PDFs");
+  await nativeDialog(app.pid, `"${input}" "${second}"`);
+  const insertBase = await poll(
+    () => evaluate('document.querySelectorAll("ol li").length === 2 && document.querySelector("ol li span").textContent'),
+    "The base and source PDFs did not reach the workspace.",
+  );
+  if (insertBase === "second.pdf") await click("Move second.pdf down", true);
+  const inserted = join(directory, "inserted.pdf");
+  await save("Insert pages", inserted, 2);
+  const insertedQdf = join(directory, "inserted.qdf");
+  await execute(qpdf, ["--qdf", "--stream-data=uncompress", inserted, insertedQdf]);
+  const insertedText = await readFile(insertedQdf, "latin1");
+  assert(insertedText.indexOf("Second marker.") >= 0 && insertedText.indexOf("Input marker.") > insertedText.indexOf("Second marker."));
+
+  await click("Choose PDFs");
+  await nativeDialog(app.pid, merged);
+  await click("Show thumbnails");
+  await poll(async () => {
+    const previewError = await evaluate(`document.querySelector('[aria-label="PDF thumbnail order"] [role=alert]')?.textContent`);
+    assert(!previewError, previewError);
+    return evaluate(`(() => {
+      const canvases = [...document.querySelectorAll('[aria-label="PDF thumbnail order"] canvas:not([hidden])')];
+      return canvases.length === 2 && canvases.every((canvas) => {
+        const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+        return pixels.some((value, index) => index % 4 === 3 && value > 0 && pixels[index - 1] < 200);
+      });
+    })()`);
+  }, "The two PDF thumbnails did not render.");
+  await evaluate(`(() => {
+    const [first, second] = document.querySelectorAll('[aria-label="PDF thumbnail order"] [draggable="true"]');
+    const dataTransfer = new DataTransfer();
+    const options = { bubbles: true, cancelable: true, dataTransfer };
+    second.dispatchEvent(new DragEvent("dragstart", options));
+    first.dispatchEvent(new DragEvent("dragover", options));
+    first.dispatchEvent(new DragEvent("drop", options));
+    second.dispatchEvent(new DragEvent("dragend", options));
+  })()`);
+  await poll(
+    () => evaluate(`document.querySelector('[aria-label="PDF thumbnail order"] li')?.dataset.page === "2"`),
+    "Dragging the second thumbnail did not change the page order.",
+  );
+  const visual = join(directory, "thumbnails-reordered.pdf");
+  await save("Save thumbnail order", visual, 2);
+  const visualQdf = join(directory, "thumbnails-reordered.qdf");
+  await execute(qpdf, ["--qdf", "--stream-data=uncompress", visual, visualQdf]);
+  const visualText = await readFile(visualQdf, "latin1");
+  assert(visualText.indexOf("Input marker.") >= 0 && visualText.indexOf("Second marker.") > visualText.indexOf("Input marker."));
+
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readFile(second), secondOriginal);
-  console.log(`Desktop native dialogs, merge, extraction, compression, split, remove, reorder, and rotation passed (${original.length} → ${output.length} bytes).`);
+  console.log(`Desktop native dialogs, PDF jobs and thumbnail drag-and-drop passed (${original.length} → ${output.length} bytes).`);
 } finally {
   socket?.close();
   app.kill();

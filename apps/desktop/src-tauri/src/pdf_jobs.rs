@@ -1,10 +1,13 @@
 use bytecraft_core::{
+    format::{FileFormat, detect},
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
     pdf::{ClockwiseRotation, CompressionResult, PdfError, PdfResult, Qpdf, SplitMode},
     tools,
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    fs::{self, File},
+    io::Read,
     num::{NonZeroU32, NonZeroUsize},
     ops::RangeInclusive,
     path::PathBuf,
@@ -154,6 +157,43 @@ pub async fn pick_pdfs(app: AppHandle) -> Result<Option<Vec<String>>, String> {
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn preview_pdf(app: AppHandle) -> Result<tauri::ipc::Response, String> {
+    const MAX_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let path = {
+            let selection = jobs.selection.lock().map_err(lock_error)?;
+            let [path] = selection.as_slice() else {
+                return Err("Select one PDF to preview.".to_owned());
+            };
+            path.canonicalize().map_err(|error| error.to_string())?
+        };
+
+        let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
+        let too_large = "Thumbnail preview supports PDFs up to 32 MiB. You can still reorder by page number.";
+        if !metadata.is_file() {
+            return Err("Select a regular file to preview.".to_owned());
+        }
+        if metadata.len() > MAX_PREVIEW_BYTES {
+            return Err(too_large.to_owned());
+        }
+        let mut bytes = Vec::new();
+        File::open(&path)
+            .and_then(|file| file.take(MAX_PREVIEW_BYTES + 1).read_to_end(&mut bytes))
+            .map_err(|error| error.to_string())?;
+        if bytes.len() as u64 > MAX_PREVIEW_BYTES {
+            return Err(too_large.to_owned());
+        }
+        if !matches!(detect(bytes.as_slice(), Some(&path)), Ok(detection) if detection.format == Some(FileFormat::Pdf)) {
+            return Err("The selected file is not a recognized PDF.".to_owned());
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
