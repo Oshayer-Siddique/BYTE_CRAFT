@@ -314,6 +314,29 @@ try {
   const visualText = await readFile(visualQdf, "latin1");
   assert(visualText.indexOf("Input marker.") >= 0 && visualText.indexOf("Second marker.") > visualText.indexOf("Input marker."));
 
+  await evaluate('document.querySelector("details summary").click()');
+  await evaluate(`(() => {
+    const orientation = [...document.querySelectorAll("details select")]
+      .find((select) => [...select.options].some((option) => option.value === "landscape"));
+    orientation.value = "landscape";
+    orientation.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  const blank = join(directory, "with-blank-page.pdf");
+  await save("Insert blank pages", blank, 3);
+  const blankData = await execute(qpdf, ["--json=2", "--json-key=pages", "--json-key=qpdf", blank]);
+  const blankDocument = JSON.parse(blankData.stdout);
+  assert.deepEqual(blankDocument.pages[0].contents, []);
+  const blankPage = blankDocument.qpdf[1][`obj:${blankDocument.pages[0].object}`].value;
+  assert.deepEqual(blankPage["/MediaBox"], [0, 0, 841.89, 595.28]);
+
+  const reversed = join(directory, "reversed.pdf");
+  await save("Reverse all pages", reversed, 2);
+  const reversedQdf = join(directory, "reversed.qdf");
+  await execute(qpdf, ["--qdf", "--stream-data=uncompress", reversed, reversedQdf]);
+  const reversedText = await readFile(reversedQdf, "latin1");
+  const reversedInput = reversedText.indexOf("Input marker.");
+  assert(reversedInput >= 0 && reversedText.indexOf("Second marker.") > reversedInput);
+
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readFile(second), secondOriginal);
   console.log(`Desktop native dialogs, PDF jobs and thumbnail drag-and-drop passed (${original.length} → ${output.length} bytes).`);

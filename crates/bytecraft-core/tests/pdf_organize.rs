@@ -340,3 +340,36 @@ fn inserts_blank_pages_before_or_after_with_the_requested_dimensions()
     assert_eq!(fs::read(source)?, original);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires BYTECRAFT_QPDF to point to a real QPDF executable"]
+fn reverses_a_contiguous_range_or_the_entire_pdf_order() -> Result<(), Box<dyn std::error::Error>> {
+    let (qpdf, executable) = engine()?;
+    let directory = tempfile::tempdir()?;
+    let source = source(&qpdf, directory.path())?;
+    let original = fs::read(&source)?;
+
+    for (name, range, expected) in [
+        ("range-reversed.pdf", Some(2..=3), [1, 3, 2, 4]),
+        ("all-reversed.pdf", None, [4, 3, 2, 1]),
+    ] {
+        let output = directory.path().join(name);
+        assert_eq!(
+            qpdf.reverse_pages(&source, range.as_ref(), &output, || false)?
+                .pages,
+            4
+        );
+        for (contents, expected) in page_texts(&executable, &output)?.iter().zip(expected) {
+            assert!(contents.contains(&format!("page marker {expected}")));
+        }
+    }
+
+    let invalid = directory.path().join("invalid-reversal.pdf");
+    assert!(matches!(
+        qpdf.reverse_pages(&source, Some(&(2..=5)), &invalid, || false),
+        Err(PdfError::InvalidInput(_))
+    ));
+    assert!(!invalid.exists());
+    assert_eq!(fs::read(source)?, original);
+    Ok(())
+}

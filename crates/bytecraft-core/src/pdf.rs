@@ -447,6 +447,36 @@ impl Qpdf {
         operation.publish(output, expected)
     }
 
+    /// Reverse an inclusive range in place within the output order.
+    /// An absent range reverses the whole document.
+    pub fn reverse_pages(
+        &self,
+        input: &Path,
+        range: Option<&RangeInclusive<u32>>,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PdfResult, PdfError> {
+        let operation = self.operation(&cancelled)?;
+        let output = StagedOutput::new(destination)?;
+        let (source, pages) = operation.prepare_edit(input, &output)?;
+        let selection = if let Some(range) = range {
+            range_length(range, pages)?;
+            let (first, last) = (*range.start(), *range.end());
+            let before = (first > 1).then(|| format!("1-{}", first - 1));
+            let after = (last < pages).then(|| format!("{}-{pages}", last + 1));
+            [before, Some(format!("{last}-{first}")), after]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(",")
+        } else {
+            "z-1".to_owned()
+        };
+
+        operation.edit_page_selection(&source, &selection, output.path())?;
+        operation.publish(output, pages)
+    }
+
     /// Recompress PDF structure and compatible lossless streams without
     /// downsampling or running QPDF's lossy image optimization.
     pub fn compress_lossless(

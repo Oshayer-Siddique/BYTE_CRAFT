@@ -22,6 +22,7 @@ type PdfAction =
   | { kind: "duplicate"; ranges: string; after: number }
   | { kind: "insert"; order: number[]; ranges: string | null; after: number }
   | { kind: "insert_blank"; page: number; before: boolean; width_points: number; height_points: number; count: number }
+  | { kind: "reverse"; range: string | null }
   | { kind: "rotate"; degrees: number; ranges: string | null }
   | { kind: "split_every"; pages: number }
   | { kind: "split_ranges"; ranges: string }
@@ -221,6 +222,8 @@ export default function Home() {
               </label>
               <button className={button} disabled={busy || !pageOrder.trim()} onClick={() => processPdf({ kind: "reorder", order: pageOrder })}>Reorder pages</button>
               {!showThumbnails && <button className={button} disabled={busy} onClick={() => setShowThumbnails(true)}>Show thumbnails</button>}
+              <button className={button} disabled={busy || !ranges.trim() || ranges.includes(",")} onClick={() => processPdf({ kind: "reverse", range: ranges })}>Reverse one range</button>
+              <button className={button} disabled={busy} onClick={() => processPdf({ kind: "reverse", range: null })}>Reverse all pages</button>
             </div>
             {showThumbnails && (
               <PdfThumbnails

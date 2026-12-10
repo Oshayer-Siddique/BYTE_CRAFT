@@ -86,6 +86,9 @@ pub enum PdfAction {
         height_points: f64,
         count: NonZeroU16,
     },
+    Reverse {
+        range: Option<String>,
+    },
     Rotate {
         degrees: u16,
         ranges: Option<String>,
@@ -107,6 +110,7 @@ enum Operation {
     Duplicate(Vec<RangeInclusive<u32>>, u32),
     Insert(Option<Vec<RangeInclusive<u32>>>, u32),
     InsertBlank(BlankPages, PagePlacement),
+    Reverse(Option<RangeInclusive<u32>>),
     Rotate(ClockwiseRotation, Option<Vec<RangeInclusive<u32>>>),
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
@@ -318,6 +322,27 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     "blank-pages-inserted.pdf",
                 )
             }
+            PdfAction::Reverse { range } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to reverse pages.".to_owned());
+                }
+                let range = range
+                    .as_deref()
+                    .map(|text| {
+                        let ranges = parse_ranges(text)?;
+                        let [range] = ranges.as_slice() else {
+                            return Err("Enter one contiguous page range to reverse.".to_owned());
+                        };
+                        Ok(range.clone())
+                    })
+                    .transpose()?;
+                (
+                    "pdf.reverse-pdf-pages",
+                    selection,
+                    Operation::Reverse(range),
+                    "reversed.pdf",
+                )
+            }
             PdfAction::Rotate { degrees, ranges } => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to rotate pages.".to_owned());
@@ -484,6 +509,14 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     &started.request.inputs[0],
                     blank,
                     placement,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::Reverse(range) => engine
+                .reverse_pages(
+                    &started.request.inputs[0],
+                    range.as_ref(),
                     &started.request.output,
                     cancelled,
                 )
