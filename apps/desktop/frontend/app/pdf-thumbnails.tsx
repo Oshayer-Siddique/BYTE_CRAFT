@@ -47,10 +47,10 @@ function Thumbnail({ pdf, page }: { pdf: PDFDocumentProxy; page: number }) {
   }, [pdf, page]);
 
   return (
-    <div className="grid h-44 place-items-center rounded bg-slate-900">
+    <div className="thumb-canvas">
       <canvas ref={canvasRef} aria-label={`Preview of page ${page}`} hidden={preview !== "ready"} />
       {preview !== "ready" && (
-        <span className="px-2 text-center text-xs text-slate-300">
+        <span className="thumb-placeholder">
           {preview === "failed" ? "Preview unavailable" : "Loading page…"}
         </span>
       )}
@@ -118,10 +118,10 @@ export default function PdfThumbnails({ busy, onSave, onClose }: Props) {
     });
   }
 
-  const action = "rounded border border-emerald-200/30 px-2 py-1 text-sm text-emerald-100 hover:bg-emerald-100/10 disabled:opacity-40";
+  const action = "secondary small";
 
   return (
-    <section aria-label="PDF thumbnail order" className="space-y-4 rounded-xl border border-emerald-200/20 p-4">
+    <section aria-label="PDF thumbnail order" className="thumb-editor">
       <div className="flex flex-wrap items-center gap-3">
         <button className={action} onClick={onClose} disabled={busy}>Close thumbnails</button>
         {preview && (
@@ -130,15 +130,15 @@ export default function PdfThumbnails({ busy, onSave, onClose }: Props) {
           </button>
         )}
       </div>
-      {error ? <p role="alert" className="text-sm text-red-300">{error}</p> : !preview ? (
+      {error ? <p role="alert" className="error-box">{error}</p> : !preview ? (
         <p role="status" className="text-sm">Loading PDF thumbnails…</p>
       ) : (
         <>
-          <ol className="grid grid-cols-2 gap-3 sm:grid-cols-4" start={start + 1}>
+          <ol className="thumb-grid" start={start + 1}>
             {preview.order.slice(start, start + PAGE_GROUP_SIZE).map((page, offset) => {
               const position = start + offset;
               return (
-                <li key={page} data-page={page} className="rounded-lg border border-emerald-200/15 p-2">
+                <li key={page} data-page={page} className="thumb-item">
                   <div
                     draggable={!busy}
                     className="cursor-grab"

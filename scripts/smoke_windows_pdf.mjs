@@ -191,23 +191,40 @@ try {
     assert.equal(Number(count.stdout.trim()), pages);
   }
 
+  async function openTool(name) {
+    const selector = `[...document.querySelectorAll(".tool-card")].find(card => card.querySelector("strong")?.textContent === ${JSON.stringify(name)})`;
+    await poll(() => evaluate(`Boolean(${selector} && !${selector}.disabled)`), `Tool "${name}" was unavailable.`);
+    await evaluate(`${selector}.click()`);
+  }
+  async function switchTool(name) {
+    await click("Back to tools");
+    await openTool(name);
+  }
+  async function changeFiles(names) {
+    await click("Back to tools");
+    await click("Change files");
+    await nativeDialog(app.pid, names);
+  }
+
+  await openTool("Compress PDF");
   await click("Choose PDFs");
   await nativeDialog(app.pid, input);
   await save("Compress losslessly", compressed, 1);
   const output = await readFile(compressed);
   assert(output.length < original.length);
 
-  await evaluate('document.querySelector("input").focus()');
+  await switchTool("Extract pages");
+  await evaluate('document.querySelector(".editor-fields input").focus()');
   await command("Input.insertText", { text: "1" });
   await save("Extract pages", extracted, 1);
 
-  await click("Choose PDFs");
-  await nativeDialog(app.pid, `"${input}" "${second}"`);
+  await changeFiles(`"${input}" "${second}"`);
   const first = await poll(
     () => evaluate('document.querySelectorAll("ol li").length === 2 && document.querySelector("ol li span").textContent'),
     "Two selected PDFs never reached the workspace.",
   );
   if (first === "input.pdf") await click("Move input.pdf down", true);
+  await openTool("Merge PDFs");
   await save("Merge PDFs", merged, 2);
   const inspected = join(directory, "merge-check.qdf");
   await execute(qpdf, ["--qdf", "--stream-data=uncompress", merged, inspected]);
@@ -216,8 +233,8 @@ try {
   const secondMarker = mergedContent.indexOf("Second marker.");
   assert(secondMarker >= 0 && firstMarker > secondMarker, "The GUI-selected merge order was not preserved.");
 
-  await click("Choose PDFs");
-  await nativeDialog(app.pid, merged);
+  await changeFiles(merged);
+  await openTool("Split PDF");
   await click("Split PDF");
   await nativeDialog(app.pid);
   await waitForResult("Split PDF");
@@ -238,6 +255,7 @@ try {
     await command("Input.insertText", { text: value });
   }
 
+  await switchTool("Remove pages");
   await fill("1, 3-5", "2");
   const remaining = join(directory, "remaining.pdf");
   await save("Remove pages", remaining, 1);
@@ -246,6 +264,7 @@ try {
   const remainingText = await readFile(remainingQdf, "latin1");
   assert(remainingText.includes("Second marker.") && !remainingText.includes("Input marker."));
 
+  await switchTool("Reorder pages");
   await fill("3, 1, 2", "2, 1");
   const reordered = join(directory, "reordered.pdf");
   await save("Reorder pages", reordered, 2);
@@ -255,6 +274,13 @@ try {
   const reorderedInput = reorderedText.indexOf("Input marker.");
   assert(reorderedInput >= 0 && reorderedText.indexOf("Second marker.") > reorderedInput);
 
+  await switchTool("Rotate pages");
+  await evaluate(`(() => {
+    const mode = document.querySelector(".editor-fields select");
+    mode.value = "range";
+    mode.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await fill("1, 3-5", "2");
   const rotated = join(directory, "rotated.pdf");
   await save("Rotate selected pages", rotated, 2);
   const rotationData = await execute(qpdf, ["--json=2", "--json-key=pages", "--json-key=qpdf", rotated]);
@@ -264,15 +290,17 @@ try {
     [0, 90],
   );
 
+  await switchTool("Duplicate pages");
+  await fill("1, 3-5", "2");
   await save("Duplicate selected pages", join(directory, "duplicated.pdf"), 3);
 
-  await click("Choose PDFs");
-  await nativeDialog(app.pid, `"${input}" "${second}"`);
+  await changeFiles(`"${input}" "${second}"`);
   const insertBase = await poll(
     () => evaluate('document.querySelectorAll("ol li").length === 2 && document.querySelector("ol li span").textContent'),
     "The base and source PDFs did not reach the workspace.",
   );
   if (insertBase === "second.pdf") await click("Move second.pdf down", true);
+  await openTool("Insert pages");
   const inserted = join(directory, "inserted.pdf");
   await save("Insert pages", inserted, 2);
   const insertedQdf = join(directory, "inserted.qdf");
@@ -280,8 +308,8 @@ try {
   const insertedText = await readFile(insertedQdf, "latin1");
   assert(insertedText.indexOf("Second marker.") >= 0 && insertedText.indexOf("Input marker.") > insertedText.indexOf("Second marker."));
 
-  await click("Choose PDFs");
-  await nativeDialog(app.pid, merged);
+  await changeFiles(merged);
+  await openTool("Reorder pages");
   await click("Show thumbnails");
   await poll(async () => {
     const previewError = await evaluate(`document.querySelector('[aria-label="PDF thumbnail order"] [role=alert]')?.textContent`);
@@ -314,9 +342,9 @@ try {
   const visualText = await readFile(visualQdf, "latin1");
   assert(visualText.indexOf("Input marker.") >= 0 && visualText.indexOf("Second marker.") > visualText.indexOf("Input marker."));
 
-  await evaluate('document.querySelector("details summary").click()');
+  await switchTool("Insert blank pages");
   await evaluate(`(() => {
-    const orientation = [...document.querySelectorAll("details select")]
+    const orientation = [...document.querySelectorAll(".editor-fields select")]
       .find((select) => [...select.options].some((option) => option.value === "landscape"));
     orientation.value = "landscape";
     orientation.dispatchEvent(new Event("change", { bubbles: true }));
@@ -329,6 +357,7 @@ try {
   const blankPage = blankDocument.qpdf[1][`obj:${blankDocument.pages[0].object}`].value;
   assert.deepEqual(blankPage["/MediaBox"], [0, 0, 841.89, 595.28]);
 
+  await switchTool("Reverse pages");
   const reversed = join(directory, "reversed.pdf");
   await save("Reverse all pages", reversed, 2);
   const reversedQdf = join(directory, "reversed.qdf");

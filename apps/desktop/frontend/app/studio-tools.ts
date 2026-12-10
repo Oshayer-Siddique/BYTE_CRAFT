@@ -1,0 +1,31 @@
+export const groups = ["Organize", "Edit pages", "Optimize"] as const;
+export type Group = typeof groups[number];
+
+export const tools = [
+  { id: "compress", name: "Compress PDF", description: "Reduce file size while preserving image quality.", group: "Optimize" },
+  { id: "merge", name: "Merge PDFs", description: "Combine documents in the order you choose.", group: "Organize" },
+  { id: "split", name: "Split PDF", description: "Divide a document into separate files.", group: "Organize" },
+  { id: "reorder", name: "Reorder pages", description: "Arrange pages visually or by page number.", group: "Organize" },
+  { id: "extract", name: "Extract pages", description: "Save selected pages as a new document.", group: "Organize" },
+  { id: "rotate", name: "Rotate pages", description: "Turn individual pages or the whole document.", group: "Edit pages" },
+  { id: "remove", name: "Remove pages", description: "Save a copy with selected pages removed.", group: "Edit pages" },
+  { id: "insert", name: "Insert pages", description: "Bring pages in from another PDF.", group: "Edit pages" },
+  { id: "duplicate", name: "Duplicate pages", description: "Copy a page range to another position.", group: "Edit pages" },
+  { id: "blank", name: "Insert blank pages", description: "Add blank sheets in a preset or custom size.", group: "Edit pages" },
+  { id: "reverse", name: "Reverse pages", description: "Flip the order of a document or range.", group: "Organize" },
+] as const satisfies ReadonlyArray<{ id: string; name: string; description: string; group: Group }>;
+
+export type StudioTool = typeof tools[number];
+export type ToolId = StudioTool["id"];
+
+export function acceptsFiles(id: ToolId, count: number) {
+  if (id === "merge") return count >= 2;
+  if (id === "insert") return count === 2;
+  return count === 1;
+}
+
+export function selectionHint(id: ToolId) {
+  if (id === "merge") return "Choose two or more PDFs to combine.";
+  if (id === "insert") return "Choose two PDFs. Place the destination document first.";
+  return "Choose one PDF to get started.";
+}

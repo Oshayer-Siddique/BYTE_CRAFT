@@ -23,6 +23,10 @@ See [architecture](architecture.md), [environment report](environment-report.md)
 6. Reparse each final candidate, inspect document invariants, and verify changed lossless image samples and representative page rendering. Detect signed PDFs before rewriting and require an explicit choice to produce a copy whose original signature cannot be preserved. Publish only after validation. If no valid candidate saves space, report that result and retain the original.
 7. Benchmark structural DEFLATE against Zopfli first. Benchmark image encoders separately on text-heavy documents, repeated assets, bitonal scans, color scans, and already optimized files. Record bytes saved, wall time, peak memory, validation results, and reader compatibility. Use the results to decide which optional encoders ship.
 
+## Desktop experience
+
+The owner prioritized the working desktop interface after BYCR-25. BYCR-26 introduces a PDF Studio with a browsable tool library, selection-aware navigation, and a dedicated editor for each implemented operation. Continue with keyboard tool discovery, saved favorites, and native file intake before expanding PDF operations. This sequence preserves the frozen processing-tool catalog.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

@@ -12,7 +12,7 @@ npm ci
 npm run tauri -- dev
 ```
 
-Run `npm run build` followed by `npm test` to verify the static export. Use `npm run tauri -- build --no-bundle` to build a native executable. The initial shell verifies the connection to the Rust core by displaying its version. File processing arrives in later feature branches.
+Run `npm run build` followed by `npm test` to verify the static export. Use `npm run tauri -- build --no-bundle` to build a native executable. PDF Studio shows the implemented tools. Open a tool to see its input requirements, or choose PDFs first to browse compatible operations. The native file picker and save dialogs keep document processing on the device.
 
 ## Try PDF merging with a local QPDF installation
 

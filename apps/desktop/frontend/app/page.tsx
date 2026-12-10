@@ -1,79 +1,43 @@
 "use client";
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
-import PdfThumbnails from "./pdf-thumbnails";
+import { useEffect, useRef, useState } from "react";
+import PdfEditor, { type PdfAction } from "./pdf-editor";
+import { Brand, Icon, groupIcon } from "./studio-icon";
+import { acceptsFiles, groups, selectionHint, tools, type Group, type StudioTool } from "./studio-tools";
 
-const PAPER_SIZES = {
-  A3: [841.89, 1190.55],
-  A4: [595.28, 841.89],
-  A5: [419.53, 595.28],
-  Letter: [612, 792],
-  Legal: [612, 1008],
-} as const;
-
-type PaperSize = keyof typeof PAPER_SIZES | "custom";
-
-type PdfAction =
-  | { kind: "merge"; order: number[] }
-  | { kind: "extract"; ranges: string }
-  | { kind: "remove"; ranges: string }
-  | { kind: "reorder"; order: string }
-  | { kind: "duplicate"; ranges: string; after: number }
-  | { kind: "insert"; order: number[]; ranges: string | null; after: number }
-  | { kind: "insert_blank"; page: number; before: boolean; width_points: number; height_points: number; count: number }
-  | { kind: "reverse"; range: string | null }
-  | { kind: "rotate"; degrees: number; ranges: string | null }
-  | { kind: "split_every"; pages: number }
-  | { kind: "split_ranges"; ranges: string }
-  | { kind: "compress" };
 type PdfResult =
   | { kind: "saved"; path: string; pages: number; saved_bytes: number | null }
   | { kind: "split"; path: string; parts: number }
   | { kind: "no_savings" };
-type Activity = "idle" | "selecting" | "processing";
+
+function PaperStack() {
+  return <div className="paper-art" aria-hidden="true"><i className="register top" /><i className="register bottom" />
+    <div className="paper-stack"><div className="sheet sheet-back" /><div className="sheet sheet-mid" />
+      <div className="sheet sheet-front"><div className="sheet-type">PDF</div><div className="engraving" /><div className="paper-rules" /></div>
+    </div>
+  </div>;
+}
 
 export default function Home() {
   const [desktop, setDesktop] = useState(false);
-  const [activity, setActivity] = useState<Activity>("idle");
+  const [activity, setActivity] = useState<"idle" | "selecting" | "processing">("idle");
   const [running, setRunning] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [files, setFiles] = useState<string[]>([]);
+  const [selectionVersion, setSelectionVersion] = useState(0);
   const [order, setOrder] = useState<number[]>([]);
-  const [ranges, setRanges] = useState("");
-  const [pageOrder, setPageOrder] = useState("");
-  const [showThumbnails, setShowThumbnails] = useState(false);
-  const [rotation, setRotation] = useState(90);
-  const [insertionPoint, setInsertionPoint] = useState("0");
-  const [insertRanges, setInsertRanges] = useState("");
-  const [paper, setPaper] = useState<PaperSize>("A4");
-  const [landscape, setLandscape] = useState(false);
-  const [customWidth, setCustomWidth] = useState("");
-  const [customHeight, setCustomHeight] = useState("");
-  const [blankCount, setBlankCount] = useState("1");
-  const [blankAnchor, setBlankAnchor] = useState("1");
-  const [blankBefore, setBlankBefore] = useState(true);
-  const [pagesPerFile, setPagesPerFile] = useState("1");
   const [result, setResult] = useState<PdfResult | null>(null);
   const [error, setError] = useState("");
+  const [group, setGroup] = useState<Group | null>(null);
+  const [tool, setTool] = useState<StudioTool | null>(null);
+  const [menu, setMenu] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
   const busy = activity !== "idle";
-  const afterPage = Number(insertionPoint);
-  const validInsertionPoint = insertionPoint !== "" && Number.isInteger(afterPage) && afterPage >= 0 && afterPage <= 0xffffffff;
-  const dimensions = paper === "custom" ? [Number(customWidth), Number(customHeight)] : PAPER_SIZES[paper];
-  const shorter = Math.min(...dimensions);
-  const longer = Math.max(...dimensions);
-  const blankPage = Number(blankAnchor);
-  const blankPages = Number(blankCount);
-  const validBlankPage = shorter >= 3 && longer <= 14400
-    && Number.isInteger(blankPage) && blankPage >= 1 && blankPage <= 0xffffffff
-    && Number.isInteger(blankPages) && blankPages >= 1 && blankPages <= 65535;
-  const splitSize = Number(pagesPerFile);
-  const validSplitSize = Number.isInteger(splitSize) && splitSize > 0 && splitSize <= 0xffffffff;
+  const compatible = tools.filter((item) => !files.length || acceptsFiles(item.id, files.length));
+  const visible = compatible.filter((item) => !group || item.group === group);
 
-  useEffect(() => {
-    void Promise.resolve().then(() => setDesktop(isTauri()));
-  }, []);
-
+  useEffect(() => { void Promise.resolve().then(() => setDesktop(isTauri())); }, []);
   useEffect(() => {
     if (activity !== "processing") return;
     let active = true;
@@ -83,11 +47,20 @@ export default function Home() {
         () => { if (active) setRunning(false); },
       );
     }, 250);
-    return () => {
-      active = false;
-      window.clearInterval(interval);
-    };
+    return () => { active = false; window.clearInterval(interval); };
   }, [activity]);
+
+  function navigate(next: StudioTool | null, filter: Group | null = group) {
+    setTool(next);
+    setGroup(filter);
+    setMenu(false);
+    setResult(null);
+    setError("");
+    requestAnimationFrame(() => {
+      title.current?.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    });
+  }
 
   async function selectFiles() {
     setActivity("selecting");
@@ -97,21 +70,13 @@ export default function Home() {
       if (selection) {
         setFiles(selection);
         setOrder(selection.map((_, index) => index));
-        setRanges("");
-        setPageOrder("");
-        setShowThumbnails(false);
-        setRotation(90);
-        setInsertionPoint("0");
-        setInsertRanges("");
-        setBlankAnchor("1");
-        setPagesPerFile("1");
+        setSelectionVersion((version) => version + 1);
         setResult(null);
+        if (!tool) setGroup(null);
       }
     } catch (error) {
       setError(String(error));
-    } finally {
-      setActivity("idle");
-    }
+    } finally { setActivity("idle"); }
   }
 
   function move(position: number, offset: number) {
@@ -122,198 +87,78 @@ export default function Home() {
       [next[position], next[target]] = [next[target], next[position]];
       return next;
     });
+    setResult(null);
   }
 
   async function processPdf(action: PdfAction) {
     setActivity("processing");
     setResult(null);
     setError("");
-    try {
-      setResult(await invoke<PdfResult | null>("run_pdf", { action }));
-    } catch (error) {
-      setError(String(error));
-    } finally {
-      setRunning(false);
-      setCancelling(false);
-      setActivity("idle");
-    }
+    try { setResult(await invoke<PdfResult | null>("run_pdf", { action })); }
+    catch (error) { setError(String(error)); }
+    finally { setRunning(false); setCancelling(false); setActivity("idle"); }
   }
 
   async function cancel() {
-    try {
-      setCancelling(await invoke<boolean>("cancel_pdf"));
-    } catch (error) {
-      setError(String(error));
-    }
+    try { setCancelling(await invoke<boolean>("cancel_pdf")); }
+    catch (error) { setError(String(error)); }
   }
 
-  const button = "rounded-lg border border-emerald-200/30 px-4 py-2 text-sm font-medium text-emerald-100 hover:bg-emerald-100/10 disabled:opacity-40";
-  const status = activity === "selecting"
-    ? "Choose PDF files."
-    : activity === "processing"
-      ? cancelling ? "Cancelling PDF job…" : running ? "Processing PDF…" : "Choose an output location."
-      : result?.kind === "no_savings" ? "No size savings found. The original is unchanged."
-        : result?.kind === "split" ? `Saved ${result.parts} PDF ${result.parts === 1 ? "file" : "files"}.`
-          : result?.kind === "saved" ? `Saved ${result.pages} ${result.pages === 1 ? "page" : "pages"}.`
-        : desktop ? "" : "Open the desktop app to work with local files.";
+  const status = activity === "selecting" ? "Choose PDF files."
+    : activity === "processing" ? cancelling ? "Cancelling PDF job…" : running ? "Processing PDF…" : "Choose an output location."
+    : result?.kind === "no_savings" ? "This PDF is already optimized. No smaller copy was produced."
+    : result?.kind === "split" ? `Saved ${result.parts} PDF ${result.parts === 1 ? "file" : "files"}.`
+    : result?.kind === "saved" ? `Saved ${result.pages} ${result.pages === 1 ? "page" : "pages"}.` : "";
+  const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={selectFiles}><Icon name="folder" size={17} />{files.length ? "Change files" : "Choose PDFs"}</button>;
+  const intake = !files.length ? <section className="intake" aria-label="Open files">
+    <div className="intake-copy"><h2>Open your documents</h2><p>{tool ? selectionHint(tool.id) : "Choose PDFs to start working on your files."}</p>
+      {select}{!desktop && <small>File access requires the desktop app.</small>}
+    </div><PaperStack />
+  </section> : <section className="source-panel" aria-label="Selected PDFs">
+    <div className="section-line"><h2>Source {files.length === 1 ? "file" : "files"} <span className="count">{files.length}</span></h2>{select}</div>
+    <ol className="source-list">{order.map((file, position) => <li key={file}><Icon name="file" size={19} /><span className="filename" title={files[file]}>{files[file]}</span>
+      {order.length > 1 && <div className="file-actions">
+        <button className="icon-button" disabled={busy || position === 0} onClick={() => move(position, -1)} aria-label={`Move ${files[file]} up`}><Icon name="up" size={16} /></button>
+        <button className="icon-button" disabled={busy || position === order.length - 1} onClick={() => move(position, 1)} aria-label={`Move ${files[file]} down`}><Icon name="down" size={16} /></button>
+      </div>}</li>)}</ol>
+  </section>;
 
-  return (
-    <main className="mx-auto max-w-4xl px-6 py-16">
-      <header className="border-t border-emerald-300/40 pt-10">
-        <h1 className="text-6xl font-semibold tracking-tight sm:text-7xl">ByteCraft</h1>
-        <p className="mt-4 text-lg text-slate-300">Organize and compress PDFs locally.</p>
-      </header>
-      <section className="mt-10 space-y-5" aria-label="PDF workspace">
-        <button className={button} disabled={!desktop || busy} onClick={selectFiles}>Choose PDFs</button>
-        {order.length > 0 && (
-          <ol className="divide-y divide-emerald-200/15 rounded-xl border border-emerald-200/15">
-            {order.map((file, position) => (
-              <li key={file} className="flex items-center justify-between gap-4 px-4 py-3">
-                <span className="min-w-0 truncate" title={files[file]}>{files[file]}</span>
-                {order.length > 1 && (
-                  <div className="flex shrink-0 gap-2">
-                    <button className={button} disabled={busy || position === 0} onClick={() => move(position, -1)} aria-label={`Move ${files[file]} up`}>Up</button>
-                    <button className={button} disabled={busy || position === order.length - 1} onClick={() => move(position, 1)} aria-label={`Move ${files[file]} down`}>Down</button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ol>
-        )}
-        {order.length > 1 && (
-          <button className={button} disabled={busy} onClick={() => processPdf({ kind: "merge", order })}>Merge PDFs</button>
-        )}
-        {order.length === 2 && (
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="grid gap-2 text-sm">
-              Pages from the second PDF (blank = all)
-              <input className="rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" value={insertRanges} onChange={(event) => setInsertRanges(event.target.value)} placeholder="2-4" disabled={busy} />
-            </label>
-            <label className="grid gap-2 text-sm">
-              Insert after page in the first PDF (0 = before page 1)
-              <input className="w-36 rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" type="number" min="0" step="1" value={insertionPoint} onChange={(event) => setInsertionPoint(event.target.value)} disabled={busy} />
-            </label>
-            <button className={button} disabled={busy || !validInsertionPoint} onClick={() => processPdf({ kind: "insert", order, ranges: insertRanges.trim() || null, after: afterPage })}>Insert pages</button>
-          </div>
-        )}
-        {order.length === 1 && (
-          <>
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="grid gap-2 text-sm">
-                Page ranges
-                <input className="rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" value={ranges} onChange={(event) => setRanges(event.target.value)} placeholder="1, 3-5" disabled={busy} />
-              </label>
-              <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "extract", ranges })}>Extract pages</button>
-              <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "split_ranges", ranges })}>Split by ranges</button>
-              <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "remove", ranges })}>Remove pages</button>
-            </div>
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="grid gap-2 text-sm">
-                Pages per split file
-                <input className="w-36 rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" type="number" min="1" step="1" value={pagesPerFile} onChange={(event) => setPagesPerFile(event.target.value)} disabled={busy} />
-              </label>
-              <button className={button} disabled={busy || !validSplitSize} onClick={() => processPdf({ kind: "split_every", pages: splitSize })}>Split PDF</button>
-              <button className={button} disabled={busy} onClick={() => processPdf({ kind: "compress" })}>Compress losslessly</button>
-            </div>
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="grid gap-2 text-sm">
-                Full page order
-                <input className="rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" value={pageOrder} onChange={(event) => setPageOrder(event.target.value)} placeholder="3, 1, 2" disabled={busy} />
-              </label>
-              <button className={button} disabled={busy || !pageOrder.trim()} onClick={() => processPdf({ kind: "reorder", order: pageOrder })}>Reorder pages</button>
-              {!showThumbnails && <button className={button} disabled={busy} onClick={() => setShowThumbnails(true)}>Show thumbnails</button>}
-              <button className={button} disabled={busy || !ranges.trim() || ranges.includes(",")} onClick={() => processPdf({ kind: "reverse", range: ranges })}>Reverse one range</button>
-              <button className={button} disabled={busy} onClick={() => processPdf({ kind: "reverse", range: null })}>Reverse all pages</button>
-            </div>
-            {showThumbnails && (
-              <PdfThumbnails
-                busy={busy}
-                onClose={() => setShowThumbnails(false)}
-                onSave={(order) => processPdf({ kind: "reorder", order: order.join(", ") })}
-              />
-            )}
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="grid gap-2 text-sm">
-                Clockwise rotation
-                <select className="rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" value={rotation} onChange={(event) => setRotation(Number(event.target.value))} disabled={busy}>
-                  <option value={90}>90°</option>
-                  <option value={180}>180°</option>
-                  <option value={270}>270°</option>
-                </select>
-              </label>
-              <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "rotate", degrees: rotation, ranges })}>Rotate selected pages</button>
-              <button className={button} disabled={busy} onClick={() => processPdf({ kind: "rotate", degrees: rotation, ranges: null })}>Rotate all pages</button>
-            </div>
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="grid gap-2 text-sm">
-                Insert after page (0 = before page 1)
-                <input className="w-36 rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" type="number" min="0" step="1" value={insertionPoint} onChange={(event) => setInsertionPoint(event.target.value)} disabled={busy} />
-              </label>
-              <button className={button} disabled={busy || !validInsertionPoint || !ranges.trim()} onClick={() => processPdf({ kind: "duplicate", ranges, after: afterPage })}>Duplicate selected pages</button>
-            </div>
-            <details className="rounded-lg border border-emerald-200/15 p-4">
-              <summary className="cursor-pointer font-medium">Blank pages</summary>
-              <div className="mt-4 flex flex-wrap items-end gap-3">
-                <label className="grid gap-2 text-sm">
-                  Position
-                  <select className={button} value={blankBefore ? "before" : "after"} onChange={(event) => setBlankBefore(event.target.value === "before")} disabled={busy}>
-                    <option value="before">Before page</option>
-                    <option value="after">After page</option>
-                  </select>
-                </label>
-                <label className="grid gap-2 text-sm">
-                  Reference page
-                  <input className={`${button} w-24`} type="number" min="1" step="1" value={blankAnchor} onChange={(event) => setBlankAnchor(event.target.value)} disabled={busy} />
-                </label>
-                <label className="grid gap-2 text-sm">
-                  Blank page count
-                  <input className={`${button} w-24`} type="number" min="1" step="1" value={blankCount} onChange={(event) => setBlankCount(event.target.value)} disabled={busy} />
-                </label>
-                <label className="grid gap-2 text-sm">
-                  Page size
-                  <select className={button} value={paper} onChange={(event) => setPaper(event.target.value as PaperSize)} disabled={busy}>
-                    {Object.keys(PAPER_SIZES).map((size) => <option key={size} value={size}>{size}</option>)}
-                    <option value="custom">Custom</option>
-                  </select>
-                </label>
-                <label className="grid gap-2 text-sm">
-                  Orientation
-                  <select className={button} value={landscape ? "landscape" : "portrait"} onChange={(event) => setLandscape(event.target.value === "landscape")} disabled={busy}>
-                    <option value="portrait">Portrait</option>
-                    <option value="landscape">Landscape</option>
-                  </select>
-                </label>
-                {paper === "custom" && (
-                  <>
-                    <label className="grid gap-2 text-sm">
-                      Width (pt)
-                      <input className={`${button} w-32`} type="number" min="3" max="14400" step="any" value={customWidth} onChange={(event) => setCustomWidth(event.target.value)} disabled={busy} />
-                    </label>
-                    <label className="grid gap-2 text-sm">
-                      Height (pt)
-                      <input className={`${button} w-32`} type="number" min="3" max="14400" step="any" value={customHeight} onChange={(event) => setCustomHeight(event.target.value)} disabled={busy} />
-                    </label>
-                  </>
-                )}
-                <button className={button} disabled={busy || !validBlankPage} onClick={() => processPdf({
-                  kind: "insert_blank", page: blankPage, before: blankBefore, count: blankPages,
-                  width_points: landscape ? longer : shorter, height_points: landscape ? shorter : longer,
-                })}>Insert blank pages</button>
-              </div>
-            </details>
-          </>
-        )}
-        {running && <button className={button} disabled={cancelling} onClick={cancel}>Cancel job</button>}
-        <p role="status" className="text-sm text-emerald-200">{status}</p>
-        {result?.kind === "split" && <p className="break-all text-sm text-slate-300">{result.path}</p>}
-        {result?.kind === "saved" && (
-          <div className="text-sm text-slate-300">
-            <p className="break-all">{result.path}</p>
-            {result.saved_bytes !== null && <p>Reduced by {result.saved_bytes.toLocaleString()} bytes.</p>}
-          </div>
-        )}
-        {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-      </section>
+  return <div className="studio-shell">
+    <a className="skip-link" href="#content">Skip to workspace</a>
+    <aside className={`rail ${menu ? "expanded" : ""}`}>
+      <div className="brand-line"><Brand /><button className="menu-toggle icon-button" aria-expanded={menu} aria-controls="studio-nav" aria-label="Workspace navigation" onClick={() => setMenu(!menu)}><Icon name={menu ? "close" : "menu"} /></button></div>
+      <nav id="studio-nav" aria-label="Workspace">
+        <p className="rail-label">Workspace</p>
+        <button aria-current={!group ? "page" : undefined} disabled={busy} onClick={() => navigate(null, null)}><Icon name="studio" />PDF Studio</button>
+        <p className="rail-label collection-label">Tool groups</p>
+        {groups.map((item) => <button key={item} aria-current={group === item ? "page" : undefined} disabled={busy} onClick={() => navigate(null, item)}><Icon name={groupIcon[item]} />{item}</button>)}
+      </nav>
+      <div className="rail-foot"><Icon name="shield" size={17} /><span>Local processing</span></div>
+    </aside>
+    <main id="content" className="workspace">
+      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>PDF Studio</b></div><span className="local-indicator"><i />On device</span></header>
+      <div className="desk">
+        {tool && <button className="back" disabled={busy} onClick={() => navigate(null)}><Icon name="back" size={16} />Back to tools</button>}
+        <header className="page-heading"><h1 tabIndex={-1} ref={title}>{tool?.name ?? group ?? "PDF Studio"}</h1><p>{tool?.description ?? (group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>
+        {intake}
+        <div className="feedback" role="status" aria-live="polite">{status && <div className={result ? "result-box" : "progress-box"}>{result && <Icon name="check" size={18} />}<div><strong>{status}</strong>
+          {result && result.kind !== "no_savings" && <p className="output-path">{result.path}</p>}
+          {result?.kind === "saved" && result.saved_bytes !== null && <p>Reduced by {result.saved_bytes.toLocaleString()} bytes.</p>}
+        </div></div>}</div>
+        {running && <button className="secondary" disabled={cancelling} onClick={cancel}>Cancel job</button>}
+        {error && <p className="error-box" role="alert">{error}</p>}
+        {tool ? files.length > 0 && (acceptsFiles(tool.id, files.length)
+          ? <PdfEditor key={`${tool.id}-${selectionVersion}`} id={tool.id} order={order} busy={busy} run={processPdf} />
+          : <p className="setting-note">{selectionHint(tool.id)}</p>)
+          : <section className="library" aria-label="Tool library">
+            <div className="section-line"><h2>{files.length ? "Compatible tools" : "Tool library"} <span className="count">{visible.length}</span></h2></div>
+            <div className="tool-grid">{visible.map((item) => <button className="tool-card" key={item.id} disabled={busy} onClick={() => navigate(item)}>
+              <span className={`tool-icon tone-${item.group.split(" ")[0].toLowerCase()}`}><Icon name={item.id} size={21} /></span><span className="card-arrow"><Icon name="arrow" size={15} /></span>
+              <strong>{item.name}</strong><span className="description">{item.description}</span>
+            </button>)}</div>
+            {!visible.length && <p className="setting-note">No tools in this group accept the selected files. <button className="text-button" onClick={() => navigate(null, null)}>View compatible tools</button></p>}
+          </section>}
+      </div>
     </main>
-  );
+  </div>;
 }
