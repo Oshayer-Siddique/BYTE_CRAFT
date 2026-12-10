@@ -383,6 +383,7 @@ impl Operation<'_> {
         let mut command = Command::new(&self.qpdf.executable);
         command
             .args(args)
+            .env("QPDF_ZOPFLI", "disabled")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
