@@ -30,15 +30,15 @@ def stream(data, attributes=b""):
     )
 
 
-def write_pdf(path, content, image=None):
+def write_pdf(path, content, image=None, page_size=(612, 792)):
     resources = b"<< /Font << /F1 5 0 R >>"
     if image is not None:
         resources += b" /XObject << /Scan 6 0 R >>"
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-        b"/Contents 4 0 R /Resources " + resources + b" >> >>",
+        (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] "
+         b"/Contents 4 0 R /Resources " % page_size) + resources + b" >> >>",
         stream(content),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]

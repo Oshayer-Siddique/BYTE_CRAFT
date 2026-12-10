@@ -24,3 +24,29 @@ Install Python 3 with Pillow, QPDF, Poppler's `pdfimages`, and the `jbig2` encod
 ```sh
 python3 scripts/benchmark_bitonal_pdf.py "$(command -v qpdf)" "$(command -v jbig2)" "$(command -v pdfimages)"
 ```
+
+## Higher-resolution public-document samples
+
+A follow-up measured both pages of the blank 2025 Form 1040 rendered to 1-bit at 300 DPI, and three existing 1-bit masks extracted from pages 8–10 of the 1959 National Bureau of Standards annual report. Poppler reports the original mask resolution as 350 PPI. All 15 candidate PDFs passed QPDF checks and decoded to identical bitmap bytes. The candidate PDFs normalize each raster to a standalone page for the comparison. They do not replace content in the source documents. [IRS Form 1040 archive](https://www.irs.gov/pub/irs-prior/f1040--2025.pdf) · [NBS annual report](https://nvlpubs.nist.gov/nistpubs/Legacy/MP/nbsmiscellaneouspub229.pdf)
+
+| Sample | Pixels | DEFLATE bytes / ms | CCITT Group 4 bytes / ms | Generic JBIG2 bytes / ms |
+| --- | --- | ---: | ---: | ---: |
+| IRS page 1 | 2,550 × 3,300 | 189,334 / 168.919 | 621,061 / 91.991 | 177,200 / 75.652 |
+| IRS page 2 | 2,550 × 3,300 | 163,687 / 129.781 | 687,795 / 89.888 | 181,510 / 79.060 |
+| NBS page 8 mask | 2,664 × 4,408 | 81,470 / 114.562 | 44,435 / 27.324 | 32,077 / 89.144 |
+| NBS page 9 mask | 2,744 × 4,408 | 152,619 / 179.604 | 85,333 / 38.300 | 58,546 / 102.037 |
+| NBS page 10 mask | 2,648 × 4,404 | 162,528 / 222.320 | 91,015 / 47.202 | 63,493 / 100.468 |
+
+Generic JBIG2 was smallest on four samples. CCITT Group 4 beat DEFLATE on the historic masks and encoded them faster than the other candidates. The historic PDF already uses JBIG2 for these masks, and its reported encoded mask sizes are smaller than the generic re-encodes. An optimizer should preserve the existing stream whenever it wins and try generic encoders primarily on eligible, less compact inputs. Shipping either encoder still requires Windows packaging and reader compatibility checks.
+
+To reproduce with local copies of the linked PDFs, render the form and extract the existing masks. Then pass one `--scan` per 1-bit bitmap.
+
+```sh
+pdftoppm -r 300 -mono -f 1 -l 2 f1040--2025.pdf irs-300
+pdfimages -f 8 -l 10 nbsmiscellaneouspub229.pdf nbs-native
+python3 scripts/benchmark_bitonal_pdf.py "$(command -v qpdf)" "$(command -v jbig2)" "$(command -v pdfimages)" \
+  --scan irs-300-1.pbm --scan irs-300-2.pbm \
+  --scan nbs-native-002.pbm --scan nbs-native-005.pbm --scan nbs-native-008.pbm
+```
+
+Input SHA-256 values were `3d31c226df0d189ced80e039d01cf0f8820c1019681a0f0ca6264de277b7e982` for Form 1040 and `1419b5d5d19e9d9e254fcfd6b711f82ce7ec19ac2b493d615243330fc8c779b5` for the NBS report. The input documents are available from the linked publishers.

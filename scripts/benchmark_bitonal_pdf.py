@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare lossless PDF image filters on generated 1-bit page scans."""
+"""Compare lossless PDF image filters on generated or local 1-bit scans."""
 
 import argparse
 from io import BytesIO
@@ -18,9 +18,8 @@ from benchmark_pdf_compression import run, stream, write_pdf
 
 
 WIDTH, HEIGHT = 612, 792
-PAGE_DRAW = b"q 612 0 0 792 0 0 cm /Scan Do Q\n"
 IMAGE_ATTRIBUTES = (
-    b"/Type /XObject /Subtype /Image /Width 612 /Height 792 "
+    b"/Type /XObject /Subtype /Image /Width %d /Height %d "
     b"/BitsPerComponent 1 /ColorSpace /DeviceGray "
 )
 
@@ -59,14 +58,15 @@ def fixtures():
 
 def group4(image):
     tiff = BytesIO()
-    image.save(tiff, format="TIFF", compression="group4", strip_size=WIDTH * HEIGHT)
+    width, height = image.size
+    image.save(tiff, format="TIFF", compression="group4", strip_size=width * height)
     with Image.open(tiff) as encoded:
         tags = encoded.tag_v2
         (offset,) = tags[273]
         (length,) = tags[279]
         if tags[259] != 4 or tags[262] != 1 or tags.get(266, 1) != 1 or tags.get(293, 0) != 0:
             raise ValueError("unexpected Group 4 TIFF strip encoding")
-        decode = b"/Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 612 /Rows 792 /BlackIs1 true >>"
+        decode = b"/Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns %d /Rows %d /BlackIs1 true >>" % image.size
         data = tiff.getbuffer()[offset:offset + length].tobytes()
         return data, decode
 
@@ -78,9 +78,9 @@ def decode(pdfimages, path, directory):
         return image.convert("1")
 
 
-def benchmark(qpdf, jbig2, pdfimages, directory, repeats):
+def benchmark(qpdf, jbig2, pdfimages, directory, repeats, scans):
     records = []
-    for name, image in fixtures().items():
+    for name, image in scans:
         pbm = directory / "scan.pbm"
         image.save(pbm)
         codecs = {
@@ -91,7 +91,7 @@ def benchmark(qpdf, jbig2, pdfimages, directory, repeats):
                 b"/Filter /JBIG2Decode",
             ),
         }
-        result = {"scan": name}
+        result = {"scan": name, "pixels": image.size}
         for codec, encode in codecs.items():
             timings = []
             for _ in range(repeats):
@@ -99,7 +99,9 @@ def benchmark(qpdf, jbig2, pdfimages, directory, repeats):
                 data, filter_settings = encode()
                 timings.append(time.perf_counter() - started)
             path = directory / f"{codec}.pdf"
-            write_pdf(path, PAGE_DRAW, stream(data, IMAGE_ATTRIBUTES + filter_settings))
+            draw = b"q %d 0 0 %d 0 0 cm /Scan Do Q\n" % image.size
+            attributes = IMAGE_ATTRIBUTES % image.size
+            write_pdf(path, draw, stream(data, attributes + filter_settings), page_size=image.size)
             run(qpdf, "--check", path)
             rendered = decode(pdfimages, path, directory)
             if rendered.size != image.size or rendered.tobytes() != image.tobytes():
@@ -118,16 +120,27 @@ def main():
     for tool in ("qpdf", "jbig2", "pdfimages"):
         parser.add_argument(tool, type=Path, help=f"path to {tool}")
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--scan", action="append", type=Path, help="local 1-bit scan image to measure")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
+    if args.scan:
+        scans = []
+        for path in args.scan:
+            with Image.open(path) as image:
+                if image.mode != "1":
+                    parser.error(f"{path.name} must already be a 1-bit image")
+                scans.append((path.stem, image.copy()))
+    else:
+        scans = fixtures().items()
+
     with tempfile.TemporaryDirectory(prefix="bytecraft-bitonal-") as tmp:
         report = {
             "libtiff": features.version_codec("libtiff"),
             "repeats": args.repeats,
             "fixtures": benchmark(
                 args.qpdf.resolve(strict=True), args.jbig2.resolve(strict=True),
-                args.pdfimages.resolve(strict=True), Path(tmp), args.repeats,
+                args.pdfimages.resolve(strict=True), Path(tmp), args.repeats, scans,
             ),
         }
     print(json.dumps(report, indent=2))
