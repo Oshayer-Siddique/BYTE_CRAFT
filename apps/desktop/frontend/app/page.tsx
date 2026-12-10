@@ -9,6 +9,7 @@ type PdfAction =
   | { kind: "remove"; ranges: string }
   | { kind: "reorder"; order: string }
   | { kind: "duplicate"; ranges: string; after: number }
+  | { kind: "insert"; order: number[]; ranges: string | null; after: number }
   | { kind: "rotate"; degrees: number; ranges: string | null }
   | { kind: "split_every"; pages: number }
   | { kind: "split_ranges"; ranges: string }
@@ -30,6 +31,7 @@ export default function Home() {
   const [pageOrder, setPageOrder] = useState("");
   const [rotation, setRotation] = useState(90);
   const [insertionPoint, setInsertionPoint] = useState("0");
+  const [insertRanges, setInsertRanges] = useState("");
   const [pagesPerFile, setPagesPerFile] = useState("1");
   const [result, setResult] = useState<PdfResult | null>(null);
   const [error, setError] = useState("");
@@ -70,6 +72,7 @@ export default function Home() {
         setPageOrder("");
         setRotation(90);
         setInsertionPoint("0");
+        setInsertRanges("");
         setPagesPerFile("1");
         setResult(null);
       }
@@ -148,6 +151,19 @@ export default function Home() {
         )}
         {order.length > 1 && (
           <button className={button} disabled={busy} onClick={() => processPdf({ kind: "merge", order })}>Merge PDFs</button>
+        )}
+        {order.length === 2 && (
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="grid gap-2 text-sm">
+              Pages from the second PDF (blank = all)
+              <input className="rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" value={insertRanges} onChange={(event) => setInsertRanges(event.target.value)} placeholder="2-4" disabled={busy} />
+            </label>
+            <label className="grid gap-2 text-sm">
+              Insert after page in the first PDF (0 = before page 1)
+              <input className="w-36 rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" type="number" min="0" step="1" value={insertionPoint} onChange={(event) => setInsertionPoint(event.target.value)} disabled={busy} />
+            </label>
+            <button className={button} disabled={busy || !validInsertionPoint} onClick={() => processPdf({ kind: "insert", order, ranges: insertRanges.trim() || null, after: afterPage })}>Insert pages</button>
+          </div>
         )}
         {order.length === 1 && (
           <>

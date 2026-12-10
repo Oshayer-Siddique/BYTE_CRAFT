@@ -358,6 +358,48 @@ impl Qpdf {
         operation.publish(output, expected)
     }
 
+    /// Insert pages from a second PDF after a page in the base document.
+    /// Position zero prepends, and an absent selection takes all source pages.
+    pub fn insert_pages(
+        &self,
+        base: &Path,
+        donor: &Path,
+        ranges: Option<&[RangeInclusive<u32>]>,
+        after: u32,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PdfResult, PdfError> {
+        let operation = self.operation(&cancelled)?;
+        let output = StagedOutput::new(destination)?;
+        let (base, pages) = operation.prepare_edit(base, &output)?;
+        let [before, remainder] = insertion_segments(after, pages)?;
+        let (donor, _) = operation.snapshot_input(donor, output.path())?;
+        let (_, donor_pages) = operation.inspect_input(&donor, 2)?;
+        operation.reject_signatures(&donor)?;
+        let (selection, count) = if let Some(ranges) = ranges {
+            let selected = normalized_ranges(ranges, donor_pages)?;
+            let count = selected.iter().map(|(start, end)| end - start + 1).sum();
+            (format_ranges(&selected), count)
+        } else {
+            ("1-z".to_owned(), donor_pages)
+        };
+        let expected = pages
+            .checked_add(count)
+            .ok_or(PdfError::InvalidInput("too many pages in the result"))?;
+
+        let mut args = vec![qpdf_path(&base)?, OsStr::new("--pages")];
+        if let Some(before) = &before {
+            args.extend([OsStr::new("."), OsStr::new(before)]);
+        }
+        args.extend([qpdf_path(&donor)?, OsStr::new(&selection)]);
+        if let Some(remainder) = &remainder {
+            args.extend([OsStr::new("."), OsStr::new(remainder)]);
+        }
+        args.extend([OsStr::new("--"), qpdf_path(output.path())?]);
+        operation.expect_success(args)?;
+        operation.publish(output, expected)
+    }
+
     /// Recompress PDF structure and compatible lossless streams without
     /// downsampling or running QPDF's lossy image optimization.
     pub fn compress_lossless(

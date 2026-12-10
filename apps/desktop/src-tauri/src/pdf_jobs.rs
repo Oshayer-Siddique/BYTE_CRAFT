@@ -68,6 +68,11 @@ pub enum PdfAction {
         ranges: String,
         after: u32,
     },
+    Insert {
+        order: Vec<usize>,
+        ranges: Option<String>,
+        after: u32,
+    },
     Rotate {
         degrees: u16,
         ranges: Option<String>,
@@ -87,6 +92,7 @@ enum Operation {
     Remove(Vec<RangeInclusive<u32>>),
     Reorder(Vec<u32>),
     Duplicate(Vec<RangeInclusive<u32>>, u32),
+    Insert(Option<Vec<RangeInclusive<u32>>>, u32),
     Rotate(ClockwiseRotation, Option<Vec<RangeInclusive<u32>>>),
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
@@ -216,6 +222,22 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     selection,
                     Operation::Duplicate(parse_ranges(&ranges)?, after),
                     "duplicated.pdf",
+                )
+            }
+            PdfAction::Insert {
+                order,
+                ranges,
+                after,
+            } => {
+                if selection.len() != 2 {
+                    return Err("Select a base PDF and a source PDF.".to_owned());
+                }
+                let ranges = ranges.as_deref().map(parse_ranges).transpose()?;
+                (
+                    "pdf.insert-pdf-pages",
+                    order_inputs(&selection, &order)?,
+                    Operation::Insert(ranges, after),
+                    "inserted.pdf",
                 )
             }
             PdfAction::Rotate { degrees, ranges } => {
@@ -364,6 +386,16 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 .duplicate_pages(
                     &started.request.inputs[0],
                     &ranges,
+                    after,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::Insert(ranges, after) => engine
+                .insert_pages(
+                    &started.request.inputs[0],
+                    &started.request.inputs[1],
+                    ranges.as_deref(),
                     after,
                     &started.request.output,
                     cancelled,

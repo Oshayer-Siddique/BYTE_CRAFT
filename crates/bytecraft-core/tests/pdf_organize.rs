@@ -218,3 +218,58 @@ fn duplicates_selected_pages_at_the_requested_position() -> Result<(), Box<dyn s
     assert_eq!(fs::read(source)?, original);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires BYTECRAFT_QPDF to point to a real QPDF executable"]
+fn inserts_donor_pages_in_the_middle_or_before_the_first_page()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (qpdf, executable) = engine()?;
+    let directory = tempfile::tempdir()?;
+    let base = source(&qpdf, directory.path())?;
+    let donor = directory.path().join("source donor.pdf");
+    common::write_pdf(&donor, "donor marker")?;
+    let base_original = fs::read(&base)?;
+    let donor_original = fs::read(&donor)?;
+
+    let output = directory.path().join("inserted.pdf");
+    let result = qpdf.insert_pages(
+        &base,
+        &donor,
+        Some(std::slice::from_ref(&(1..=1))),
+        2,
+        &output,
+        || false,
+    )?;
+    assert_eq!(result.pages, 5);
+    let pages = page_texts(&executable, &output)?;
+    for (text, marker) in pages.iter().zip([
+        "page marker 1",
+        "page marker 2",
+        "donor marker",
+        "page marker 3",
+        "page marker 4",
+    ]) {
+        assert!(text.contains(marker));
+    }
+
+    let first = directory.path().join("prepended.pdf");
+    qpdf.insert_pages(&base, &donor, None, 0, &first, || false)?;
+    assert!(page_texts(&executable, &first)?[0].contains("donor marker"));
+
+    let rejected = directory.path().join("rejected.pdf");
+    assert!(matches!(
+        qpdf.insert_pages(
+            &base,
+            &donor,
+            Some(std::slice::from_ref(&(2..=2))),
+            1,
+            &rejected,
+            || false
+        ),
+        Err(PdfError::InvalidInput(_))
+    ));
+    assert!(!rejected.exists());
+    assert_eq!(fs::read(base)?, base_original);
+    assert_eq!(fs::read(donor)?, donor_original);
+    Ok(())
+}
