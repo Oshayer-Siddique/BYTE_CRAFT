@@ -3,6 +3,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
 use std::io::{self, Read};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::thread;
@@ -107,6 +108,49 @@ impl Qpdf {
         args.push(OsString::from("--"));
         args.push(output.path().as_os_str().to_owned());
         operation.expect_success(args.iter().map(OsString::as_os_str))?;
+        operation.publish(output, expected_pages)
+    }
+
+    /// Extract one or more inclusive, one-based ranges into one PDF in the
+    /// supplied order. The source is preserved, including when validation fails.
+    pub fn extract_pages(
+        &self,
+        input: &Path,
+        ranges: &[RangeInclusive<u32>],
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PdfResult, PdfError> {
+        if ranges.is_empty() {
+            return Err(PdfError::InvalidInput("select at least one page"));
+        }
+
+        let operation = self.operation(&cancelled)?;
+        let (input, pages) = operation.inspect_input(input, 1)?;
+        let mut expected_pages = 0_u32;
+        let mut selection = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            let (start, end) = (*range.start(), *range.end());
+            if start == 0 || range.is_empty() || end > pages {
+                return Err(PdfError::InvalidInput(
+                    "page range is outside the input or reversed",
+                ));
+            }
+            expected_pages = expected_pages
+                .checked_add(end - start + 1)
+                .ok_or(PdfError::InvalidInput("too many selected pages"))?;
+            selection.push(format!("{start}-{end}"));
+        }
+
+        let output = StagedOutput::new(destination)?;
+        let selection = selection.join(",");
+        operation.expect_success([
+            OsStr::new("--empty"),
+            OsStr::new("--pages"),
+            input.as_os_str(),
+            OsStr::new(&selection),
+            OsStr::new("--"),
+            output.path().as_os_str(),
+        ])?;
         operation.publish(output, expected_pages)
     }
 
