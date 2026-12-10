@@ -1,0 +1,11 @@
+[package]
+name = "bytecraft-desktop"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+bytecraft-core = { path = "../../../crates/bytecraft-core" }
+tauri = "2"

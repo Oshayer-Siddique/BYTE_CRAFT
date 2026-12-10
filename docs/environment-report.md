@@ -16,3 +16,7 @@ Observed on December 10, 2026 from the project directory.
 | Native libraries | Ubuntu runtime packages libwebp7 1.3.2 and libheif1 1.17.6 present. Development headers and remaining native capabilities are unverified or absent |
 
 Use WSL for daily development and native platform environments for release verification. Test the installed Windows desktop app with WebView2 and the Linux packages on clean native Linux environments. The host GPU remains optional.
+
+## Foundation setup
+
+BYCR-2 installed Rust 1.100.1 with Cargo, rustfmt, and Clippy through user-level rustup. Node and npm were reused. Local native Tauri compilation requires the Ubuntu development packages listed in the verification workflow. This WSL session requires password-based sudo for package installation.
