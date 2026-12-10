@@ -1,0 +1,298 @@
+use bytecraft_core::{
+    jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
+    pdf::{PdfError, PdfResult, Qpdf},
+    tools,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    num::NonZeroUsize,
+    ops::RangeInclusive,
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+pub struct PdfJobs {
+    selection: Mutex<Vec<PathBuf>>,
+    queue: Mutex<(JobQueue, Option<JobId>)>,
+    interaction: AtomicBool,
+}
+
+impl Default for PdfJobs {
+    fn default() -> Self {
+        Self {
+            selection: Mutex::default(),
+            queue: Mutex::new((JobQueue::new(NonZeroUsize::MIN, NonZeroUsize::MIN), None)),
+            interaction: AtomicBool::new(false),
+        }
+    }
+}
+
+struct Interaction<'a>(&'a AtomicBool);
+
+impl<'a> Interaction<'a> {
+    fn acquire(flag: &'a AtomicBool) -> Result<Self, String> {
+        flag.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .map_err(|_| "A PDF operation or file dialog is already open.".to_owned())?;
+        Ok(Self(flag))
+    }
+}
+
+impl Drop for Interaction<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PdfAction {
+    Merge { order: Vec<usize> },
+    Extract { ranges: String },
+}
+
+enum Operation {
+    Merge,
+    Extract(Vec<RangeInclusive<u32>>),
+}
+
+#[derive(Serialize)]
+pub struct ResultSummary {
+    path: String,
+    pages: u32,
+}
+
+impl From<PdfResult> for ResultSummary {
+    fn from(result: PdfResult) -> Self {
+        Self {
+            path: result.path.to_string_lossy().into_owned(),
+            pages: result.pages,
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn pick_pdfs(app: AppHandle) -> Result<Option<Vec<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let Some(files) = app
+            .dialog()
+            .file()
+            .add_filter("PDF", &["pdf"])
+            .blocking_pick_files()
+        else {
+            return Ok(None);
+        };
+        let paths = files
+            .into_iter()
+            .map(|file| file.into_path().map_err(|error| error.to_string()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let names = paths
+            .iter()
+            .map(|path| {
+                path.file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        *jobs.selection.lock().map_err(lock_error)? = paths;
+        Ok(Some(names))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultSummary>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let selection = jobs.selection.lock().map_err(lock_error)?.clone();
+        let (tool, inputs, operation, output_name) = match action {
+            PdfAction::Merge { order } => (
+                "pdf.merge",
+                order_inputs(&selection, &order)?,
+                Operation::Merge,
+                "merged.pdf",
+            ),
+            PdfAction::Extract { ranges } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to extract pages.".to_owned());
+                }
+                (
+                    "pdf.extract-pdf-pages",
+                    selection,
+                    Operation::Extract(parse_ranges(&ranges)?),
+                    "extracted.pdf",
+                )
+            }
+        };
+        let executable = std::env::var_os("BYTECRAFT_QPDF")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| {
+                "Set BYTECRAFT_QPDF to the absolute path of your QPDF executable.".to_owned()
+            })?;
+        let engine = Qpdf::new(&executable, Duration::from_secs(120))
+            .map_err(|error| format!("Could not open QPDF: {error}"))?;
+        let Some(output) = app
+            .dialog()
+            .file()
+            .set_file_name(output_name)
+            .add_filter("PDF", &["pdf"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let output = output.into_path().map_err(|error| error.to_string())?;
+        let tool = tools::find(tool)
+            .ok_or_else(|| "PDF operation is missing from the tool registry.".to_owned())?;
+        let started = {
+            let mut state = jobs.queue.lock().map_err(lock_error)?;
+            state
+                .0
+                .enqueue(JobRequest {
+                    tool: tool.id,
+                    inputs,
+                    output,
+                })
+                .map_err(|error| format!("Could not queue PDF job: {error:?}"))?;
+            let started = state
+                .0
+                .start_next()
+                .ok_or_else(|| "Could not start PDF job.".to_owned())?;
+            state.1 = Some(started.id);
+            state
+                .0
+                .update_progress(
+                    started.id,
+                    Progress {
+                        stage: JobStage::Processing,
+                        percent: None,
+                    },
+                )
+                .map_err(|error| format!("Could not update PDF job: {error:?}"))?;
+            started
+        };
+        let cancelled = || started.cancellation.is_requested();
+        let result = match operation {
+            Operation::Merge => {
+                engine.merge(&started.request.inputs, &started.request.output, cancelled)
+            }
+            Operation::Extract(ranges) => engine.extract_pages(
+                &started.request.inputs[0],
+                &ranges,
+                &started.request.output,
+                cancelled,
+            ),
+        };
+        let outcome = match &result {
+            Ok(_) => JobOutcome::Succeeded,
+            Err(PdfError::Cancelled) => JobOutcome::Cancelled,
+            Err(_) => JobOutcome::Failed,
+        };
+        let mut state = jobs.queue.lock().map_err(lock_error)?;
+        state
+            .0
+            .finish(started.id, outcome)
+            .map_err(|error| format!("Could not finish PDF job: {error:?}"))?;
+        state.1 = None;
+        result
+            .map(|pdf| Some(pdf.into()))
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn cancel_pdf(jobs: State<'_, PdfJobs>) -> Result<bool, String> {
+    let mut state = jobs.queue.lock().map_err(lock_error)?;
+    let Some(id) = state.1 else {
+        return Ok(false);
+    };
+    state
+        .0
+        .cancel(id)
+        .map_err(|error| format!("Could not cancel PDF job: {error:?}"))?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn pdf_is_running(jobs: State<'_, PdfJobs>) -> Result<bool, String> {
+    Ok(jobs.queue.lock().map_err(lock_error)?.1.is_some())
+}
+
+fn lock_error<T>(_: std::sync::PoisonError<T>) -> String {
+    "ByteCraft's PDF job state is unavailable.".to_owned()
+}
+
+fn order_inputs(selection: &[PathBuf], order: &[usize]) -> Result<Vec<PathBuf>, String> {
+    if selection.len() < 2 || order.len() != selection.len() {
+        return Err("Select at least two PDFs to merge.".to_owned());
+    }
+    let mut seen = vec![false; selection.len()];
+    order
+        .iter()
+        .map(|&index| {
+            let used = seen
+                .get_mut(index)
+                .ok_or_else(|| "Invalid PDF order.".to_owned())?;
+            if std::mem::replace(used, true) {
+                return Err("Invalid PDF order.".to_owned());
+            }
+            Ok(selection[index].clone())
+        })
+        .collect()
+}
+
+fn parse_ranges(text: &str) -> Result<Vec<RangeInclusive<u32>>, String> {
+    let invalid = || "Enter page numbers and ranges like 1, 3-5.".to_owned();
+    text.split(',')
+        .map(|part| {
+            let part = part.trim();
+            let (start, end) = part.split_once('-').unwrap_or((part, part));
+            let start: u32 = start.trim().parse().map_err(|_| invalid())?;
+            let end: u32 = end.trim().parse().map_err(|_| invalid())?;
+            if start == 0 || start > end {
+                return Err(invalid());
+            }
+            Ok(start..=end)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn parses_page_ranges_and_rejects_invalid_selections() {
+        assert_eq!(parse_ranges("1, 3-5").unwrap(), [1..=1, 3..=5]);
+        for input in ["", "0", "5-3", "1,", "1-2-3", "abc"] {
+            assert!(parse_ranges(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn permits_only_a_permutation_of_selected_paths() {
+        let files = [
+            Path::new("first.pdf").into(),
+            Path::new("second.pdf").into(),
+        ];
+        assert_eq!(
+            order_inputs(&files, &[1, 0]).unwrap(),
+            [files[1].clone(), files[0].clone()]
+        );
+        assert!(order_inputs(&files, &[0, 0]).is_err());
+        assert!(order_inputs(&files, &[0, 2]).is_err());
+    }
+}

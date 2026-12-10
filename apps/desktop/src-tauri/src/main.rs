@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod pdf_jobs;
+
 #[tauri::command]
 fn app_version() -> &'static str {
     bytecraft_core::version()
@@ -7,7 +9,15 @@ fn app_version() -> &'static str {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![app_version])
+        .plugin(tauri_plugin_dialog::init())
+        .manage(pdf_jobs::PdfJobs::default())
+        .invoke_handler(tauri::generate_handler![
+            app_version,
+            pdf_jobs::pick_pdfs,
+            pdf_jobs::run_pdf,
+            pdf_jobs::cancel_pdf,
+            pdf_jobs::pdf_is_running,
+        ])
         .run(tauri::generate_context!())
         .expect("failed to start ByteCraft");
 }
