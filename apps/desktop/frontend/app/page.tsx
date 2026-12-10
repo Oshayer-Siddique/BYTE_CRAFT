@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 type PdfAction =
   | { kind: "merge"; order: number[] }
   | { kind: "extract"; ranges: string }
+  | { kind: "remove"; ranges: string }
   | { kind: "split_every"; pages: number }
   | { kind: "split_ranges"; ranges: string }
   | { kind: "compress" };
@@ -146,6 +147,7 @@ export default function Home() {
               </label>
               <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "extract", ranges })}>Extract pages</button>
               <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "split_ranges", ranges })}>Split by ranges</button>
+              <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "remove", ranges })}>Remove pages</button>
             </div>
             <div className="flex flex-wrap items-end gap-3">
               <label className="grid gap-2 text-sm">

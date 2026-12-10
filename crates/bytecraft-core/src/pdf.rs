@@ -39,7 +39,9 @@ impl fmt::Display for PdfError {
             Self::Io(error) => write!(f, "{error}"),
             Self::InvalidInput(message) | Self::InvalidOutput(message) => f.write_str(message),
             Self::Encrypted { input } => write!(f, "input {input} is encrypted"),
-            Self::SignedDocument => f.write_str("compression would invalidate this PDF signature"),
+            Self::SignedDocument => {
+                f.write_str("rewriting this PDF would invalidate its signature")
+            }
             Self::InspectionLimit => f.write_str("PDF metadata exceeds the inspection limit"),
             Self::InputFailed { input, source } => write!(f, "input {input}: {source}"),
             Self::EngineFailed(status) => write!(f, "QPDF exited with {status}"),
@@ -217,6 +219,45 @@ impl Qpdf {
         })
     }
 
+    /// Remove inclusive, one-based ranges while preserving the order of retained pages.
+    pub fn remove_pages(
+        &self,
+        input: &Path,
+        ranges: &[RangeInclusive<u32>],
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PdfResult, PdfError> {
+        let operation = self.operation(&cancelled)?;
+        let output = StagedOutput::new(destination)?;
+        let (source, pages) = operation.prepare_edit(input, &output)?;
+        let removed = normalized_ranges(ranges, pages)?;
+        let kept_pages = pages
+            - removed
+                .iter()
+                .map(|(start, end)| end - start + 1)
+                .sum::<u32>();
+        if kept_pages == 0 {
+            return Err(PdfError::InvalidInput(
+                "a PDF must retain at least one page",
+            ));
+        }
+
+        let mut next_kept = 1_u64;
+        let mut selection = Vec::new();
+        for (start, end) in removed {
+            if next_kept < u64::from(start) {
+                selection.push(format!("{next_kept}-{}", start - 1));
+            }
+            next_kept = u64::from(end) + 1;
+        }
+        if next_kept <= u64::from(pages) {
+            selection.push(format!("{next_kept}-{pages}"));
+        }
+
+        operation.edit_page_selection(&source, &selection.join(","), output.path())?;
+        operation.publish(output, kept_pages)
+    }
+
     /// Recompress PDF structure and compatible lossless streams without
     /// downsampling or running QPDF's lossy image optimization.
     pub fn compress_lossless(
@@ -299,6 +340,34 @@ impl Operation<'_> {
                 source: Box::new(source),
             },
         })
+    }
+
+    fn prepare_edit(
+        &self,
+        input: &Path,
+        output: &StagedOutput,
+    ) -> Result<(tempfile::TempPath, u32), PdfError> {
+        let (source, _) = self.snapshot_input(input, output.path())?;
+        let (_, pages) = self.inspect_input(&source, 1)?;
+        self.reject_signatures(&source)?;
+        Ok((source, pages))
+    }
+
+    fn edit_page_selection(
+        &self,
+        input: &Path,
+        selection: &str,
+        output: &Path,
+    ) -> Result<(), PdfError> {
+        self.expect_success([
+            qpdf_path(input)?,
+            OsStr::new("--pages"),
+            OsStr::new("."),
+            OsStr::new(selection),
+            OsStr::new("--"),
+            qpdf_path(output)?,
+        ])?;
+        Ok(())
     }
 
     fn copy_pages(&self, input: &Path, selection: &str, output: &Path) -> Result<(), PdfError> {
@@ -487,6 +556,33 @@ impl Operation<'_> {
             .map_err(|_| io::Error::other("QPDF output reader failed"))?;
         Ok((status?, stdout?))
     }
+}
+
+fn normalized_ranges(
+    ranges: &[RangeInclusive<u32>],
+    pages: u32,
+) -> Result<Vec<(u32, u32)>, PdfError> {
+    if ranges.is_empty() {
+        return Err(PdfError::InvalidInput("select at least one page range"));
+    }
+    let mut sorted = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        range_length(range, pages)?;
+        sorted.push((*range.start(), *range.end()));
+    }
+    sorted.sort_unstable();
+
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(sorted.len());
+    for (start, end) in sorted {
+        if let Some(previous) = merged.last_mut()
+            && start <= previous.1.saturating_add(1)
+        {
+            previous.1 = previous.1.max(end);
+        } else {
+            merged.push((start, end));
+        }
+    }
+    Ok(merged)
 }
 
 fn range_length(range: &RangeInclusive<u32>, pages: u32) -> Result<u32, PdfError> {

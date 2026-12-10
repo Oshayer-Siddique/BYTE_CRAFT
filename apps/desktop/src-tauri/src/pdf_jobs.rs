@@ -54,6 +54,7 @@ impl Drop for Interaction<'_> {
 pub enum PdfAction {
     Merge { order: Vec<usize> },
     Extract { ranges: String },
+    Remove { ranges: String },
     SplitEvery { pages: NonZeroU32 },
     SplitRanges { ranges: String },
     Compress,
@@ -62,6 +63,7 @@ pub enum PdfAction {
 enum Operation {
     Merge,
     Extract(Vec<RangeInclusive<u32>>),
+    Remove(Vec<RangeInclusive<u32>>),
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
     Compress,
@@ -146,6 +148,17 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     selection,
                     Operation::Extract(parse_ranges(&ranges)?),
                     "extracted.pdf",
+                )
+            }
+            PdfAction::Remove { ranges } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to remove pages.".to_owned());
+                }
+                (
+                    "pdf.remove-pdf-pages",
+                    selection,
+                    Operation::Remove(parse_ranges(&ranges)?),
+                    "pages-removed.pdf",
                 )
             }
             PdfAction::SplitEvery { pages } => (
@@ -250,6 +263,14 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 .map(|pdf| ResultSummary::saved(pdf, None)),
             Operation::Extract(ranges) => engine
                 .extract_pages(
+                    &started.request.inputs[0],
+                    &ranges,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::Remove(ranges) => engine
+                .remove_pages(
                     &started.request.inputs[0],
                     &ranges,
                     &started.request.output,
