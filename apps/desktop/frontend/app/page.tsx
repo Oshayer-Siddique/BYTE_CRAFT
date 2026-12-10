@@ -4,6 +4,16 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import PdfThumbnails from "./pdf-thumbnails";
 
+const PAPER_SIZES = {
+  A3: [841.89, 1190.55],
+  A4: [595.28, 841.89],
+  A5: [419.53, 595.28],
+  Letter: [612, 792],
+  Legal: [612, 1008],
+} as const;
+
+type PaperSize = keyof typeof PAPER_SIZES | "custom";
+
 type PdfAction =
   | { kind: "merge"; order: number[] }
   | { kind: "extract"; ranges: string }
@@ -11,6 +21,7 @@ type PdfAction =
   | { kind: "reorder"; order: string }
   | { kind: "duplicate"; ranges: string; after: number }
   | { kind: "insert"; order: number[]; ranges: string | null; after: number }
+  | { kind: "insert_blank"; page: number; before: boolean; width_points: number; height_points: number; count: number }
   | { kind: "rotate"; degrees: number; ranges: string | null }
   | { kind: "split_every"; pages: number }
   | { kind: "split_ranges"; ranges: string }
@@ -34,12 +45,27 @@ export default function Home() {
   const [rotation, setRotation] = useState(90);
   const [insertionPoint, setInsertionPoint] = useState("0");
   const [insertRanges, setInsertRanges] = useState("");
+  const [paper, setPaper] = useState<PaperSize>("A4");
+  const [landscape, setLandscape] = useState(false);
+  const [customWidth, setCustomWidth] = useState("");
+  const [customHeight, setCustomHeight] = useState("");
+  const [blankCount, setBlankCount] = useState("1");
+  const [blankAnchor, setBlankAnchor] = useState("1");
+  const [blankBefore, setBlankBefore] = useState(true);
   const [pagesPerFile, setPagesPerFile] = useState("1");
   const [result, setResult] = useState<PdfResult | null>(null);
   const [error, setError] = useState("");
   const busy = activity !== "idle";
   const afterPage = Number(insertionPoint);
   const validInsertionPoint = insertionPoint !== "" && Number.isInteger(afterPage) && afterPage >= 0 && afterPage <= 0xffffffff;
+  const dimensions = paper === "custom" ? [Number(customWidth), Number(customHeight)] : PAPER_SIZES[paper];
+  const shorter = Math.min(...dimensions);
+  const longer = Math.max(...dimensions);
+  const blankPage = Number(blankAnchor);
+  const blankPages = Number(blankCount);
+  const validBlankPage = shorter >= 3 && longer <= 14400
+    && Number.isInteger(blankPage) && blankPage >= 1 && blankPage <= 0xffffffff
+    && Number.isInteger(blankPages) && blankPages >= 1 && blankPages <= 65535;
   const splitSize = Number(pagesPerFile);
   const validSplitSize = Number.isInteger(splitSize) && splitSize > 0 && splitSize <= 0xffffffff;
 
@@ -76,6 +102,7 @@ export default function Home() {
         setRotation(90);
         setInsertionPoint("0");
         setInsertRanges("");
+        setBlankAnchor("1");
         setPagesPerFile("1");
         setResult(null);
       }
@@ -221,6 +248,56 @@ export default function Home() {
               </label>
               <button className={button} disabled={busy || !validInsertionPoint || !ranges.trim()} onClick={() => processPdf({ kind: "duplicate", ranges, after: afterPage })}>Duplicate selected pages</button>
             </div>
+            <details className="rounded-lg border border-emerald-200/15 p-4">
+              <summary className="cursor-pointer font-medium">Blank pages</summary>
+              <div className="mt-4 flex flex-wrap items-end gap-3">
+                <label className="grid gap-2 text-sm">
+                  Position
+                  <select className={button} value={blankBefore ? "before" : "after"} onChange={(event) => setBlankBefore(event.target.value === "before")} disabled={busy}>
+                    <option value="before">Before page</option>
+                    <option value="after">After page</option>
+                  </select>
+                </label>
+                <label className="grid gap-2 text-sm">
+                  Reference page
+                  <input className={`${button} w-24`} type="number" min="1" step="1" value={blankAnchor} onChange={(event) => setBlankAnchor(event.target.value)} disabled={busy} />
+                </label>
+                <label className="grid gap-2 text-sm">
+                  Blank page count
+                  <input className={`${button} w-24`} type="number" min="1" step="1" value={blankCount} onChange={(event) => setBlankCount(event.target.value)} disabled={busy} />
+                </label>
+                <label className="grid gap-2 text-sm">
+                  Page size
+                  <select className={button} value={paper} onChange={(event) => setPaper(event.target.value as PaperSize)} disabled={busy}>
+                    {Object.keys(PAPER_SIZES).map((size) => <option key={size} value={size}>{size}</option>)}
+                    <option value="custom">Custom</option>
+                  </select>
+                </label>
+                <label className="grid gap-2 text-sm">
+                  Orientation
+                  <select className={button} value={landscape ? "landscape" : "portrait"} onChange={(event) => setLandscape(event.target.value === "landscape")} disabled={busy}>
+                    <option value="portrait">Portrait</option>
+                    <option value="landscape">Landscape</option>
+                  </select>
+                </label>
+                {paper === "custom" && (
+                  <>
+                    <label className="grid gap-2 text-sm">
+                      Width (pt)
+                      <input className={`${button} w-32`} type="number" min="3" max="14400" step="any" value={customWidth} onChange={(event) => setCustomWidth(event.target.value)} disabled={busy} />
+                    </label>
+                    <label className="grid gap-2 text-sm">
+                      Height (pt)
+                      <input className={`${button} w-32`} type="number" min="3" max="14400" step="any" value={customHeight} onChange={(event) => setCustomHeight(event.target.value)} disabled={busy} />
+                    </label>
+                  </>
+                )}
+                <button className={button} disabled={busy || !validBlankPage} onClick={() => processPdf({
+                  kind: "insert_blank", page: blankPage, before: blankBefore, count: blankPages,
+                  width_points: landscape ? longer : shorter, height_points: landscape ? shorter : longer,
+                })}>Insert blank pages</button>
+              </div>
+            </details>
           </>
         )}
         {running && <button className={button} disabled={cancelling} onClick={cancel}>Cancel job</button>}

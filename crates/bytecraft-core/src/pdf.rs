@@ -2,8 +2,8 @@ use crate::output::{StagedDirectory, StagedOutput};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
-use std::io::{self, Read, Write};
-use std::num::NonZeroU32;
+use std::io::{self, BufWriter, Read, Seek, Write};
+use std::num::{NonZeroU16, NonZeroU32};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -72,6 +72,19 @@ pub enum ClockwiseRotation {
     Quarter = 90,
     Half = 180,
     ThreeQuarters = 270,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct BlankPages {
+    pub width_points: f64,
+    pub height_points: f64,
+    pub count: NonZeroU16,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum PagePlacement {
+    Before(NonZeroU32),
+    After(NonZeroU32),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -372,7 +385,7 @@ impl Qpdf {
         let operation = self.operation(&cancelled)?;
         let output = StagedOutput::new(destination)?;
         let (base, pages) = operation.prepare_edit(base, &output)?;
-        let [before, remainder] = insertion_segments(after, pages)?;
+        let segments = insertion_segments(after, pages)?;
         let (donor, _) = operation.snapshot_input(donor, output.path())?;
         let (_, donor_pages) = operation.inspect_input(&donor, 2)?;
         operation.reject_signatures(&donor)?;
@@ -387,16 +400,50 @@ impl Qpdf {
             .checked_add(count)
             .ok_or(PdfError::InvalidInput("too many pages in the result"))?;
 
-        let mut args = vec![qpdf_path(&base)?, OsStr::new("--pages")];
-        if let Some(before) = &before {
-            args.extend([OsStr::new("."), OsStr::new(before)]);
+        operation.insert_page_selection(&base, &donor, &selection, &segments, output.path())?;
+        operation.publish(output, expected)
+    }
+
+    /// Insert blank pages before or after a page in the original PDF.
+    pub fn insert_blank_pages(
+        &self,
+        input: &Path,
+        blank: BlankPages,
+        placement: PagePlacement,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PdfResult, PdfError> {
+        if [blank.width_points, blank.height_points]
+            .iter()
+            .any(|value| !(3.0..=14_400.0).contains(value))
+        {
+            return Err(PdfError::InvalidInput(
+                "blank page dimensions must be between 3 and 14400 points",
+            ));
         }
-        args.extend([qpdf_path(&donor)?, OsStr::new(&selection)]);
-        if let Some(remainder) = &remainder {
-            args.extend([OsStr::new("."), OsStr::new(remainder)]);
-        }
-        args.extend([OsStr::new("--"), qpdf_path(output.path())?]);
-        operation.expect_success(args)?;
+        let operation = self.operation(&cancelled)?;
+        let output = StagedOutput::new(destination)?;
+        let (source, pages) = operation.prepare_edit(input, &output)?;
+        let after = match placement {
+            PagePlacement::Before(page) if page.get() <= pages => page.get() - 1,
+            PagePlacement::After(page) if page.get() <= pages => page.get(),
+            _ => {
+                return Err(PdfError::InvalidInput(
+                    "the insertion page is outside the input",
+                ));
+            }
+        };
+        let segments = insertion_segments(after, pages)?;
+        let expected = pages
+            .checked_add(u32::from(blank.count.get()))
+            .ok_or(PdfError::InvalidInput("too many pages in the result"))?;
+
+        let staging = output
+            .path()
+            .parent()
+            .ok_or(PdfError::InvalidOutput("staging directory is missing"))?;
+        let donor = operation.write_blank_pdf(blank, staging)?;
+        operation.insert_page_selection(&source, &donor, "1-z", &segments, output.path())?;
         operation.publish(output, expected)
     }
 
@@ -493,6 +540,74 @@ impl Operation<'_> {
         let (_, pages) = self.inspect_input(&source, 1)?;
         self.reject_signatures(&source)?;
         Ok((source, pages))
+    }
+
+    fn insert_page_selection(
+        &self,
+        base: &Path,
+        donor: &Path,
+        selection: &str,
+        [before, remainder]: &[Option<String>; 2],
+        output: &Path,
+    ) -> Result<(), PdfError> {
+        let mut args = vec![qpdf_path(base)?, OsStr::new("--pages")];
+        if let Some(before) = before {
+            args.extend([OsStr::new("."), OsStr::new(before)]);
+        }
+        args.extend([qpdf_path(donor)?, OsStr::new(selection)]);
+        if let Some(remainder) = remainder {
+            args.extend([OsStr::new("."), OsStr::new(remainder)]);
+        }
+        args.extend([OsStr::new("--"), qpdf_path(output)?]);
+        self.expect_success(args)?;
+        Ok(())
+    }
+
+    fn write_blank_pdf(
+        &self,
+        blank: BlankPages,
+        staging: &Path,
+    ) -> Result<tempfile::TempPath, PdfError> {
+        let mut file = tempfile::NamedTempFile::new_in(staging)?;
+        let mut writer = BufWriter::new(file.as_file_mut());
+        let count = u32::from(blank.count.get());
+        let mut offsets = Vec::with_capacity(count as usize + 2);
+        writer.write_all(b"%PDF-1.4\n")?;
+        offsets.push(writer.stream_position()?);
+        writer.write_all(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")?;
+
+        offsets.push(writer.stream_position()?);
+        writeln!(writer, "2 0 obj\n<< /Type /Pages /Count {count} /Kids [")?;
+        for page in 3..count + 3 {
+            self.check_active()?;
+            write!(writer, "{page} 0 R ")?;
+        }
+        writer.write_all(b"] >>\nendobj\n")?;
+
+        let width = blank.width_points;
+        let height = blank.height_points;
+        for page in 3..count + 3 {
+            self.check_active()?;
+            offsets.push(writer.stream_position()?);
+            writeln!(
+                writer,
+                "{page} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width:.3} {height:.3}] /Resources <<>> >>\nendobj"
+            )?;
+        }
+
+        let xref = writer.stream_position()?;
+        let size = count + 3;
+        writeln!(writer, "xref\n0 {size}\n0000000000 65535 f ")?;
+        for offset in offsets {
+            writeln!(writer, "{offset:010} 00000 n ")?;
+        }
+        writeln!(
+            writer,
+            "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
+        )?;
+        writer.flush()?;
+        drop(writer);
+        Ok(file.into_temp_path())
     }
 
     fn edit_page_selection(

@@ -1,14 +1,17 @@
 use bytecraft_core::{
     format::{FileFormat, detect},
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
-    pdf::{ClockwiseRotation, CompressionResult, PdfError, PdfResult, Qpdf, SplitMode},
+    pdf::{
+        BlankPages, ClockwiseRotation, CompressionResult, PagePlacement, PdfError, PdfResult, Qpdf,
+        SplitMode,
+    },
     tools,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::Read,
-    num::{NonZeroU32, NonZeroUsize},
+    num::{NonZeroU16, NonZeroU32, NonZeroUsize},
     ops::RangeInclusive,
     path::PathBuf,
     sync::{
@@ -76,6 +79,13 @@ pub enum PdfAction {
         ranges: Option<String>,
         after: u32,
     },
+    InsertBlank {
+        page: NonZeroU32,
+        before: bool,
+        width_points: f64,
+        height_points: f64,
+        count: NonZeroU16,
+    },
     Rotate {
         degrees: u16,
         ranges: Option<String>,
@@ -96,6 +106,7 @@ enum Operation {
     Reorder(Vec<u32>),
     Duplicate(Vec<RangeInclusive<u32>>, u32),
     Insert(Option<Vec<RangeInclusive<u32>>>, u32),
+    InsertBlank(BlankPages, PagePlacement),
     Rotate(ClockwiseRotation, Option<Vec<RangeInclusive<u32>>>),
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
@@ -280,6 +291,33 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     "inserted.pdf",
                 )
             }
+            PdfAction::InsertBlank {
+                page,
+                before,
+                width_points,
+                height_points,
+                count,
+            } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to insert blank pages.".to_owned());
+                }
+                let blank = BlankPages {
+                    width_points,
+                    height_points,
+                    count,
+                };
+                let placement = if before {
+                    PagePlacement::Before(page)
+                } else {
+                    PagePlacement::After(page)
+                };
+                (
+                    "pdf.insert-blank-pages",
+                    selection,
+                    Operation::InsertBlank(blank, placement),
+                    "blank-pages-inserted.pdf",
+                )
+            }
             PdfAction::Rotate { degrees, ranges } => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to rotate pages.".to_owned());
@@ -437,6 +475,15 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     &started.request.inputs[1],
                     ranges.as_deref(),
                     after,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::InsertBlank(blank, placement) => engine
+                .insert_blank_pages(
+                    &started.request.inputs[0],
+                    blank,
+                    placement,
                     &started.request.output,
                     cancelled,
                 )
