@@ -67,6 +67,13 @@ pub struct PdfResult {
     pub pages: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockwiseRotation {
+    Quarter = 90,
+    Half = 180,
+    ThreeQuarters = 270,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum SplitMode<'a> {
     Every(NonZeroU32),
@@ -293,6 +300,37 @@ impl Qpdf {
             selection.push(page.to_string());
         }
         operation.edit_page_selection(&source, &selection.join(","), output.path())?;
+        operation.publish(output, pages)
+    }
+
+    /// Rotate selected pages relative to their current orientation.
+    /// An absent range selection rotates the entire document.
+    pub fn rotate_pages(
+        &self,
+        input: &Path,
+        rotation: ClockwiseRotation,
+        ranges: Option<&[RangeInclusive<u32>]>,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PdfResult, PdfError> {
+        let operation = self.operation(&cancelled)?;
+        let output = StagedOutput::new(destination)?;
+        let (source, pages) = operation.prepare_edit(input, &output)?;
+
+        let mut option = format!("--rotate=+{}", rotation as u16);
+        if let Some(ranges) = ranges {
+            let ranges = normalized_ranges(ranges, pages)?
+                .iter()
+                .map(|(start, end)| format!("{start}-{end}"))
+                .collect::<Vec<_>>();
+            option.push(':');
+            option.push_str(&ranges.join(","));
+        }
+        operation.expect_success([
+            qpdf_path(&source)?,
+            qpdf_path(output.path())?,
+            OsStr::new(&option),
+        ])?;
         operation.publish(output, pages)
     }
 

@@ -8,6 +8,7 @@ type PdfAction =
   | { kind: "extract"; ranges: string }
   | { kind: "remove"; ranges: string }
   | { kind: "reorder"; order: string }
+  | { kind: "rotate"; degrees: number; ranges: string | null }
   | { kind: "split_every"; pages: number }
   | { kind: "split_ranges"; ranges: string }
   | { kind: "compress" };
@@ -26,6 +27,7 @@ export default function Home() {
   const [order, setOrder] = useState<number[]>([]);
   const [ranges, setRanges] = useState("");
   const [pageOrder, setPageOrder] = useState("");
+  const [rotation, setRotation] = useState(90);
   const [pagesPerFile, setPagesPerFile] = useState("1");
   const [result, setResult] = useState<PdfResult | null>(null);
   const [error, setError] = useState("");
@@ -62,6 +64,7 @@ export default function Home() {
         setOrder(selection.map((_, index) => index));
         setRanges("");
         setPageOrder("");
+        setRotation(90);
         setPagesPerFile("1");
         setResult(null);
       }
@@ -119,7 +122,7 @@ export default function Home() {
     <main className="mx-auto max-w-4xl px-6 py-16">
       <header className="border-t border-emerald-300/40 pt-10">
         <h1 className="text-6xl font-semibold tracking-tight sm:text-7xl">ByteCraft</h1>
-        <p className="mt-4 text-lg text-slate-300">Merge, split, extract, and compress PDFs locally.</p>
+        <p className="mt-4 text-lg text-slate-300">Organize and compress PDFs locally.</p>
       </header>
       <section className="mt-10 space-y-5" aria-label="PDF workspace">
         <button className={button} disabled={!desktop || busy} onClick={selectFiles}>Choose PDFs</button>
@@ -166,6 +169,18 @@ export default function Home() {
                 <input className="rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" value={pageOrder} onChange={(event) => setPageOrder(event.target.value)} placeholder="3, 1, 2" disabled={busy} />
               </label>
               <button className={button} disabled={busy || !pageOrder.trim()} onClick={() => processPdf({ kind: "reorder", order: pageOrder })}>Reorder pages</button>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="grid gap-2 text-sm">
+                Clockwise rotation
+                <select className="rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" value={rotation} onChange={(event) => setRotation(Number(event.target.value))} disabled={busy}>
+                  <option value={90}>90°</option>
+                  <option value={180}>180°</option>
+                  <option value={270}>270°</option>
+                </select>
+              </label>
+              <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "rotate", degrees: rotation, ranges })}>Rotate selected pages</button>
+              <button className={button} disabled={busy} onClick={() => processPdf({ kind: "rotate", degrees: rotation, ranges: null })}>Rotate all pages</button>
             </div>
           </>
         )}

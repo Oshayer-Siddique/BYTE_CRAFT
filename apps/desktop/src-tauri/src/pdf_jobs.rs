@@ -1,6 +1,6 @@
 use bytecraft_core::{
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
-    pdf::{CompressionResult, PdfError, PdfResult, Qpdf, SplitMode},
+    pdf::{ClockwiseRotation, CompressionResult, PdfError, PdfResult, Qpdf, SplitMode},
     tools,
 };
 use serde::{Deserialize, Serialize};
@@ -52,12 +52,28 @@ impl Drop for Interaction<'_> {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
-    Merge { order: Vec<usize> },
-    Extract { ranges: String },
-    Remove { ranges: String },
-    Reorder { order: String },
-    SplitEvery { pages: NonZeroU32 },
-    SplitRanges { ranges: String },
+    Merge {
+        order: Vec<usize>,
+    },
+    Extract {
+        ranges: String,
+    },
+    Remove {
+        ranges: String,
+    },
+    Reorder {
+        order: String,
+    },
+    Rotate {
+        degrees: u16,
+        ranges: Option<String>,
+    },
+    SplitEvery {
+        pages: NonZeroU32,
+    },
+    SplitRanges {
+        ranges: String,
+    },
     Compress,
 }
 
@@ -66,6 +82,7 @@ enum Operation {
     Extract(Vec<RangeInclusive<u32>>),
     Remove(Vec<RangeInclusive<u32>>),
     Reorder(Vec<u32>),
+    Rotate(ClockwiseRotation, Option<Vec<RangeInclusive<u32>>>),
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
     Compress,
@@ -183,6 +200,24 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     selection,
                     Operation::Reorder(order),
                     "reordered.pdf",
+                )
+            }
+            PdfAction::Rotate { degrees, ranges } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to rotate pages.".to_owned());
+                }
+                let rotation = match degrees {
+                    90 => ClockwiseRotation::Quarter,
+                    180 => ClockwiseRotation::Half,
+                    270 => ClockwiseRotation::ThreeQuarters,
+                    _ => return Err("Choose 90, 180, or 270 degrees.".to_owned()),
+                };
+                let ranges = ranges.as_deref().map(parse_ranges).transpose()?;
+                (
+                    "pdf.rotate-pdf-pages",
+                    selection,
+                    Operation::Rotate(rotation, ranges),
+                    "rotated.pdf",
                 )
             }
             PdfAction::SplitEvery { pages } => (
@@ -305,6 +340,15 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 .reorder_pages(
                     &started.request.inputs[0],
                     &order,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::Rotate(rotation, ranges) => engine
+                .rotate_pages(
+                    &started.request.inputs[0],
+                    rotation,
+                    ranges.as_deref(),
                     &started.request.output,
                     cancelled,
                 )

@@ -99,3 +99,63 @@ fn applies_a_complete_page_permutation_and_rejects_invalid_orders()
     assert_eq!(fs::read(source)?, original);
     Ok(())
 }
+
+fn page_rotations(qpdf: &Path, path: &Path) -> Result<Vec<i64>, Box<dyn std::error::Error>> {
+    let output = Command::new(qpdf)
+        .args(["--json=2", "--json-key=pages", "--json-key=qpdf"])
+        .arg(path)
+        .output()?;
+    assert!(output.status.success());
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let objects = &document["qpdf"][1];
+    let rotations = document["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|page| {
+            let key = format!("obj:{}", page["object"].as_str().unwrap());
+            objects[&key]["value"]["/Rotate"]
+                .as_i64()
+                .unwrap_or_default()
+        })
+        .collect();
+    Ok(rotations)
+}
+
+#[test]
+#[ignore = "requires BYTECRAFT_QPDF to point to a real QPDF executable"]
+fn rotates_selected_pages_once_and_applies_all_page_rotation_relatively()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::pdf::ClockwiseRotation::{Half, Quarter, ThreeQuarters};
+
+    let (qpdf, executable) = engine()?;
+    let directory = tempfile::tempdir()?;
+    let source = source(&qpdf, directory.path())?;
+    let original = fs::read(&source)?;
+    let selected = directory.path().join("rotated-selected.pdf");
+    qpdf.rotate_pages(&source, Quarter, Some(&[2..=3, 3..=3]), &selected, || false)?;
+    assert_eq!(page_rotations(&executable, &selected)?, [0, 90, 90, 0]);
+
+    let all = directory.path().join("rotated-all.pdf");
+    qpdf.rotate_pages(&selected, ThreeQuarters, None, &all, || false)?;
+    assert_eq!(page_rotations(&executable, &all)?, [270, 0, 0, 270]);
+
+    let half = directory.path().join("rotated-half.pdf");
+    qpdf.rotate_pages(&source, Half, None, &half, || false)?;
+    assert_eq!(page_rotations(&executable, &half)?, [180; 4]);
+
+    let rejected = directory.path().join("bad-rotation.pdf");
+    assert!(matches!(
+        qpdf.rotate_pages(
+            &source,
+            Quarter,
+            Some(std::slice::from_ref(&(5..=5))),
+            &rejected,
+            || false
+        ),
+        Err(PdfError::InvalidInput(_))
+    ));
+    assert!(!rejected.exists());
+    assert_eq!(fs::read(source)?, original);
+    Ok(())
+}

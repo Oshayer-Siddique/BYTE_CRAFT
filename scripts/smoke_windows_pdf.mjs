@@ -229,9 +229,44 @@ try {
     assert.equal(Number(count.stdout.trim()), 1);
   }
 
+  async function fill(placeholder, value) {
+    await evaluate(`(() => {
+      const field = document.querySelector(${JSON.stringify(`input[placeholder="${placeholder}"]`)});
+      field.focus();
+      field.select();
+    })()`);
+    await command("Input.insertText", { text: value });
+  }
+
+  await fill("1, 3-5", "2");
+  const remaining = join(directory, "remaining.pdf");
+  await save("Remove pages", remaining, 1);
+  const remainingQdf = join(directory, "remaining.qdf");
+  await execute(qpdf, ["--qdf", "--stream-data=uncompress", remaining, remainingQdf]);
+  const remainingText = await readFile(remainingQdf, "latin1");
+  assert(remainingText.includes("Second marker.") && !remainingText.includes("Input marker."));
+
+  await fill("3, 1, 2", "2, 1");
+  const reordered = join(directory, "reordered.pdf");
+  await save("Reorder pages", reordered, 2);
+  const reorderedQdf = join(directory, "reordered.qdf");
+  await execute(qpdf, ["--qdf", "--stream-data=uncompress", reordered, reorderedQdf]);
+  const reorderedText = await readFile(reorderedQdf, "latin1");
+  const reorderedInput = reorderedText.indexOf("Input marker.");
+  assert(reorderedInput >= 0 && reorderedText.indexOf("Second marker.") > reorderedInput);
+
+  const rotated = join(directory, "rotated.pdf");
+  await save("Rotate selected pages", rotated, 2);
+  const rotationData = await execute(qpdf, ["--json=2", "--json-key=pages", "--json-key=qpdf", rotated]);
+  const rotation = JSON.parse(rotationData.stdout);
+  assert.deepEqual(
+    rotation.pages.map((page) => rotation.qpdf[1][`obj:${page.object}`].value["/Rotate"] ?? 0),
+    [0, 90],
+  );
+
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readFile(second), secondOriginal);
-  console.log(`Desktop native dialogs, merge order, extraction, compression, and splitting passed (${original.length} → ${output.length} bytes).`);
+  console.log(`Desktop native dialogs, merge, extraction, compression, split, remove, reorder, and rotation passed (${original.length} → ${output.length} bytes).`);
 } finally {
   socket?.close();
   app.kill();
