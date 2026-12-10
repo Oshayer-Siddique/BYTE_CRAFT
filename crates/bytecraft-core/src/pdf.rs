@@ -120,11 +120,11 @@ impl Qpdf {
             expected_pages = expected_pages
                 .checked_add(pages)
                 .ok_or(PdfError::InvalidInput("too many pages"))?;
-            args.push(path.into_os_string());
+            args.push(qpdf_path(&path)?.to_owned());
             args.push(OsString::from("1-z"));
         }
         args.push(OsString::from("--"));
-        args.push(output.path().as_os_str().to_owned());
+        args.push(qpdf_path(output.path())?.to_owned());
         operation.expect_success(args.iter().map(OsString::as_os_str))?;
         operation.publish(output, expected_pages)
     }
@@ -164,10 +164,10 @@ impl Qpdf {
         operation.expect_success([
             OsStr::new("--empty"),
             OsStr::new("--pages"),
-            input.as_os_str(),
+            qpdf_path(&input)?,
             OsStr::new(&selection),
             OsStr::new("--"),
-            output.path().as_os_str(),
+            qpdf_path(output.path())?,
         ])?;
         operation.publish(output, expected_pages)
     }
@@ -190,8 +190,8 @@ impl Qpdf {
             OsStr::new("--object-streams=generate"),
             OsStr::new("--recompress-flate"),
             OsStr::new("--compression-level=9"),
-            input.as_os_str(),
-            output.path().as_os_str(),
+            qpdf_path(&input)?,
+            qpdf_path(output.path())?,
         ])?;
         operation.validate_pages(output.path(), pages)?;
 
@@ -237,13 +237,13 @@ impl Operation<'_> {
             if !fs::metadata(&path)?.is_file() {
                 return Err(PdfError::InvalidInput("input must be a regular file"));
             }
-            let (status, _) = self.run([OsStr::new("--is-encrypted"), path.as_os_str()])?;
+            let (status, _) = self.run([OsStr::new("--is-encrypted"), qpdf_path(&path)?])?;
             match status.code() {
                 Some(0) => return Err(PdfError::Encrypted { input: number }),
                 Some(2) => {}
                 _ => return Err(PdfError::EngineFailed(status)),
             }
-            self.expect_success([OsStr::new("--check"), path.as_os_str()])?;
+            self.expect_success([OsStr::new("--check"), qpdf_path(&path)?])?;
             let pages = self.count_pages(&path)?;
             Ok((path, pages))
         };
@@ -257,7 +257,7 @@ impl Operation<'_> {
     }
 
     fn count_pages(&self, path: &Path) -> Result<u32, PdfError> {
-        let stdout = self.expect_success([OsStr::new("--show-npages"), path.as_os_str()])?;
+        let stdout = self.expect_success([OsStr::new("--show-npages"), qpdf_path(path)?])?;
         let count = std::str::from_utf8(&stdout)
             .ok()
             .and_then(|text| text.trim().parse().ok());
@@ -300,7 +300,7 @@ impl Operation<'_> {
                 OsStr::new("--json=2"),
                 OsStr::new("--json-key=qpdf"),
                 OsStr::new("--json-stream-data=none"),
-                path.as_os_str(),
+                qpdf_path(path)?,
             ],
             DOCUMENT_INSPECTION_LIMIT + 1,
         )?;
@@ -327,7 +327,7 @@ impl Operation<'_> {
     }
 
     fn validate_pages(&self, path: &Path, expected_pages: u32) -> Result<(), PdfError> {
-        self.expect_success([OsStr::new("--check"), path.as_os_str()])?;
+        self.expect_success([OsStr::new("--check"), qpdf_path(path)?])?;
         if self.count_pages(path)? != expected_pages {
             return Err(PdfError::InvalidOutput(
                 "PDF page count differs from the requested result",
@@ -430,6 +430,30 @@ impl Operation<'_> {
             .map_err(|_| io::Error::other("QPDF output reader failed"))?;
         Ok((status?, stdout?))
     }
+}
+
+fn qpdf_path(path: &Path) -> Result<&OsStr, PdfError> {
+    #[cfg(windows)]
+    let path = {
+        use std::path::{Component, Prefix};
+
+        let path = dunce::simplified(path);
+        if let Some(Component::Prefix(prefix)) = path.components().next()
+            && matches!(
+                prefix.kind(),
+                Prefix::Verbatim(_)
+                    | Prefix::VerbatimDisk(_)
+                    | Prefix::VerbatimUNC(..)
+                    | Prefix::DeviceNS(_)
+            )
+        {
+            return Err(PdfError::InvalidInput(
+                "QPDF requires a standard Windows file path. Use a local folder with a shorter path.",
+            ));
+        }
+        path
+    };
+    Ok(path.as_os_str())
 }
 
 fn limited_capture(mut stdout: impl Read, limit: u64) -> io::Result<Vec<u8>> {
