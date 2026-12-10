@@ -61,7 +61,7 @@ async function availablePort() {
   return port;
 }
 
-async function nativeDialog(pid, filename) {
+async function nativeDialog(pid, filename = "") {
   const script = String.raw`
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -89,10 +89,12 @@ public static class ByteCraftDialog {
       if ($dialog) {
         $field = $dialog.FindFirst($scope, $editType)
         $button = $dialog.FindFirst($scope, [System.Windows.Automation.PropertyCondition]::new($id, '1'))
-        if ($field -and $button) {
-          $result = [IntPtr]::Zero
-          $sent = [ByteCraftDialog]::Text([IntPtr]$field.Current.NativeWindowHandle, 0x000C, [IntPtr]::Zero, $env:BYTECRAFT_SMOKE_FILE, 2, 3000, [ref]$result)
-          if ($sent -eq [IntPtr]::Zero -or $result -eq [IntPtr]::Zero) { throw 'Could not set file name.' }
+        if ($button -and ($field -or -not $env:BYTECRAFT_SMOKE_FILE)) {
+          if ($env:BYTECRAFT_SMOKE_FILE) {
+            $result = [IntPtr]::Zero
+            $sent = [ByteCraftDialog]::Text([IntPtr]$field.Current.NativeWindowHandle, 0x000C, [IntPtr]::Zero, $env:BYTECRAFT_SMOKE_FILE, 2, 3000, [ref]$result)
+            if ($sent -eq [IntPtr]::Zero -or $result -eq [IntPtr]::Zero) { throw 'Could not set file name.' }
+          }
           if (-not [ByteCraftDialog]::Post([IntPtr]$dialog.Current.NativeWindowHandle, 0x0111, [IntPtr]1, [IntPtr]$button.Current.NativeWindowHandle)) { throw 'Could not submit file dialog.' }
           exit 0
         }
@@ -100,7 +102,7 @@ public static class ByteCraftDialog {
       Start-Sleep -Milliseconds 150
     } while ((Get-Date) -lt $deadline)
     if (-not $dialog) { throw 'Could not locate the native dialog.' }
-    if (-not $field) { throw 'Could not locate the file name edit field.' }
+    if ($env:BYTECRAFT_SMOKE_FILE -and -not $field) { throw 'Could not locate the file name edit field.' }
     throw 'Could not locate the dialog submit button.'
   `;
   try {
@@ -171,9 +173,7 @@ try {
     await poll(() => evaluate(`Boolean(${button})`), `"${label}" never became ready.`);
     await evaluate(`${button}.click()`);
   }
-  async function save(label, path, pages) {
-    await click(label);
-    await nativeDialog(app.pid, path);
+  async function waitForResult(label) {
     const errorExpression = 'document.querySelector("[role=alert]")?.textContent';
     await poll(
       () => evaluate(`${errorExpression} || document.querySelector("[role=status]")?.textContent?.startsWith("Saved ")`),
@@ -181,6 +181,11 @@ try {
     );
     const error = await evaluate(errorExpression);
     assert(!error, error);
+  }
+  async function save(label, path, pages) {
+    await click(label);
+    await nativeDialog(app.pid, path);
+    await waitForResult(label);
     await execute(qpdf, ["--check", path]);
     const count = await execute(qpdf, ["--show-npages", path]);
     assert.equal(Number(count.stdout.trim()), pages);
@@ -211,9 +216,22 @@ try {
   const secondMarker = mergedContent.indexOf("Second marker.");
   assert(secondMarker >= 0 && firstMarker > secondMarker, "The GUI-selected merge order was not preserved.");
 
+  await click("Choose PDFs");
+  await nativeDialog(app.pid, merged);
+  await click("Split PDF");
+  await nativeDialog(app.pid);
+  await waitForResult("Split PDF");
+  const folder = join(directory, "merged-split");
+  for (const name of ["part-001.pdf", "part-002.pdf"]) {
+    const part = join(folder, name);
+    await execute(qpdf, ["--check", part]);
+    const count = await execute(qpdf, ["--show-npages", part]);
+    assert.equal(Number(count.stdout.trim()), 1);
+  }
+
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readFile(second), secondOriginal);
-  console.log(`Desktop native dialogs, merge order, extraction, and compression passed (${original.length} → ${output.length} bytes).`);
+  console.log(`Desktop native dialogs, merge order, extraction, compression, and splitting passed (${original.length} → ${output.length} bytes).`);
 } finally {
   socket?.close();
   app.kill();

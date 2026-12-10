@@ -189,8 +189,10 @@ name = "bytecraft-core"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "rustix",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

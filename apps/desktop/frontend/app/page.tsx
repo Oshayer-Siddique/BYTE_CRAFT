@@ -6,9 +6,12 @@ import { useEffect, useState } from "react";
 type PdfAction =
   | { kind: "merge"; order: number[] }
   | { kind: "extract"; ranges: string }
+  | { kind: "split_every"; pages: number }
+  | { kind: "split_ranges"; ranges: string }
   | { kind: "compress" };
 type PdfResult =
   | { kind: "saved"; path: string; pages: number; saved_bytes: number | null }
+  | { kind: "split"; path: string; parts: number }
   | { kind: "no_savings" };
 type Activity = "idle" | "selecting" | "processing";
 
@@ -20,9 +23,12 @@ export default function Home() {
   const [files, setFiles] = useState<string[]>([]);
   const [order, setOrder] = useState<number[]>([]);
   const [ranges, setRanges] = useState("");
+  const [pagesPerFile, setPagesPerFile] = useState("1");
   const [result, setResult] = useState<PdfResult | null>(null);
   const [error, setError] = useState("");
   const busy = activity !== "idle";
+  const splitSize = Number(pagesPerFile);
+  const validSplitSize = Number.isInteger(splitSize) && splitSize > 0 && splitSize <= 0xffffffff;
 
   useEffect(() => {
     void Promise.resolve().then(() => setDesktop(isTauri()));
@@ -52,6 +58,7 @@ export default function Home() {
         setFiles(selection);
         setOrder(selection.map((_, index) => index));
         setRanges("");
+        setPagesPerFile("1");
         setResult(null);
       }
     } catch (error) {
@@ -100,14 +107,15 @@ export default function Home() {
     : activity === "processing"
       ? cancelling ? "Cancelling PDF job…" : running ? "Processing PDF…" : "Choose an output location."
       : result?.kind === "no_savings" ? "No size savings found. The original is unchanged."
-        : result?.kind === "saved" ? `Saved ${result.pages} ${result.pages === 1 ? "page" : "pages"}.`
+        : result?.kind === "split" ? `Saved ${result.parts} PDF ${result.parts === 1 ? "file" : "files"}.`
+          : result?.kind === "saved" ? `Saved ${result.pages} ${result.pages === 1 ? "page" : "pages"}.`
         : desktop ? "" : "Open the desktop app to work with local files.";
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-16">
       <header className="border-t border-emerald-300/40 pt-10">
         <h1 className="text-6xl font-semibold tracking-tight sm:text-7xl">ByteCraft</h1>
-        <p className="mt-4 text-lg text-slate-300">Merge, extract, and compress PDFs locally.</p>
+        <p className="mt-4 text-lg text-slate-300">Merge, split, extract, and compress PDFs locally.</p>
       </header>
       <section className="mt-10 space-y-5" aria-label="PDF workspace">
         <button className={button} disabled={!desktop || busy} onClick={selectFiles}>Choose PDFs</button>
@@ -130,17 +138,28 @@ export default function Home() {
           <button className={button} disabled={busy} onClick={() => processPdf({ kind: "merge", order })}>Merge PDFs</button>
         )}
         {order.length === 1 && (
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="grid gap-2 text-sm">
-              Pages to extract
-              <input className="rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" value={ranges} onChange={(event) => setRanges(event.target.value)} placeholder="1, 3-5" disabled={busy} />
-            </label>
-            <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "extract", ranges })}>Extract pages</button>
-            <button className={button} disabled={busy} onClick={() => processPdf({ kind: "compress" })}>Compress losslessly</button>
-          </div>
+          <>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="grid gap-2 text-sm">
+                Page ranges
+                <input className="rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" value={ranges} onChange={(event) => setRanges(event.target.value)} placeholder="1, 3-5" disabled={busy} />
+              </label>
+              <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "extract", ranges })}>Extract pages</button>
+              <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "split_ranges", ranges })}>Split by ranges</button>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="grid gap-2 text-sm">
+                Pages per split file
+                <input className="w-36 rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" type="number" min="1" step="1" value={pagesPerFile} onChange={(event) => setPagesPerFile(event.target.value)} disabled={busy} />
+              </label>
+              <button className={button} disabled={busy || !validSplitSize} onClick={() => processPdf({ kind: "split_every", pages: splitSize })}>Split PDF</button>
+              <button className={button} disabled={busy} onClick={() => processPdf({ kind: "compress" })}>Compress losslessly</button>
+            </div>
+          </>
         )}
         {running && <button className={button} disabled={cancelling} onClick={cancel}>Cancel job</button>}
         <p role="status" className="text-sm text-emerald-200">{status}</p>
+        {result?.kind === "split" && <p className="break-all text-sm text-slate-300">{result.path}</p>}
         {result?.kind === "saved" && (
           <div className="text-sm text-slate-300">
             <p className="break-all">{result.path}</p>

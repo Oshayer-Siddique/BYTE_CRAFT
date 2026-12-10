@@ -37,3 +37,5 @@ node scripts/smoke_windows_pdf.mjs ./target/debug/bytecraft-desktop.exe 'C:\path
 ```
 
 The test launches its own ByteCraft window and a temporary WebView2 profile, drives the native dialogs, and validates compressed, extracted, and merged PDFs using generated fixtures.
+
+For Split PDF, choose one PDF and either enter the number of pages per output file or enter explicit ranges. Choose the parent folder when prompted. ByteCraft publishes all parts together in a new `<source-name>-split` folder after validation. An existing folder with that name is preserved.

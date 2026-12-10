@@ -1,11 +1,11 @@
 use bytecraft_core::{
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
-    pdf::{CompressionResult, PdfError, PdfResult, Qpdf},
+    pdf::{CompressionResult, PdfError, PdfResult, Qpdf, SplitMode},
     tools,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    num::NonZeroUsize,
+    num::{NonZeroU32, NonZeroUsize},
     ops::RangeInclusive,
     path::PathBuf,
     sync::{
@@ -54,12 +54,16 @@ impl Drop for Interaction<'_> {
 pub enum PdfAction {
     Merge { order: Vec<usize> },
     Extract { ranges: String },
+    SplitEvery { pages: NonZeroU32 },
+    SplitRanges { ranges: String },
     Compress,
 }
 
 enum Operation {
     Merge,
     Extract(Vec<RangeInclusive<u32>>),
+    SplitEvery(NonZeroU32),
+    SplitRanges(Vec<RangeInclusive<u32>>),
     Compress,
 }
 
@@ -72,6 +76,10 @@ pub enum ResultSummary {
         saved_bytes: Option<u64>,
     },
     NoSavings,
+    Split {
+        path: String,
+        parts: usize,
+    },
 }
 
 impl ResultSummary {
@@ -140,6 +148,18 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     "extracted.pdf",
                 )
             }
+            PdfAction::SplitEvery { pages } => (
+                "pdf.split",
+                selection,
+                Operation::SplitEvery(pages),
+                "split",
+            ),
+            PdfAction::SplitRanges { ranges } => (
+                "pdf.split",
+                selection,
+                Operation::SplitRanges(parse_ranges(&ranges)?),
+                "split",
+            ),
             PdfAction::Compress => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to compress.".to_owned());
@@ -160,16 +180,40 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             })?;
         let engine = Qpdf::new(&executable, Duration::from_secs(120))
             .map_err(|error| format!("Could not open QPDF: {error}"))?;
-        let Some(output) = app
-            .dialog()
-            .file()
-            .set_file_name(output_name)
-            .add_filter("PDF", &["pdf"])
-            .blocking_save_file()
-        else {
-            return Ok(None);
+        let dialog = app.dialog().file();
+        let output = if matches!(
+            operation,
+            Operation::SplitEvery(_) | Operation::SplitRanges(_)
+        ) {
+            let [input] = inputs.as_slice() else {
+                return Err("Select one PDF to split.".to_owned());
+            };
+            let Some(parent) = dialog
+                .set_title("Choose a folder for the split PDFs")
+                .set_directory(input.parent().unwrap_or(input))
+                .blocking_pick_folder()
+            else {
+                return Ok(None);
+            };
+            let mut folder = input
+                .file_stem()
+                .unwrap_or(input.as_os_str())
+                .to_os_string();
+            folder.push("-split");
+            parent
+                .into_path()
+                .map_err(|error| error.to_string())?
+                .join(folder)
+        } else {
+            let Some(output) = dialog
+                .set_file_name(output_name)
+                .add_filter("PDF", &["pdf"])
+                .blocking_save_file()
+            else {
+                return Ok(None);
+            };
+            output.into_path().map_err(|error| error.to_string())?
         };
-        let output = output.into_path().map_err(|error| error.to_string())?;
         let tool = tools::find(tool)
             .ok_or_else(|| "PDF operation is missing from the tool registry.".to_owned())?;
         let started = {
@@ -212,6 +256,28 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     cancelled,
                 )
                 .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::SplitEvery(size) => engine
+                .split(
+                    &started.request.inputs[0],
+                    SplitMode::Every(size),
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|result| ResultSummary::Split {
+                    path: result.directory.to_string_lossy().into_owned(),
+                    parts: result.parts,
+                }),
+            Operation::SplitRanges(ranges) => engine
+                .split(
+                    &started.request.inputs[0],
+                    SplitMode::Ranges(&ranges),
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|result| ResultSummary::Split {
+                    path: result.directory.to_string_lossy().into_owned(),
+                    parts: result.parts,
+                }),
             Operation::Compress => engine
                 .compress_lossless(
                     &started.request.inputs[0],

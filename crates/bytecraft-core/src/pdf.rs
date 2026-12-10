@@ -1,8 +1,9 @@
-use crate::output::StagedOutput;
+use crate::output::{StagedDirectory, StagedOutput};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
+use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -62,6 +63,18 @@ impl std::error::Error for PdfError {
 pub struct PdfResult {
     pub path: PathBuf,
     pub pages: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum SplitMode<'a> {
+    Every(NonZeroU32),
+    Ranges(&'a [RangeInclusive<u32>]),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SplitResult {
+    pub directory: PathBuf,
+    pub parts: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -147,29 +160,61 @@ impl Qpdf {
         let mut expected_pages = 0_u32;
         let mut selection = Vec::with_capacity(ranges.len());
         for range in ranges {
-            let (start, end) = (*range.start(), *range.end());
-            if start == 0 || range.is_empty() || end > pages {
-                return Err(PdfError::InvalidInput(
-                    "page range is outside the input or reversed",
-                ));
-            }
             expected_pages = expected_pages
-                .checked_add(end - start + 1)
+                .checked_add(range_length(range, pages)?)
                 .ok_or(PdfError::InvalidInput("too many selected pages"))?;
-            selection.push(format!("{start}-{end}"));
+            selection.push(format!("{}-{}", range.start(), range.end()));
         }
 
         let output = StagedOutput::new(destination)?;
-        let selection = selection.join(",");
-        operation.expect_success([
-            OsStr::new("--empty"),
-            OsStr::new("--pages"),
-            qpdf_path(&input)?,
-            OsStr::new(&selection),
-            OsStr::new("--"),
-            qpdf_path(output.path())?,
-        ])?;
+        operation.copy_pages(&input, &selection.join(","), output.path())?;
         operation.publish(output, expected_pages)
+    }
+
+    /// Write one validated PDF per range into a new result directory.
+    pub fn split(
+        &self,
+        input: &Path,
+        mode: SplitMode<'_>,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<SplitResult, PdfError> {
+        let operation = self.operation(&cancelled)?;
+        let (input, pages) = operation.inspect_input(input, 1)?;
+        let (parts, ranges): (usize, Box<dyn Iterator<Item = RangeInclusive<u32>>>) = match mode {
+            SplitMode::Every(size) => {
+                let size = size.get();
+                let ranges = (1..=pages)
+                    .step_by(size as usize)
+                    .map(move |start| start..=pages.min(start.saturating_add(size - 1)));
+                (pages.div_ceil(size) as usize, Box::new(ranges))
+            }
+            SplitMode::Ranges(ranges) => {
+                if ranges.is_empty() {
+                    return Err(PdfError::InvalidInput("select at least one page range"));
+                }
+                for range in ranges {
+                    range_length(range, pages)?;
+                }
+                (ranges.len(), Box::new(ranges.iter().cloned()))
+            }
+        };
+
+        let output = StagedDirectory::new(destination)?;
+        let width = 3.max(parts.ilog10() as usize + 1);
+        for (index, range) in ranges.enumerate() {
+            let part = output
+                .path()
+                .join(format!("part-{:0width$}.pdf", index + 1));
+            let selection = format!("{}-{}", range.start(), range.end());
+            operation.copy_pages(&input, &selection, &part)?;
+            operation.validate_pages(&part, range_length(&range, pages)?)?;
+        }
+        operation.check_active()?;
+        Ok(SplitResult {
+            directory: output.publish()?,
+            parts,
+        })
     }
 
     /// Recompress PDF structure and compatible lossless streams without
@@ -254,6 +299,18 @@ impl Operation<'_> {
                 source: Box::new(source),
             },
         })
+    }
+
+    fn copy_pages(&self, input: &Path, selection: &str, output: &Path) -> Result<(), PdfError> {
+        self.expect_success([
+            OsStr::new("--empty"),
+            OsStr::new("--pages"),
+            qpdf_path(input)?,
+            OsStr::new(selection),
+            OsStr::new("--"),
+            qpdf_path(output)?,
+        ])?;
+        Ok(())
     }
 
     fn count_pages(&self, path: &Path) -> Result<u32, PdfError> {
@@ -430,6 +487,16 @@ impl Operation<'_> {
             .map_err(|_| io::Error::other("QPDF output reader failed"))?;
         Ok((status?, stdout?))
     }
+}
+
+fn range_length(range: &RangeInclusive<u32>, pages: u32) -> Result<u32, PdfError> {
+    let (start, end) = (*range.start(), *range.end());
+    if start == 0 || range.is_empty() || end > pages {
+        return Err(PdfError::InvalidInput(
+            "page range is outside the input or reversed",
+        ));
+    }
+    Ok(end - start + 1)
 }
 
 fn qpdf_path(path: &Path) -> Result<&OsStr, PdfError> {
