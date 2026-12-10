@@ -159,3 +159,62 @@ fn rotates_selected_pages_once_and_applies_all_page_rotation_relatively()
     assert_eq!(fs::read(source)?, original);
     Ok(())
 }
+
+fn page_texts(qpdf: &Path, input: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let document = Command::new(qpdf)
+        .args(["--json=2", "--json-key=pages"])
+        .arg(input)
+        .output()?;
+    assert!(document.status.success());
+    let document: serde_json::Value = serde_json::from_slice(&document.stdout)?;
+    let mut result = Vec::new();
+    for page in document["pages"].as_array().unwrap() {
+        let mut text = String::new();
+        for stream in page["contents"].as_array().unwrap() {
+            let reference = stream.as_str().unwrap();
+            let (number, generation) = reference
+                .strip_suffix(" R")
+                .unwrap()
+                .split_once(' ')
+                .unwrap();
+            let contents = Command::new(qpdf)
+                .args([
+                    format!("--show-object={number},{generation}"),
+                    "--filtered-stream-data".into(),
+                ])
+                .arg(input)
+                .output()?;
+            assert!(contents.status.success());
+            text.push_str(std::str::from_utf8(&contents.stdout)?);
+        }
+        result.push(text);
+    }
+    Ok(result)
+}
+
+#[test]
+#[ignore = "requires BYTECRAFT_QPDF to point to a real QPDF executable"]
+fn duplicates_selected_pages_at_the_requested_position() -> Result<(), Box<dyn std::error::Error>> {
+    let (qpdf, executable) = engine()?;
+    let directory = tempfile::tempdir()?;
+    let source = source(&qpdf, directory.path())?;
+    let original = fs::read(&source)?;
+    let output = directory.path().join("duplicates.pdf");
+    let duplicated = qpdf.duplicate_pages(&source, &[3..=3, 2..=3], 1, &output, || false)?;
+    assert_eq!(duplicated.pages, 6);
+    let pages = page_texts(&executable, &output)?;
+    for (text, page) in pages.iter().zip([1, 2, 3, 2, 3, 4]) {
+        assert!(text.contains(&format!("page marker {page}")));
+    }
+
+    let invalid = directory.path().join("rejected.pdf");
+    assert!(matches!(
+        qpdf.duplicate_pages(&source, std::slice::from_ref(&(2..=2)), 5, &invalid, || {
+            false
+        }),
+        Err(PdfError::InvalidInput(_))
+    ));
+    assert!(!invalid.exists());
+    assert_eq!(fs::read(source)?, original);
+    Ok(())
+}

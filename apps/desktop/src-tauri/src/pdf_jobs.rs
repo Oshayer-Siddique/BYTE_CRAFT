@@ -64,6 +64,10 @@ pub enum PdfAction {
     Reorder {
         order: String,
     },
+    Duplicate {
+        ranges: String,
+        after: u32,
+    },
     Rotate {
         degrees: u16,
         ranges: Option<String>,
@@ -82,6 +86,7 @@ enum Operation {
     Extract(Vec<RangeInclusive<u32>>),
     Remove(Vec<RangeInclusive<u32>>),
     Reorder(Vec<u32>),
+    Duplicate(Vec<RangeInclusive<u32>>, u32),
     Rotate(ClockwiseRotation, Option<Vec<RangeInclusive<u32>>>),
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
@@ -200,6 +205,17 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     selection,
                     Operation::Reorder(order),
                     "reordered.pdf",
+                )
+            }
+            PdfAction::Duplicate { ranges, after } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to duplicate pages.".to_owned());
+                }
+                (
+                    "pdf.duplicate-pdf-pages",
+                    selection,
+                    Operation::Duplicate(parse_ranges(&ranges)?, after),
+                    "duplicated.pdf",
                 )
             }
             PdfAction::Rotate { degrees, ranges } => {
@@ -340,6 +356,15 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 .reorder_pages(
                     &started.request.inputs[0],
                     &order,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::Duplicate(ranges, after) => engine
+                .duplicate_pages(
+                    &started.request.inputs[0],
+                    &ranges,
+                    after,
                     &started.request.output,
                     cancelled,
                 )

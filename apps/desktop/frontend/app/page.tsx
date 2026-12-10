@@ -8,6 +8,7 @@ type PdfAction =
   | { kind: "extract"; ranges: string }
   | { kind: "remove"; ranges: string }
   | { kind: "reorder"; order: string }
+  | { kind: "duplicate"; ranges: string; after: number }
   | { kind: "rotate"; degrees: number; ranges: string | null }
   | { kind: "split_every"; pages: number }
   | { kind: "split_ranges"; ranges: string }
@@ -28,10 +29,13 @@ export default function Home() {
   const [ranges, setRanges] = useState("");
   const [pageOrder, setPageOrder] = useState("");
   const [rotation, setRotation] = useState(90);
+  const [insertionPoint, setInsertionPoint] = useState("0");
   const [pagesPerFile, setPagesPerFile] = useState("1");
   const [result, setResult] = useState<PdfResult | null>(null);
   const [error, setError] = useState("");
   const busy = activity !== "idle";
+  const afterPage = Number(insertionPoint);
+  const validInsertionPoint = insertionPoint !== "" && Number.isInteger(afterPage) && afterPage >= 0 && afterPage <= 0xffffffff;
   const splitSize = Number(pagesPerFile);
   const validSplitSize = Number.isInteger(splitSize) && splitSize > 0 && splitSize <= 0xffffffff;
 
@@ -65,6 +69,7 @@ export default function Home() {
         setRanges("");
         setPageOrder("");
         setRotation(90);
+        setInsertionPoint("0");
         setPagesPerFile("1");
         setResult(null);
       }
@@ -181,6 +186,13 @@ export default function Home() {
               </label>
               <button className={button} disabled={busy || !ranges.trim()} onClick={() => processPdf({ kind: "rotate", degrees: rotation, ranges })}>Rotate selected pages</button>
               <button className={button} disabled={busy} onClick={() => processPdf({ kind: "rotate", degrees: rotation, ranges: null })}>Rotate all pages</button>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="grid gap-2 text-sm">
+                Insert after page (0 = before page 1)
+                <input className="w-36 rounded-lg border border-emerald-200/30 bg-transparent px-4 py-2" type="number" min="0" step="1" value={insertionPoint} onChange={(event) => setInsertionPoint(event.target.value)} disabled={busy} />
+              </label>
+              <button className={button} disabled={busy || !validInsertionPoint || !ranges.trim()} onClick={() => processPdf({ kind: "duplicate", ranges, after: afterPage })}>Duplicate selected pages</button>
             </div>
           </>
         )}

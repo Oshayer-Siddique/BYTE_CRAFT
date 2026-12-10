@@ -319,12 +319,9 @@ impl Qpdf {
 
         let mut option = format!("--rotate=+{}", rotation as u16);
         if let Some(ranges) = ranges {
-            let ranges = normalized_ranges(ranges, pages)?
-                .iter()
-                .map(|(start, end)| format!("{start}-{end}"))
-                .collect::<Vec<_>>();
+            let ranges = normalized_ranges(ranges, pages)?;
             option.push(':');
-            option.push_str(&ranges.join(","));
+            option.push_str(&format_ranges(&ranges));
         }
         operation.expect_success([
             qpdf_path(&source)?,
@@ -332,6 +329,33 @@ impl Qpdf {
             OsStr::new(&option),
         ])?;
         operation.publish(output, pages)
+    }
+
+    /// Copy selected pages once, using their source order, after the chosen
+    /// original page. A position of zero inserts before the first page.
+    pub fn duplicate_pages(
+        &self,
+        input: &Path,
+        ranges: &[RangeInclusive<u32>],
+        after: u32,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PdfResult, PdfError> {
+        let operation = self.operation(&cancelled)?;
+        let output = StagedOutput::new(destination)?;
+        let (source, pages) = operation.prepare_edit(input, &output)?;
+        let [before, remainder] = insertion_segments(after, pages)?;
+        let copied = normalized_ranges(ranges, pages)?;
+        let expected = pages
+            .checked_add(copied.iter().map(|(start, end)| end - start + 1).sum())
+            .ok_or(PdfError::InvalidInput("too many pages in the result"))?;
+        let selection = [before, Some(format_ranges(&copied)), remainder]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(",");
+        operation.edit_page_selection(&source, &selection, output.path())?;
+        operation.publish(output, expected)
     }
 
     /// Recompress PDF structure and compatible lossless streams without
@@ -632,6 +656,26 @@ impl Operation<'_> {
             .map_err(|_| io::Error::other("QPDF output reader failed"))?;
         Ok((status?, stdout?))
     }
+}
+
+fn insertion_segments(after: u32, pages: u32) -> Result<[Option<String>; 2], PdfError> {
+    if after > pages {
+        return Err(PdfError::InvalidInput(
+            "the insertion position is outside the input",
+        ));
+    }
+    Ok([
+        (after > 0).then(|| format!("1-{after}")),
+        (after < pages).then(|| format!("{}-{pages}", after + 1)),
+    ])
+}
+
+fn format_ranges(ranges: &[(u32, u32)]) -> String {
+    ranges
+        .iter()
+        .map(|(start, end)| format!("{start}-{end}"))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn normalized_ranges(
