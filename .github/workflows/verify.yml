@@ -28,7 +28,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev qpdf
       - name: Install Rust toolchain
         run: rustup show
       - name: Install frontend dependencies
@@ -46,6 +46,9 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace
+      - name: Verify PDF operations against QPDF
+        if: runner.os == 'Linux'
+        run: BYTECRAFT_QPDF="$(command -v qpdf)" cargo test --locked -p bytecraft-core -- --ignored
       - name: Build native desktop executable
         run: npm run tauri -- build --debug --no-bundle
         working-directory: apps/desktop

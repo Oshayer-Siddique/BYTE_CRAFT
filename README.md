@@ -13,3 +13,13 @@ npm run tauri -- dev
 ```
 
 Run `npm run build` followed by `npm test` to verify the static export. Use `npm run tauri -- build --no-bundle` to build a native executable. The initial shell verifies the connection to the Rust core by displaying its version. File processing arrives in later feature branches.
+
+## Try PDF merging with a local QPDF installation
+
+Pass the path to a trusted QPDF executable, a new output path, and the input PDFs in the desired order.
+
+```sh
+cargo run --locked -p bytecraft-core --example pdf_merge -- /usr/bin/qpdf merged.pdf first.pdf second.pdf
+```
+
+The example preserves source files and validates the resulting page count. Encrypted inputs are rejected in this first implementation. A merged PDF copies pages using QPDF's page-selection rules, which can affect document-level features such as bookmarks and signatures.

@@ -1,6 +1,7 @@
 pub mod format;
 pub mod jobs;
 pub mod output;
+pub mod pdf;
 pub mod tools;
 
 pub fn version() -> &'static str {
