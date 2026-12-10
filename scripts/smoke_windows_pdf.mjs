@@ -212,6 +212,9 @@ try {
     await command("Input.dispatchKeyEvent", { type: "keyUp", ...params });
   }
   await poll(() => evaluate('window.isTauri && document.querySelector(".search-launch") && !document.querySelector(".intake-button").disabled'), "Studio did not start.");
+  await click("Favorite Compress PDF", true);
+  await click("Favorites");
+  await poll(() => evaluate('document.querySelectorAll(".tool-card").length === 1 && document.querySelector(".tool-card strong").textContent === "Compress PDF"'), "Favorite tool did not reach its collection.");
   await key("k", "KeyK", 75, 2);
   await poll(() => evaluate('document.querySelector("dialog[open] input") === document.activeElement'), "Tool search did not receive focus.");
   await command("Input.insertText", { text: "compress" });

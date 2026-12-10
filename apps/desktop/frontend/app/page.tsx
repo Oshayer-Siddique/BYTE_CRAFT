@@ -5,7 +5,17 @@ import { useEffect, useRef, useState } from "react";
 import ToolSearch from "./tool-search";
 import PdfEditor, { type PdfAction } from "./pdf-editor";
 import { Brand, Icon, groupIcon } from "./studio-icon";
-import { acceptsFiles, groups, selectionHint, tools, type Group, type StudioTool } from "./studio-tools";
+import { acceptsFiles, groups, selectionHint, tools, type Group, type ToolId, type StudioTool } from "./studio-tools";
+
+type Filter = Group | "Favorites" | null;
+const FAVORITES_KEY = "bytecraft.favorite-tools.v1";
+
+function FavoriteButton({ item, saved, toggle }: { item: StudioTool; saved: boolean; toggle: () => void }) {
+  return <button className="favorite icon-button" type="button" aria-label={`Favorite ${item.name}`}
+    aria-pressed={saved} title={saved ? "Remove from favorites" : "Add to favorites"} onClick={toggle}>
+    <Icon name="star" size={16} />
+  </button>;
+}
 
 type PdfResult =
   | { kind: "saved"; path: string; pages: number; saved_bytes: number | null }
@@ -30,13 +40,14 @@ export default function Home() {
   const [order, setOrder] = useState<number[]>([]);
   const [result, setResult] = useState<PdfResult | null>(null);
   const [error, setError] = useState("");
-  const [group, setGroup] = useState<Group | null>(null);
+  const [group, setGroup] = useState<Filter>(null);
+  const [favorites, setFavorites] = useState<ToolId[]>([]);
   const [tool, setTool] = useState<StudioTool | null>(null);
   const [menu, setMenu] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const busy = activity !== "idle";
   const compatible = tools.filter((item) => !files.length || acceptsFiles(item.id, files.length));
-  const visible = compatible.filter((item) => !group || item.group === group);
+  const visible = compatible.filter((item) => !group || (group === "Favorites" ? favorites.includes(item.id) : item.group === group));
 
   useEffect(() => { void Promise.resolve().then(() => setDesktop(isTauri())); }, []);
   useEffect(() => {
@@ -51,7 +62,22 @@ export default function Home() {
     return () => { active = false; window.clearInterval(interval); };
   }, [activity]);
 
-  function navigate(next: StudioTool | null, filter: Group | null = group) {
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      try {
+        const stored: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? "[]");
+        if (Array.isArray(stored)) setFavorites(tools.map((item) => item.id).filter((id) => stored.includes(id)));
+      } catch { /* A fresh session can still use favorites when storage is unavailable. */ }
+    });
+  }, []);
+
+  function toggleFavorite(id: ToolId) {
+    const next = favorites.includes(id) ? favorites.filter((item) => item !== id) : [...favorites, id];
+    setFavorites(next);
+    try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(next)); } catch { /* In-memory selection remains available. */ }
+  }
+
+  function navigate(next: StudioTool | null, filter: Filter = group) {
     setTool(next);
     setGroup(filter);
     setMenu(false);
@@ -131,6 +157,7 @@ export default function Home() {
       <nav id="studio-nav" aria-label="Workspace">
         <p className="rail-label">Workspace</p>
         <button aria-current={!group ? "page" : undefined} disabled={busy} onClick={() => navigate(null, null)}><Icon name="studio" />PDF Studio</button>
+        <button aria-current={group === "Favorites" ? "page" : undefined} disabled={busy} onClick={() => navigate(null, "Favorites")}><Icon name="star" />Favorites</button>
         <p className="rail-label collection-label">Tool groups</p>
         {groups.map((item) => <button key={item} aria-current={group === item ? "page" : undefined} disabled={busy} onClick={() => navigate(null, item)}><Icon name={groupIcon[item]} />{item}</button>)}
       </nav>
@@ -140,8 +167,8 @@ export default function Home() {
       <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>PDF Studio</b></div><div className="top-actions"><ToolSearch items={compatible} disabled={busy} onChoose={(item) => navigate(item, null)} /><span className="local-indicator"><i />On device</span></div></header>
       <div className="desk">
         {tool && <button className="back" disabled={busy} onClick={() => navigate(null)}><Icon name="back" size={16} />Back to tools</button>}
-        <header className="page-heading"><h1 tabIndex={-1} ref={title}>{tool?.name ?? group ?? "PDF Studio"}</h1><p>{tool?.description ?? (group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>
-        {intake}
+        <header className="page-heading"><div className="title-line"><h1 tabIndex={-1} ref={title}>{tool?.name ?? group ?? "PDF Studio"}</h1>{tool && <FavoriteButton item={tool} saved={favorites.includes(tool.id)} toggle={() => toggleFavorite(tool.id)} />}</div><p>{tool?.description ?? (group === "Favorites" ? "Your saved tools, ready to use." : group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>
+        {(tool || !group || files.length > 0) && intake}
         <div className="feedback" role="status" aria-live="polite">{status && <div className={result ? "result-box" : "progress-box"}>{result && <Icon name="check" size={18} />}<div><strong>{status}</strong>
           {result && result.kind !== "no_savings" && <p className="output-path">{result.path}</p>}
           {result?.kind === "saved" && result.saved_bytes !== null && <p>Reduced by {result.saved_bytes.toLocaleString()} bytes.</p>}
@@ -153,11 +180,11 @@ export default function Home() {
           : <p className="setting-note">{selectionHint(tool.id)}</p>)
           : <section className="library" aria-label="Tool library">
             <div className="section-line"><h2>{files.length ? "Compatible tools" : "Tool library"} <span className="count">{visible.length}</span></h2></div>
-            <div className="tool-grid">{visible.map((item) => <button className="tool-card" key={item.id} disabled={busy} onClick={() => navigate(item)}>
-              <span className={`tool-icon tone-${item.group.split(" ")[0].toLowerCase()}`}><Icon name={item.id} size={21} /></span><span className="card-arrow"><Icon name="arrow" size={15} /></span>
+            <div className="tool-grid">{visible.map((item) => <div className="tool-tile" key={item.id}><button className="tool-card" disabled={busy} onClick={() => navigate(item)}>
+              <span className={`tool-icon tone-${item.group.split(" ")[0].toLowerCase()}`}><Icon name={item.id} size={21} /></span>
               <strong>{item.name}</strong><span className="description">{item.description}</span>
-            </button>)}</div>
-            {!visible.length && <p className="setting-note">No tools in this group accept the selected files. <button className="text-button" onClick={() => navigate(null, null)}>View compatible tools</button></p>}
+            </button><FavoriteButton item={item} saved={favorites.includes(item.id)} toggle={() => toggleFavorite(item.id)} /></div>)}</div>
+            {!visible.length && <p className="setting-note">{group === "Favorites" && !favorites.length ? "Select the star on a tool to save it here." : "No tools in this group accept the selected files."} <button className="text-button" onClick={() => navigate(null, null)}>Browse tools</button></p>}
           </section>}
       </div>
     </main>
