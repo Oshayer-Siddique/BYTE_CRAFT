@@ -2,6 +2,7 @@
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
+import ToolSearch from "./tool-search";
 import PdfEditor, { type PdfAction } from "./pdf-editor";
 import { Brand, Icon, groupIcon } from "./studio-icon";
 import { acceptsFiles, groups, selectionHint, tools, type Group, type StudioTool } from "./studio-tools";
@@ -136,7 +137,7 @@ export default function Home() {
       <div className="rail-foot"><Icon name="shield" size={17} /><span>Local processing</span></div>
     </aside>
     <main id="content" className="workspace">
-      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>PDF Studio</b></div><span className="local-indicator"><i />On device</span></header>
+      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>PDF Studio</b></div><div className="top-actions"><ToolSearch items={compatible} disabled={busy} onChoose={(item) => navigate(item, null)} /><span className="local-indicator"><i />On device</span></div></header>
       <div className="desk">
         {tool && <button className="back" disabled={busy} onClick={() => navigate(null)}><Icon name="back" size={16} />Back to tools</button>}
         <header className="page-heading"><h1 tabIndex={-1} ref={title}>{tool?.name ?? group ?? "PDF Studio"}</h1><p>{tool?.description ?? (group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>

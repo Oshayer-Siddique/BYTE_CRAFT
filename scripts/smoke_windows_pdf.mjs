@@ -206,7 +206,17 @@ try {
     await nativeDialog(app.pid, names);
   }
 
-  await openTool("Compress PDF");
+  async function key(key, code, virtualCode, modifiers = 0) {
+    const params = { key, code, windowsVirtualKeyCode: virtualCode, modifiers };
+    await command("Input.dispatchKeyEvent", { type: "rawKeyDown", ...params });
+    await command("Input.dispatchKeyEvent", { type: "keyUp", ...params });
+  }
+  await poll(() => evaluate('window.isTauri && document.querySelector(".search-launch") && !document.querySelector(".intake-button").disabled'), "Studio did not start.");
+  await key("k", "KeyK", 75, 2);
+  await poll(() => evaluate('document.querySelector("dialog[open] input") === document.activeElement'), "Tool search did not receive focus.");
+  await command("Input.insertText", { text: "compress" });
+  await key("Enter", "Enter", 13);
+  await poll(() => evaluate('document.querySelector("h1").textContent === "Compress PDF"'), "Keyboard search did not open Compress PDF.");
   await click("Choose PDFs");
   await nativeDialog(app.pid, input);
   await save("Compress losslessly", compressed, 1);
