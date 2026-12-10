@@ -28,7 +28,24 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev qpdf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev qpdf xvfb xauth xdotool
+      - name: Install QPDF on Windows for integration tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'qpdf-12.4.3-msvc64.zip'
+          Invoke-WebRequest -Uri 'https://github.com/qpdf/qpdf/releases/download/v12.4.3/qpdf-12.4.3-msvc64.zip' -OutFile $archive
+          $expected = 'CA71E0CF021BA87613D791AC4C5CE735C10B6E21AEE3ED1DAE40A87F48CB7E30'
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $expected) {
+            throw 'QPDF archive checksum mismatch.'
+          }
+          $directory = Join-Path $env:RUNNER_TEMP 'bytecraft-qpdf'
+          Expand-Archive -LiteralPath $archive -DestinationPath $directory
+          $qpdf = Get-ChildItem -Path $directory -Filter qpdf.exe -Recurse -File | Select-Object -First 1
+          if (-not $qpdf) { throw 'QPDF executable not found.' }
+          & $qpdf.FullName --version
+          if ($LASTEXITCODE -ne 0) { throw 'QPDF version check failed.' }
+          "BYTECRAFT_QPDF=$($qpdf.FullName)" >> $env:GITHUB_ENV
       - name: Install Rust toolchain
         run: rustup show
       - name: Install frontend dependencies
@@ -46,9 +63,29 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace
-      - name: Verify PDF operations against QPDF
+      - name: Verify PDF operations against QPDF on Linux
         if: runner.os == 'Linux'
         run: BYTECRAFT_QPDF="$(command -v qpdf)" cargo test --locked -p bytecraft-core -- --ignored
+      - name: Verify PDF operations against QPDF on Windows
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p bytecraft-core -- --ignored
       - name: Build native desktop executable
         run: npm run tauri -- build --debug --no-bundle
         working-directory: apps/desktop
+      - name: Open the desktop window on Linux
+        if: runner.os == 'Linux'
+        run: |
+          export BYTECRAFT_QPDF="$(command -v qpdf)"
+          xvfb-run -a dbus-run-session -- bash -eu <<'SMOKE'
+            ./target/debug/bytecraft-desktop > "$RUNNER_TEMP/bytecraft-window.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; cat "$RUNNER_TEMP/bytecraft-window.log"' EXIT
+            for attempt in {1..30}; do
+              kill -0 "$pid"
+              if xdotool search --onlyvisible --name "^ByteCraft$" >/dev/null; then
+                exit 0
+              fi
+              sleep 1
+            done
+            exit 1
+          SMOKE
