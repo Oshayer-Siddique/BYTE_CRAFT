@@ -156,6 +156,9 @@ pub enum RasterRequest {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    ExportText {
+        page_breaks: bool,
+    },
     Raster {
         ranges: Option<String>,
         dpi: u16,
@@ -251,6 +254,10 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    ExportText {
+        page_breaks: bool,
+        extractor: PathBuf,
+    },
     Raster {
         ranges: Option<Vec<RangeInclusive<u32>>>,
         dpi: u16,
@@ -316,6 +323,10 @@ pub enum ResultSummary {
     NoSavings {
         input_bytes: u64,
         target_bytes: Option<u64>,
+    },
+    Text {
+        path: String,
+        output_bytes: u64,
     },
     Files {
         path: String,
@@ -690,6 +701,21 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::ExportText { page_breaks } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to extract its text.".into());
+                }
+                (
+                    "pdf.text",
+                    selection,
+                    Operation::ExportText {
+                        page_breaks,
+                        extractor: poppler_program("pdftotext")?,
+                    },
+                    "extracted.txt",
+                )
+            }
+
             PdfAction::Raster {
                 ranges,
                 dpi,
@@ -1119,11 +1145,12 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 .map_err(|error| error.to_string())?
                 .join(folder)
         } else {
-            let Some(output) = dialog
-                .set_file_name(output_name)
-                .add_filter("PDF", &["pdf"])
-                .blocking_save_file()
-            else {
+            let dialog = if matches!(operation, Operation::ExportText { .. }) {
+                dialog.add_filter("Plain text", &["txt"])
+            } else {
+                dialog.add_filter("PDF", &["pdf"])
+            };
+            let Some(output) = dialog.set_file_name(output_name).blocking_save_file() else {
                 return Ok(None);
             };
             output.into_path().map_err(|error| error.to_string())?
@@ -1159,6 +1186,22 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         };
         let cancelled = || started.cancellation.is_requested();
         let result = match operation {
+            Operation::ExportText {
+                page_breaks,
+                extractor,
+            } => engine
+                .export_text(
+                    &started.request.inputs[0],
+                    page_breaks,
+                    &extractor,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|result| ResultSummary::Text {
+                    path: result.path.to_string_lossy().into_owned(),
+                    output_bytes: result.output_bytes,
+                }),
+
             Operation::Raster {
                 ranges,
                 dpi,

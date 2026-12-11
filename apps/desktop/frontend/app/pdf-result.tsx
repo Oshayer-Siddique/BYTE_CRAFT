@@ -4,6 +4,7 @@ import { Icon } from "./studio-icon";
 export type SourceFile = { kind: "pdf" | "image" | "document"; name: string; bytes: number };
 export type PdfResult =
   | { kind: "saved"; path: string; pages: number; output_bytes: number; compressed_from: number | null; jpeg_quality: number | null; target_bytes: number | null }
+  | { kind: "text"; path: string; output_bytes: number }
   | { kind: "files"; path: string; files: number; output_bytes: number }
   | { kind: "split"; path: string; parts: number; output_bytes: number }
   | { kind: "no_savings"; input_bytes: number; target_bytes: number | null };
@@ -34,7 +35,7 @@ export default function ResultPanel({ result, selectedBytes, busy, onUse }: { re
 
   return <section ref={panel} className="result-panel" aria-label="Processing result">
     <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span>
-      <h2>{result.kind === "no_savings" ? "Original retained" : compressed ? "Compression complete" : result.kind === "split" ? "Split files saved" : result.kind === "files" ? "Files saved" : "PDF saved"}</h2>
+      <h2>{result.kind === "no_savings" ? "Original retained" : compressed ? "Compression complete" : result.kind === "split" ? "Split files saved" : result.kind === "files" ? "Files saved" : result.kind === "text" ? "Text saved" : "PDF saved"}</h2>
     </div>
     <dl className="result-measures">
       <Measurement label={compressed || result.kind === "no_savings" ? "Original size" : "Input at selection"} bytes={inputBytes} />

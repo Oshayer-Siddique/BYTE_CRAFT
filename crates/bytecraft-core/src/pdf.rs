@@ -5,6 +5,7 @@ mod images;
 mod optimize;
 mod overlay;
 mod raster;
+mod text_export;
 
 pub use compression::{CompressionMode, CompressionResult, CompressionTarget};
 pub use document::{DocumentPaper, DocumentRenderer, is_document_path};
@@ -15,6 +16,7 @@ pub use overlay::{
     ImageOverlay, MAX_OVERLAY_IMAGE_BYTES, OverlayFont, OverlayPosition, TextOverlay,
 };
 pub use raster::{ExportedFiles, RasterExport, RasterFormat};
+pub use text_export::ExportedText;
 
 use crate::output::{StagedDirectory, StagedOutput};
 use std::ffi::{OsStr, OsString};
@@ -29,6 +31,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const CAPTURE_LIMIT: u64 = 4096;
+const MAX_CONVERSION_INPUT: u64 = 512 * 1024 * 1024;
 const DOCUMENT_INSPECTION_LIMIT: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -541,6 +544,16 @@ impl Operation<'_> {
                 source: Box::new(source),
             },
         })
+    }
+
+    fn prepare_export(
+        &self,
+        input: &Path,
+        staging_path: &Path,
+    ) -> Result<(tempfile::TempPath, u32), PdfError> {
+        let (source, _) = self.snapshot_with_limit(input, staging_path, MAX_CONVERSION_INPUT)?;
+        let (_, pages) = self.inspect_input(&source, 1)?;
+        Ok((source, pages))
     }
 
     fn prepare_edit(

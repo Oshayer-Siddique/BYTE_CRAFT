@@ -172,6 +172,7 @@ export default function Home() {
   const status = activity === "selecting" ? "Choose source files."
     : activity === "processing" ? cancelling ? "Cancelling PDF job…" : running ? "Processing PDF…" : "Choose an output location."
     : result?.kind === "no_savings" ? result.target_bytes !== null && result.input_bytes <= result.target_bytes ? "The original already meets the target size." : "Compression could not produce a smaller copy."
+    : result?.kind === "text" ? "Saved the text file."
     : result?.kind === "files" ? `Saved ${result.files} ${result.files === 1 ? "file" : "files"}.`
     : result?.kind === "split" ? `Saved ${result.parts} PDF ${result.parts === 1 ? "file" : "files"}.`
     : result?.kind === "saved" ? `Saved ${result.pages} ${result.pages === 1 ? "page" : "pages"}.` : "";

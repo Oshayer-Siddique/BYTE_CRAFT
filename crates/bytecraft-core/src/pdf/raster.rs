@@ -10,7 +10,6 @@ use std::{
     process::Command,
 };
 
-const MAX_SOURCE: u64 = 512 * 1024 * 1024;
 const MAX_OUTPUT: u64 = 512 * 1024 * 1024;
 const MAX_PAGES: usize = 200;
 const MAX_PIXELS: u64 = 16_000_000;
@@ -91,9 +90,8 @@ impl Qpdf {
             RasterFormat::Webp { encoder, .. } => Some(encoder.canonicalize()?),
             _ => None,
         };
-        let (source, _) =
-            operation.snapshot_with_limit(input, &output.path().join("input.pdf"), MAX_SOURCE)?;
-        let (_, total_pages) = operation.inspect_input(&source, 1)?;
+        let (source, total_pages) =
+            operation.prepare_export(input, &output.path().join("input.pdf"))?;
         let ranges = options
             .ranges
             .map(|ranges| normalized_ranges(ranges, total_pages))

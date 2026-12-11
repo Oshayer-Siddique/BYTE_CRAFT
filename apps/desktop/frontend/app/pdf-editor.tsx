@@ -22,6 +22,7 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
 export type PdfAction =
+  | { kind: "export_text"; page_breaks: boolean }
   | { kind: "raster"; ranges: string | null; dpi: number; format: { kind: "jpeg"; quality: number } | { kind: "png"; transparent: boolean } | { kind: "webp"; quality: number; lossless: boolean; transparent: boolean } }
   | { kind: "add_image"; position: Position; base64: string; width_fraction: number }
   | { kind: "add_text"; position: Position; text: string; font: PlacementFont; size_points: number; color: [number, number, number] }
@@ -55,6 +56,7 @@ type Props = {
 };
 
 export default function PdfEditor({ id, order, busy, run, preview, showThumbnails, setShowThumbnails }: Props) {
+  const [pageBreaks, setPageBreaks] = useState(true);
   const [webpLossless, setWebpLossless] = useState(false);
   const [transparent, setTransparent] = useState(false);
   const [dpi, setDpi] = useState("150");
@@ -115,6 +117,10 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
       } else if (isInteger(jpegQuality, 1, 100)) {
         action = { kind: "compress", mode: { kind: "custom", jpeg_quality: Number(jpegQuality) } };
       }
+      break;
+    case "pdf-text":
+      submit = "Save text file";
+      action = { kind: "export_text", page_breaks: pageBreaks };
       break;
     case "pdf-jpg":
     case "pdf-png":
@@ -267,6 +273,12 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           </>}
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
+        {id === "pdf-text" && <div className="option-list">
+          <label className="check-option"><input type="checkbox" checked={pageBreaks} onChange={(event) => setPageBreaks(event.target.checked)} />
+            <span>Keep page breaks<small>Use form feeds to mark where each PDF page ends.</small></span>
+          </label>
+          <p>Extracts selectable text. Scanned pages require OCR.</p>
+        </div>}
         {(id === "pdf-jpg" || id === "pdf-png" || id === "pdf-webp") && <>
           <label>Pages<input value={ranges} onChange={(event) => setRanges(event.target.value)} placeholder="1, 3-5" /><small>Leave blank to export every page.</small></label>
           <label>Resolution (DPI)<input type="number" min="36" max="600" value={dpi} onChange={(event) => setDpi(event.target.value)} required /></label>

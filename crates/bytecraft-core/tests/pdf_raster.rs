@@ -162,3 +162,50 @@ fn encodes_lossless_and_lossy_webp_with_transparency() -> Result<(), Box<dyn std
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires QPDF and Poppler"]
+fn exports_text_with_optional_page_breaks_and_reports_image_only_input()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::pdf::{ImageLayout, ImagePageOptions};
+    let qpdf = env::var_os("BYTECRAFT_QPDF").expect("set BYTECRAFT_QPDF");
+    let engine = Qpdf::new(Path::new(&qpdf), Duration::from_secs(35))?;
+    let work = tempfile::tempdir()?;
+    let dir = work.path();
+    let first = dir.join("first.pdf");
+    let second = dir.join("second.pdf");
+    common::write_pdf(&first, "First text page")?;
+    common::write_pdf(&second, "Second text page")?;
+    let merged = dir.join("combined.pdf");
+    engine.merge(&[first, second], &merged, || false)?;
+    for page_breaks in [false, true] {
+        let text = dir.join(format!("with-breaks-{page_breaks}.txt"));
+        let result =
+            engine.export_text(&merged, page_breaks, &poppler("pdftotext"), &text, || false)?;
+        let data = fs::read_to_string(result.path)?;
+        assert_eq!(data.len() as u64, result.output_bytes);
+        assert!(data.find("First text page").unwrap() < data.find("Second text page").unwrap());
+        assert_eq!(data.contains('\u{000c}'), page_breaks);
+    }
+    let image = dir.join("scan.png");
+    image::RgbImage::from_pixel(20, 20, image::Rgb([124, 123, 122])).save(&image)?;
+    let scan = dir.join("scan.pdf");
+    engine.images_to_pdf(
+        &[image],
+        ImagePageOptions {
+            width_points: 100.,
+            height_points: 100.,
+            margin_points: 0.,
+            layout: ImageLayout::Fit,
+        },
+        &scan,
+        || false,
+    )?;
+    let blank_output = dir.join("empty.txt");
+    let error = engine
+        .export_text(&scan, true, &poppler("pdftotext"), &blank_output, || false)
+        .unwrap_err();
+    assert!(error.to_string().contains("no selectable text"));
+    assert!(!blank_output.exists());
+    Ok(())
+}
