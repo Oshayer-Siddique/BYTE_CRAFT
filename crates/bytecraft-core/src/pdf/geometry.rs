@@ -107,8 +107,10 @@ impl Qpdf {
             &json!({"qpdf": [document.header, objects]}),
         )
         .map_err(io_error)?;
+        // Close the writer before QPDF opens the patch on Windows.
+        let patch = patch.into_temp_path();
         let mut update = OsString::from("--update-from-json=");
-        update.push(qpdf_path(patch.path())?);
+        update.push(qpdf_path(&patch)?);
         operation.expect_success([qpdf_path(&source)?, qpdf_path(output.path())?, &update])?;
         let result = PageObjects::read(&operation, output.path(), pages)?;
         for (number, edits) in expected {
