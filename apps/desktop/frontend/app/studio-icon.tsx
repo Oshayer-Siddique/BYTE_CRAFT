@@ -23,6 +23,7 @@ const paths = {
   reorder: "M3 6h11 M3 12h8 M3 18h11 M18 4v16 m-3-3 3 3 3-3",
   extract: "M11 4H4v16h13v-6 M11 12l9-9 M14 3h6v6",
   "add-image": "M3 5h13v14H3z M5 16l3-4 3 3 2-2 3 3 M7 8h1 M17 10h5 M19.5 7.5v5",
+  "header-footer": "M5 3h14v18H5z M8 7h8 M8 17h8",
   "page-numbers": "M5 3h14v18H5z M9 11h6 M9 14h6 M11 9l-1 7 M14 9l-1 7",
   "image-watermark": rasterIcon,
   "text-watermark": "M4 4h16v16H4z M7 10l2 5 3-4 3 4 2-5",

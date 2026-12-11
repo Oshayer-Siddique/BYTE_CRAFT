@@ -154,6 +154,14 @@ impl PageNumberFormat {
 }
 
 pub enum PageFinishing<'a> {
+    HeaderFooter {
+        header: &'a str,
+        footer: &'a str,
+        header_align: PageAlignment,
+        footer_align: PageAlignment,
+        margin_points: f64,
+        style: PageTextStyle,
+    },
     PageNumbers {
         start: u32,
         format: PageNumberFormat,
@@ -184,6 +192,46 @@ impl Qpdf {
     ) -> Result<PdfResult, PdfError> {
         let operation = self.operation(&cancelled)?;
         match finishing {
+            PageFinishing::HeaderFooter {
+                header,
+                footer,
+                header_align,
+                footer_align,
+                margin_points,
+                style,
+            } => {
+                if header.trim().is_empty() && footer.trim().is_empty() {
+                    return Err(PdfError::InvalidInput("Enter a header, a footer, or both"));
+                }
+                apply(
+                    &operation,
+                    input,
+                    ranges,
+                    browser,
+                    destination,
+                    "",
+                    |page, number, _, total| {
+                        let mut body = String::new();
+                        for (template, top, alignment) in
+                            [(header, true, header_align), (footer, false, footer_align)]
+                        {
+                            if !template.trim().is_empty() {
+                                let text = template
+                                    .replace("{page}", &number.to_string())
+                                    .replace("{pages}", &total.to_string());
+                                let edge = PageEdge {
+                                    alignment,
+                                    top,
+                                    margin_points,
+                                };
+                                body.push_str(&edge.stamp(page, &style.fragment(&text)?)?);
+                            }
+                        }
+                        Ok(body)
+                    },
+                )
+            }
+
             PageFinishing::PageNumbers {
                 start,
                 format,

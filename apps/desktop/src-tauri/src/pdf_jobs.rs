@@ -215,6 +215,15 @@ impl From<NumberRequest> for PageNumberFormat {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FinishRequest {
+    HeaderFooter {
+        header: String,
+        footer: String,
+        header_align: AlignmentRequest,
+        footer_align: AlignmentRequest,
+        margin_points: f64,
+        font: FontRequest,
+        size_points: f64,
+    },
     PageNumbers {
         start: u32,
         format: NumberRequest,
@@ -243,6 +252,7 @@ pub enum FinishRequest {
 impl FinishRequest {
     fn tool_id(&self) -> &'static str {
         match self {
+            Self::HeaderFooter { .. } => "pdf.header-footer",
             Self::PageNumbers { .. } => "pdf.add-page-numbers",
             Self::TextWatermark { .. } => "pdf.add-text-watermark",
             Self::ImageWatermark { .. } => "pdf.add-image-watermark",
@@ -1422,6 +1432,26 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 image
                     .and_then(|bytes| {
                         let finishing = match effect {
+                            FinishRequest::HeaderFooter {
+                                ref header,
+                                ref footer,
+                                header_align,
+                                footer_align,
+                                margin_points,
+                                font,
+                                size_points,
+                            } => PageFinishing::HeaderFooter {
+                                header,
+                                footer,
+                                header_align: header_align.into(),
+                                footer_align: footer_align.into(),
+                                margin_points,
+                                style: PageTextStyle {
+                                    font: font.into(),
+                                    size_points,
+                                    color: [17, 24, 39],
+                                },
+                            },
                             FinishRequest::PageNumbers {
                                 start,
                                 format,

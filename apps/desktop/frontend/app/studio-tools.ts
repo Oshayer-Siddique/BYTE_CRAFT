@@ -9,6 +9,7 @@ export const tools = [
   { id: "split", name: "Split PDF", description: "Divide a document into separate files.", group: "Organize" },
   { id: "reorder", name: "Reorder pages", description: "Arrange pages visually or by page number.", group: "Organize" },
   { id: "extract", name: "Extract pages", description: "Save selected pages as a new document.", group: "Organize" },
+  { id: "header-footer", name: "Header & Footer", description: "Add recurring text above and below selected pages.", group: "Edit pages" },
   { id: "page-numbers", name: "Add Page Numbers", description: "Number selected pages using a starting value and format.", group: "Edit pages" },
   { id: "image-watermark", name: "Add Image Watermark", description: "Repeat a logo or image across selected pages.", group: "Edit pages" },
   { id: "text-watermark", name: "Add Text Watermark", description: "Apply a text watermark to selected pages.", group: "Edit pages" },

@@ -227,3 +227,49 @@ fn numbers_discontinuous_pages_across_different_page_sizes()
     assert!(extract_page(&target, 3)?.contains("Leaf X / draft"));
     Ok(())
 }
+
+#[test]
+#[ignore = "requires QPDF, Chromium and Poppler"]
+fn applies_header_and_footer_tokens_with_physical_page_numbers()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::pdf::{PageAlignment, PageTextStyle};
+    let qpdf = PathBuf::from(env::var_os("BYTECRAFT_QPDF").expect("BYTECRAFT_QPDF"));
+    let browser = PathBuf::from(env::var_os("BYTECRAFT_CHROMIUM").expect("BYTECRAFT_CHROMIUM"));
+    let engine = Qpdf::new(&qpdf, Duration::from_secs(45))?;
+    let work = tempfile::tempdir()?;
+    let a = work.path().join("one.pdf");
+    let b = work.path().join("two.pdf");
+    common::write_pdf(&a, "Original one")?;
+    common::write_pdf(&b, "Original two")?;
+    let merged = work.path().join("merged.pdf");
+    engine.merge(&[a, b], &merged, || false)?;
+    let target = work.path().join("header-footer.pdf");
+    engine.finish_pages(
+        &merged,
+        Some(std::slice::from_ref(&(2..=2))),
+        PageFinishing::HeaderFooter {
+            header: "Report heading",
+            footer: "Physical {page} of {pages}",
+            margin_points: 12.0,
+            header_align: PageAlignment::Left,
+            footer_align: PageAlignment::Right,
+            style: PageTextStyle {
+                font: OverlayFont::Sans,
+                size_points: 12.0,
+                color: [0; 3],
+            },
+        },
+        &browser,
+        &target,
+        || false,
+    )?;
+    assert!(!extract_page(&target, 1)?.contains("Report heading"));
+    let text = extract_page(&target, 2)?;
+    assert!(
+        text.contains("Report heading")
+            && text.contains("Physical 2 of 2")
+            && text.contains("Original two"),
+        "{text}"
+    );
+    Ok(())
+}
