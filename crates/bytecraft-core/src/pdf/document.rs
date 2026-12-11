@@ -72,7 +72,11 @@ impl Qpdf {
             if error.kind() == io::ErrorKind::FileTooLarge {
                 PdfError::InvalidInput("Document input exceeds 4 MiB")
             } else {
-                error.into()
+                io::Error::new(
+                    error.kind(),
+                    format!("Could not read the source document: {error}"),
+                )
+                .into()
             }
         })?;
         let text = std::str::from_utf8(&bytes)

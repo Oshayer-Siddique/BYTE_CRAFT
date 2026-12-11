@@ -59,7 +59,12 @@ pub(super) fn render(
         }),
     )?;
     let stream = string(&result, "stream")?.to_owned();
-    let mut file = File::create(output)?;
+    let mut file = File::create(output).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("Could not open temporary PDF: {error}"),
+        )
+    })?;
     let mut written = 0;
     loop {
         let chunk = cdp.request("IO.read", json!({"handle": stream, "size": 262144}))?;
@@ -166,8 +171,17 @@ impl Browser {
                         });
                     }
                 }
+                // Chromium may create the file before releasing its exclusive Windows handle.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
+                #[cfg(windows)]
+                Err(error) if error.raw_os_error() == Some(32) => {}
+                Err(error) => {
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("Could not read the Chromium debugging endpoint: {error}"),
+                    )
+                    .into());
+                }
             }
             thread::sleep(Duration::from_millis(25));
         }
