@@ -84,3 +84,9 @@ In PDF Studio, open **Convert → PDF to JPG**, **PDF to PNG**, or **PDF to WebP
 These tools use Poppler. On Linux, install `poppler-utils` and `webp`. On Windows, set `BYTECRAFT_POPPLER` to the absolute Poppler bin folder and `BYTECRAFT_CWEBP` to the absolute path of `cwebp.exe`. QPDF is also required.
 
 **PDF to Text** extracts selectable UTF-8 text with optional page breaks. Scanned pages require OCR. **Extract PDF Images** saves embedded pictures at their original pixel dimensions. It keeps original JPEG data when possible and writes other images and separate masks as PNG.
+
+## Convert Office documents to PDF
+
+Choose **Convert → Office to PDF** and open a DOC, DOCX, XLS, XLSX, PPT, PPTX, ODT, ODS, or ODP file. ByteCraft uses installed LibreOffice to export the document’s print layout in a separate profile. Macros and automatic link updates are disabled. Available fonts, spreadsheet print areas, and Office compatibility affect the result.
+
+For a custom LibreOffice installation, set `BYTECRAFT_SOFFICE` to the absolute path of `soffice` on Linux or `soffice.com` on Windows. Set `BYTECRAFT_QPDF` to validate the output. To run the Office conversion integration tests, also set `BYTECRAFT_POPPLER` to the folder containing `pdftotext`, then run `cargo test --locked -p bytecraft-core --test pdf_office -- --ignored`.

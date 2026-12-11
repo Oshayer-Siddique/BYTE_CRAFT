@@ -22,6 +22,7 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
 export type PdfAction =
+  | { kind: "office" }
   | { kind: "extract_images" }
   | { kind: "export_text"; page_breaks: boolean }
   | { kind: "raster"; ranges: string | null; dpi: number; format: { kind: "jpeg"; quality: number } | { kind: "png"; transparent: boolean } | { kind: "webp"; quality: number; lossless: boolean; transparent: boolean } }
@@ -141,6 +142,10 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
       }
       break;
     }
+    case "office":
+      submit = "Export PDF";
+      action = { kind: "office" };
+      break;
     case "document":
       submit = "Export PDF";
       action = { kind: "document", paper: paper === "Letter" ? "letter" : "a4" };
@@ -292,6 +297,7 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           {(id === "pdf-jpg" || (id === "pdf-webp" && !webpLossless)) && <label>Image quality<input type="number" min="1" max="100" value={exportQuality} onChange={(event) => setExportQuality(event.target.value)} required /></label>}
           {id !== "pdf-jpg" && <label>Background<select value={transparent ? "transparent" : "white"} onChange={(event) => setTransparent(event.target.value === "transparent")}><option value="white">White</option><option value="transparent">Transparent</option></select></label>}
         </>}
+        {id === "office" && <p>Uses LibreOffice to export the document’s print layout. Fonts and Office compatibility can affect the result.</p>}
         {id === "document" && <label>Base page size<select value={paper} onChange={(e) => setPaper(e.target.value as PaperSize)}><option value="A4">A4</option><option value="Letter">US Letter</option></select></label>}
         {id === "images" && <>
           <label>Margin (pt)<input type="number" min="0" step="any" value={imageMargin} onChange={(e) => setImageMargin(e.target.value)} required /></label>

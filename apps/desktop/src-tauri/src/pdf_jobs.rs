@@ -5,9 +5,9 @@ use bytecraft_core::{
     pdf::{
         BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
         CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImageOverlay, ImagePageOptions,
-        MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES, OptimizeOptions, OverlayFont, OverlayPosition,
-        PagePlacement, PdfError, PdfResult, Qpdf, RasterExport, RasterFormat, SplitMode,
-        TextOverlay, is_document_path,
+        MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES, OFFICE_EXTENSIONS, OptimizeOptions,
+        OverlayFont, OverlayPosition, PagePlacement, PdfError, PdfResult, Qpdf, RasterExport,
+        RasterFormat, SplitMode, TextOverlay, is_document_path, is_office_path,
     },
     tools,
 };
@@ -33,6 +33,7 @@ enum SourceKind {
     Pdf,
     Image,
     Document,
+    Office,
 }
 
 #[derive(Default)]
@@ -156,6 +157,7 @@ pub enum RasterRequest {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    Office,
     ExtractImages,
     ExportText {
         page_breaks: bool,
@@ -255,6 +257,9 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    Office {
+        converter: PathBuf,
+    },
     ExtractImages {
         extractor: PathBuf,
     },
@@ -400,25 +405,78 @@ pub enum PaperRequest {
 
 #[tauri::command]
 pub async fn pick_document(app: AppHandle) -> Result<Option<Vec<SourceFile>>, String> {
+    pick_conversion_source(
+        app,
+        SourceKind::Document,
+        "HTML, Markdown, or text",
+        &["html", "htm", "md", "markdown", "txt"],
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn pick_office(app: AppHandle) -> Result<Option<Vec<SourceFile>>, String> {
+    pick_conversion_source(
+        app,
+        SourceKind::Office,
+        "Office documents",
+        OFFICE_EXTENSIONS,
+    )
+    .await
+}
+
+async fn pick_conversion_source(
+    app: AppHandle,
+    kind: SourceKind,
+    label: &'static str,
+    extensions: &'static [&'static str],
+) -> Result<Option<Vec<SourceFile>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&jobs.interaction)?;
         let file = app
             .dialog()
             .file()
-            .add_filter(
-                "HTML, Markdown, or text",
-                &["html", "htm", "md", "markdown", "txt"],
-            )
+            .add_filter(label, extensions)
             .blocking_pick_file();
         file.map(|file| {
             let path = file.into_path().map_err(|error| error.to_string())?;
-            replace_selection(&jobs, vec![path], Some(SourceKind::Document))
+            replace_selection(&jobs, vec![path], Some(kind))
         })
         .transpose()
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn office_program() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("BYTECRAFT_SOFFICE").map(PathBuf::from) {
+        if path.is_absolute() && path.is_file() {
+            return Ok(path);
+        }
+        return Err(
+            "Set BYTECRAFT_SOFFICE to the absolute path of the LibreOffice executable.".into(),
+        );
+    }
+    #[cfg(windows)]
+    let candidates = ["ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|folder| PathBuf::from(folder).join(r"LibreOffice\program\soffice.com"));
+    #[cfg(not(windows))]
+    let candidates = [
+        "/usr/bin/soffice",
+        "/usr/local/bin/soffice",
+        "/usr/bin/libreoffice",
+    ]
+    .into_iter()
+    .map(PathBuf::from);
+    candidates
+        .into_iter()
+        .find(|path| path.is_absolute() && path.is_file())
+        .ok_or_else(|| {
+            "Install LibreOffice or set BYTECRAFT_SOFFICE to its executable path.".into()
+        })
 }
 
 fn poppler_program(name: &str) -> Result<PathBuf, String> {
@@ -507,7 +565,9 @@ async fn pick_sources(app: AppHandle, kind: SourceKind) -> Result<Option<Vec<Sou
                 "Images",
                 &["png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif"],
             ),
-            SourceKind::Document => unreachable!("documents use the single-file picker"),
+            SourceKind::Office | SourceKind::Document => {
+                unreachable!("documents use the single-file picker")
+            }
         };
         let Some(files) = dialog.blocking_pick_files() else {
             return Ok(None);
@@ -539,6 +599,8 @@ fn replace_selection(
         }
         let found = if is_document_path(path) {
             SourceKind::Document
+        } else if is_office_path(path) {
+            SourceKind::Office
         } else {
             let file = File::open(path).map_err(|error| format!("{name}: {error}"))?;
             let detection = detect(file, Some(path)).map_err(|error| format!("{name}: {error}"))?;
@@ -547,7 +609,7 @@ fn replace_selection(
                 Some(format) if PDF_IMAGE_FORMATS.contains(&format) => SourceKind::Image,
                 _ => {
                     return Err(format!(
-                        "{name} is not a recognized PDF, supported image, or HTML, Markdown, or TXT document."
+                        "{name} is not a recognized PDF, supported image, Office document, or HTML, Markdown, or TXT file."
                     ));
                 }
             }
@@ -561,8 +623,8 @@ fn replace_selection(
             bytes: metadata.len(),
         });
     }
-    if kind == Some(SourceKind::Document) && paths.len() != 1 {
-        return Err("Choose one HTML, Markdown, or TXT document.".into());
+    if matches!(kind, Some(SourceKind::Document | SourceKind::Office)) && paths.len() != 1 {
+        return Err("Choose one document at a time.".into());
     }
     if kind == Some(SourceKind::Image) && paths.len() > MAX_IMAGES_PER_PDF {
         return Err(format!(
@@ -693,6 +755,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             let selected = jobs.selection.lock().map_err(lock_error)?;
             let (expected, hint) = match action {
                 PdfAction::Images { .. } => (SourceKind::Image, "Choose images for this tool."),
+                PdfAction::Office => (SourceKind::Office, "Choose one Office document."),
                 PdfAction::Document { .. } => (
                     SourceKind::Document,
                     "Choose one HTML, Markdown, or TXT document.",
@@ -705,6 +768,20 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::Office => {
+                if selection.len() != 1 {
+                    return Err("Choose one Office document.".into());
+                }
+                (
+                    "pdf.office",
+                    selection,
+                    Operation::Office {
+                        converter: office_program()?,
+                    },
+                    "office-document.pdf",
+                )
+            }
+
             PdfAction::ExtractImages => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to extract its images.".into());
@@ -1204,6 +1281,15 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         };
         let cancelled = || started.cancellation.is_requested();
         let result = match operation {
+            Operation::Office { converter } => engine
+                .office_to_pdf(
+                    &started.request.inputs[0],
+                    &converter,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+
             Operation::ExtractImages { extractor } => engine
                 .extract_images(
                     &started.request.inputs[0],

@@ -39,7 +39,7 @@ The owner approved placing new text, photos, and visible signatures through the 
 
 ## PDF export
 
-PDF Studio's conversion group reads files locally. Page raster export uses the installed Poppler Cairo renderer with configurable DPI and page selection. QPDF validates the input and Rust verifies each generated image before the app publishes the full output folder.
+PDF Studio's conversion group reads files locally. Page raster export uses the installed Poppler Cairo renderer with configurable DPI and page selection. QPDF validates the input and Rust verifies each generated image before the app publishes the full output folder. Poppler also extracts UTF-8 text and embedded raster images. Office conversion uses the installed LibreOffice with a private profile, macros and linked updates disabled, and a verified PDF output.
 
 ## Delivery milestones
 

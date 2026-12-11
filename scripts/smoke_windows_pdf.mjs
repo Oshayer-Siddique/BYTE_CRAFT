@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -571,6 +571,57 @@ try {
   await click("Use saved PDF");
   await click("Preview PDF");
   await poll(() => evaluate('Boolean(document.querySelector(".reader-area canvas:not([hidden])"))'), "The signed copy did not render in the reader.");
+  await key("Escape", "Escape", 27);
+
+  if (process.env.BYTECRAFT_POPPLER) {
+    for (const [suffix, name] of [["jpg", "JPG"], ["png", "PNG"], ["webp", "WebP"]]) {
+      if (suffix === "webp" && !process.env.BYTECRAFT_CWEBP) continue;
+      await openTool(`PDF to ${name}`);
+      await click(`Export ${name} pages`);
+      await nativeDialog(app.pid);
+      await waitForResult(name);
+      const exported = join(directory, `placed-signature-${suffix}`);
+      assert.deepEqual(await readdir(exported), [`page-0001.${suffix}`]);
+      await click("Back to tools");
+    }
+
+    await openTool("PDF to Text");
+    await click("Save text file");
+    const textExport = join(directory, "converted.txt");
+    await nativeDialog(app.pid, textExport);
+    await waitForResult("Text export");
+    assert.match(await readFile(textExport, "utf8"), /Placed from the desktop/);
+    await click("Back to tools");
+
+    await openTool("Extract PDF Images");
+    await click("Extract images");
+    await nativeDialog(app.pid);
+    await waitForResult("Extract PDF Images");
+    assert((await readdir(join(directory, "placed-signature-images"))).some((name) => name.endsWith(".png")));
+    await click("Back to tools");
+  }
+
+  if (process.env.BYTECRAFT_SOFFICE) {
+    const flat = join(directory, "office.fodt");
+    await writeFile(flat, `<?xml version="1.0" encoding="UTF-8"?>
+      <office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        office:version="1.2" office:mimetype="application/vnd.oasis.opendocument.text">
+        <office:body><office:text><text:p>Native Office conversion marker</text:p></office:text></office:body>
+      </office:document>`);
+    const { pathToFileURL } = await import("node:url");
+    const profile = pathToFileURL(join(directory, "fixture-profile")).href;
+    await execute(process.env.BYTECRAFT_SOFFICE, [`-env:UserInstallation=${profile}`, "--headless", "--convert-to", "odt", "--outdir", directory, flat]);
+    await click("Clear");
+    await openTool("Office to PDF");
+    await click("Choose Office document");
+    await nativeDialog(app.pid, join(directory, "office.odt"));
+    await save("Export PDF", join(directory, "office-export.pdf"), 1);
+    await click("Use saved PDF");
+    await click("Preview PDF");
+    await poll(() => evaluate('Boolean(document.querySelector(".reader-area canvas:not([hidden])"))'), "The Office export did not render in the reader.");
+  }
+
 
 
   assert.deepEqual(await readFile(input), original);

@@ -99,7 +99,7 @@ export default function Home() {
     });
   }
 
-  async function selectFiles(source: "pick_images" | "pick_document" | "pick_pdfs" | "take_pdf_drop" | "clear_pdf_selection" | "select_saved_pdf") {
+  async function selectFiles(source: "pick_images" | "pick_office" | "pick_document" | "pick_pdfs" | "take_pdf_drop" | "clear_pdf_selection" | "select_saved_pdf") {
     if (interaction.current) return;
     interaction.current = true;
     setActivity("selecting");
@@ -180,13 +180,15 @@ export default function Home() {
     ? { command: "pick_images", label: "Choose images", drop: "Drop your images here" } as const
     : (tool ? tool.id === "document" : sourceKind === "document")
       ? { command: "pick_document", label: "Choose document", drop: "Drop your document here" } as const
-      : { command: "pick_pdfs", label: "Choose PDFs", drop: "Drop your PDFs here" } as const;
-  const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles(picker.command)}><Icon name="folder" size={17} />{files.length ? sourceKind === "document" ? "Change document" : "Change files" : picker.label}</button>;
+      : (tool ? tool.id === "office" : sourceKind === "office")
+        ? { command: "pick_office", label: "Choose Office document", drop: "Drop your Office document here" } as const
+        : { command: "pick_pdfs", label: "Choose PDFs", drop: "Drop your PDFs here" } as const;
+  const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles(picker.command)}><Icon name="folder" size={17} />{files.length ? (sourceKind === "document" || sourceKind === "office") ? "Change document" : "Change files" : picker.label}</button>;
   const intake = !files.length ? <section className="intake" aria-label="Open files">
     <div className="intake-copy"><h2>{picker.drop}</h2><p>{tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
       {select}{!desktop && <small>File access requires the desktop app.</small>}
     </div><PaperStack />
-  </section> : <section className="source-panel" aria-label={sourceKind === "image" ? "Selected images" : sourceKind === "document" ? "Selected document" : "Selected PDFs"}>
+  </section> : <section className="source-panel" aria-label={sourceKind === "image" ? "Selected images" : (sourceKind === "document" || sourceKind === "office") ? "Selected document" : "Selected PDFs"}>
     <div className="section-line"><h2>Source {files.length === 1 ? "file" : "files"} <span className="count">{files.length}</span></h2><div className="source-controls">{files.length === 1 && sourceKind === "pdf" && <button className="secondary" disabled={busy} onClick={() => setReader(true)}><Icon name="file" size={15} />Preview PDF</button>}<button className="clear-files" disabled={busy} onClick={() => selectFiles("clear_pdf_selection")}>Clear</button>{select}</div></div>
     <ol className="source-list">{order.map((file, position) => <li key={file}><Icon name="file" size={19} /><span className="filename" title={files[file].name}>{files[file].name}</span><span className="source-size">{formatBytes(files[file].bytes)}</span>
       {order.length > 1 && <div className="file-actions">

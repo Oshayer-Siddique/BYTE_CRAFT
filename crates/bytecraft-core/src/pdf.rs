@@ -3,6 +3,7 @@ mod document;
 mod geometry;
 mod image_export;
 mod images;
+mod office;
 mod optimize;
 mod overlay;
 mod raster;
@@ -12,6 +13,7 @@ pub use compression::{CompressionMode, CompressionResult, CompressionTarget};
 pub use document::{DocumentPaper, DocumentRenderer, is_document_path};
 pub use geometry::CropMargins;
 pub use images::{ImageLayout, ImagePageOptions, MAX_IMAGES_PER_PDF};
+pub use office::{OFFICE_EXTENSIONS, is_office_path};
 pub use optimize::OptimizeOptions;
 pub use overlay::{
     ImageOverlay, MAX_OVERLAY_IMAGE_BYTES, OverlayFont, OverlayPosition, TextOverlay,

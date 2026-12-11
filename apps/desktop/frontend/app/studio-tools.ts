@@ -23,6 +23,7 @@ export const tools = [
   { id: "pdf-webp", name: "PDF to WebP", description: "Export page images with adjustable quality or lossless encoding.", group: "Convert" },
   { id: "pdf-png", name: "PDF to PNG", description: "Save crisp page images with an optional transparent background.", group: "Convert" },
   { id: "pdf-jpg", name: "PDF to JPG", description: "Save PDF pages as JPEG images.", group: "Convert" },
+  { id: "office", name: "Office to PDF", description: "Convert Word documents, spreadsheets, and presentations.", group: "Convert" },
   { id: "document", name: "HTML, Markdown & Text to PDF", description: "Export documents with room for wide tables and charts.", group: "Convert" },
   { id: "images", name: "Images to PDF", description: "Arrange images and save them as one PDF.", group: "Convert" },
   { id: "reverse", name: "Reverse pages", description: "Flip the order of a document or range.", group: "Organize" },
@@ -31,16 +32,18 @@ export const tools = [
 export type StudioTool = typeof tools[number];
 export type ToolId = StudioTool["id"];
 
-export function acceptsFiles(id: ToolId, count: number, kind?: "image" | "pdf" | "document") {
+export function acceptsFiles(id: ToolId, count: number, kind?: "image" | "pdf" | "document" | "office") {
   if (id === "images") return kind === "image" && count > 0;
   if (id === "document") return kind === "document" && count === 1;
-  if (kind === "image" || kind === "document") return false;
+  if (id === "office") return kind === "office" && count === 1;
+  if (kind && kind !== "pdf") return false;
   if (id === "merge") return count >= 2;
   if (id === "insert") return count === 2;
   return count === 1;
 }
 
 export function selectionHint(id: ToolId) {
+  if (id === "office") return "Choose one Word document, spreadsheet, or presentation.";
   if (id === "document") return "Choose one HTML, Markdown, or TXT document.";
   if (id === "images") return "Choose JPEG, PNG, WebP, BMP, or TIFF images.";
   if (id === "merge") return "Choose two or more PDFs to combine.";
