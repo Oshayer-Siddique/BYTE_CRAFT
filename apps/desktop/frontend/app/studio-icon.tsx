@@ -23,6 +23,7 @@ const paths = {
   reorder: "M3 6h11 M3 12h8 M3 18h11 M18 4v16 m-3-3 3 3 3-3",
   extract: "M11 4H4v16h13v-6 M11 12l9-9 M14 3h6v6",
   "add-image": "M3 5h13v14H3z M5 16l3-4 3 3 2-2 3 3 M7 8h1 M17 10h5 M19.5 7.5v5",
+  protect: "M6 10V7a6 6 0 0 1 12 0v3 M5 10h14v11H5z M12 14v3",
   "header-footer": "M5 3h14v18H5z M8 7h8 M8 17h8",
   "page-numbers": "M5 3h14v18H5z M9 11h6 M9 14h6 M11 9l-1 7 M14 9l-1 7",
   "image-watermark": rasterIcon,
@@ -52,7 +53,7 @@ const paths = {
 } as const;
 
 export type IconName = keyof typeof paths;
-export const groupIcon: Record<Group, IconName> = { Organize: "layers", "Edit pages": "edit", Optimize: "compress", Convert: "images" };
+export const groupIcon: Record<Group, IconName> = { Organize: "layers", "Edit pages": "edit", Optimize: "compress", Convert: "images", Security: "shield" };
 
 export function Icon({ name, size = 20 }: { name: ToolId | IconName; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;

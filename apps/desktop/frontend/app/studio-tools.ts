@@ -1,7 +1,8 @@
-export const groups = ["Organize", "Edit pages", "Optimize", "Convert"] as const;
+export const groups = ["Organize", "Edit pages", "Optimize", "Convert", "Security"] as const;
 export type Group = typeof groups[number];
 
 export const tools = [
+  { id: "protect", name: "Protect PDF", description: "Encrypt a PDF and set permissions for readers.", group: "Security" },
   { id: "compress", name: "Compress PDF", description: "Reduce file size while preserving image quality.", group: "Optimize" },
   { id: "target", name: "Target-Size PDF Compression", description: "Fit a PDF to a size limit.", group: "Optimize" },
   { id: "optimize", name: "Optimize PDF", description: "Clean up structure and prepare PDFs for the web.", group: "Optimize" },

@@ -5,6 +5,7 @@ import type { ToolId } from "./studio-tools";
 import { Icon } from "./studio-icon";
 import type { Preview } from "./pdf-preview";
 import type { Position, PlacementFont } from "./pdf-placement";
+import ProtectionEditor, { type ProtectionAction } from "./protection-editor";
 import FinishEditor, { type FinishAction } from "./finish-editor";
 import CropOptions, { edges, type Margins } from "./crop-options";
 import PdfThumbnails from "./pdf-thumbnails";
@@ -23,6 +24,7 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
 export type PdfAction =
+  | ProtectionAction
   | FinishAction
   | { kind: "office" }
   | { kind: "extract_images" }
@@ -323,6 +325,7 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
 }
 
 export default function PdfEditor(props: Props) {
+  if (props.id === "protect") return <ProtectionEditor id={props.id} busy={props.busy} run={props.run} />;
   return props.id === "text-watermark" || props.id === "image-watermark" || props.id === "page-numbers" || props.id === "header-footer"
     ? <FinishEditor id={props.id} busy={props.busy} run={props.run} />
     : <StandardEditor {...props} />;

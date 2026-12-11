@@ -7,6 +7,7 @@ mod images;
 mod office;
 mod optimize;
 mod overlay;
+mod protection;
 mod raster;
 mod text_export;
 
@@ -22,6 +23,7 @@ pub use optimize::OptimizeOptions;
 pub use overlay::{
     ImageOverlay, MAX_OVERLAY_IMAGE_BYTES, OverlayFont, OverlayPosition, TextOverlay,
 };
+pub use protection::{PdfPrinting, PdfProtection};
 pub use raster::{ExportedFiles, RasterExport, RasterFormat};
 pub use text_export::ExportedText;
 
@@ -829,9 +831,22 @@ impl Operation<'_> {
         command: &mut Command,
         limit: u64,
     ) -> Result<(ExitStatus, Vec<u8>), PdfError> {
+        self.run_command_with_input(command, limit, None)
+    }
+
+    fn run_command_with_input(
+        &self,
+        command: &mut Command,
+        limit: u64,
+        input: Option<&[u8]>,
+    ) -> Result<(ExitStatus, Vec<u8>), PdfError> {
         self.check_active()?;
         command
-            .stdin(Stdio::null())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         #[cfg(windows)]
@@ -841,6 +856,17 @@ impl Operation<'_> {
             command.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = command.spawn()?;
+        if let Some(input) = input
+            && let Err(error) = child
+                .stdin
+                .take()
+                .expect("converter stdin is piped")
+                .write_all(input)
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error.into());
+        }
         let stdout = child
             .stdout
             .take()

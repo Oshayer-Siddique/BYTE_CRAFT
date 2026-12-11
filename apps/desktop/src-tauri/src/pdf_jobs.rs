@@ -7,8 +7,9 @@ use bytecraft_core::{
         CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImageOverlay, ImagePageOptions,
         MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES, OFFICE_EXTENSIONS, OptimizeOptions,
         OverlayFont, OverlayPosition, PageAlignment, PageEdge, PageFinishing, PageNumberFormat,
-        PagePlacement, PageTextStyle, PdfError, PdfResult, Qpdf, RasterExport, RasterFormat,
-        SplitMode, TextOverlay, WatermarkPlacement, is_document_path, is_office_path,
+        PagePlacement, PageTextStyle, PdfError, PdfPrinting, PdfProtection, PdfResult, Qpdf,
+        RasterExport, RasterFormat, SplitMode, TextOverlay, WatermarkPlacement, is_document_path,
+        is_office_path,
     },
     tools,
 };
@@ -261,8 +262,37 @@ impl FinishRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrintRequest {
+    None,
+    Low,
+    Full,
+}
+
+impl From<PrintRequest> for PdfPrinting {
+    fn from(value: PrintRequest) -> Self {
+        match value {
+            PrintRequest::None => Self::None,
+            PrintRequest::Low => Self::Low,
+            PrintRequest::Full => Self::Full,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ProtectRequest {
+    open_password: String,
+    owner_password: String,
+    printing: PrintRequest,
+    allow_copy: bool,
+    allow_changes: bool,
+}
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    Protect {
+        settings: ProtectRequest,
+    },
     Finish {
         ranges: Option<String>,
         effect: FinishRequest,
@@ -367,6 +397,7 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    Protect(ProtectRequest),
     Finish {
         ranges: Option<Vec<RangeInclusive<u32>>>,
         effect: FinishRequest,
@@ -447,6 +478,11 @@ pub enum ResultSummary {
     NoSavings {
         input_bytes: u64,
         target_bytes: Option<u64>,
+    },
+    Protected {
+        path: String,
+        pages: u32,
+        output_bytes: u64,
     },
     Text {
         path: String,
@@ -883,6 +919,18 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::Protect { settings } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to protect.".into());
+                }
+                (
+                    "pdf.protect",
+                    selection,
+                    Operation::Protect(settings),
+                    "protected.pdf",
+                )
+            }
+
             PdfAction::Finish { ranges, effect } => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to finish.".into());
@@ -1411,7 +1459,27 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             started
         };
         let cancelled = || started.cancellation.is_requested();
+        let encrypted_output = matches!(operation, Operation::Protect(_));
         let result = match operation {
+            Operation::Protect(settings) => engine
+                .protect(
+                    &started.request.inputs[0],
+                    PdfProtection {
+                        open_password: &settings.open_password,
+                        owner_password: &settings.owner_password,
+                        printing: settings.printing.into(),
+                        allow_copy: settings.allow_copy,
+                        allow_changes: settings.allow_changes,
+                    },
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::Protected {
+                    path: pdf.path.to_string_lossy().into_owned(),
+                    pages: pdf.pages,
+                    output_bytes: pdf.output_bytes,
+                }),
+
             Operation::Finish {
                 ranges,
                 effect,
@@ -1794,7 +1862,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             .finish(started.id, outcome)
             .map_err(|error| format!("Could not finish PDF job: {error:?}"))?;
         state.1 = None;
-        if matches!(&result, Ok(ResultSummary::Saved { .. })) {
+        if !encrypted_output && matches!(&result, Ok(ResultSummary::Saved { .. })) {
             *jobs.last_saved_pdf.lock().map_err(lock_error)? = Some(started.request.output);
         }
         result.map(Some).map_err(|error| error.to_string())
