@@ -140,8 +140,17 @@ impl From<FontRequest> for OverlayFont {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RasterRequest {
-    Jpeg { quality: u8 },
-    Png { transparent: bool },
+    Jpeg {
+        quality: u8,
+    },
+    Png {
+        transparent: bool,
+    },
+    Webp {
+        quality: u8,
+        lossless: bool,
+        transparent: bool,
+    },
 }
 
 #[derive(Deserialize)]
@@ -420,6 +429,23 @@ fn poppler_program(name: &str) -> Result<PathBuf, String> {
     ))
 }
 
+fn webp_program() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("BYTECRAFT_CWEBP").map(PathBuf::from) {
+        if path.is_absolute() && path.is_file() {
+            return Ok(path);
+        }
+        return Err("Set BYTECRAFT_CWEBP to the absolute path of cwebp.".into());
+    }
+    #[cfg(not(windows))]
+    for path in ["/usr/bin/cwebp", "/usr/local/bin/cwebp"] {
+        let executable = PathBuf::from(path);
+        if executable.is_file() {
+            return Ok(executable);
+        }
+    }
+    Err("Install the cwebp encoder and set BYTECRAFT_CWEBP to its absolute path.".into())
+}
+
 fn find_document_browser() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("BYTECRAFT_CHROMIUM").map(PathBuf::from) {
         if path.is_absolute() && path.is_file() {
@@ -679,6 +705,20 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     RasterRequest::Png { transparent } => {
                         ("pdf.png", "-png", RasterFormat::Png { transparent })
                     }
+                    RasterRequest::Webp {
+                        quality,
+                        lossless,
+                        transparent,
+                    } => (
+                        "pdf.webp",
+                        "-webp",
+                        RasterFormat::Webp {
+                            quality,
+                            lossless,
+                            transparent,
+                            encoder: webp_program()?,
+                        },
+                    ),
                 };
                 (
                     tool,

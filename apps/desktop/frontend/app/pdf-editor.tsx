@@ -22,7 +22,7 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
 export type PdfAction =
-  | { kind: "raster"; ranges: string | null; dpi: number; format: { kind: "jpeg"; quality: number } | { kind: "png"; transparent: boolean } }
+  | { kind: "raster"; ranges: string | null; dpi: number; format: { kind: "jpeg"; quality: number } | { kind: "png"; transparent: boolean } | { kind: "webp"; quality: number; lossless: boolean; transparent: boolean } }
   | { kind: "add_image"; position: Position; base64: string; width_fraction: number }
   | { kind: "add_text"; position: Position; text: string; font: PlacementFont; size_points: number; color: [number, number, number] }
   | { kind: "document"; paper: "a4" | "letter" }
@@ -55,6 +55,7 @@ type Props = {
 };
 
 export default function PdfEditor({ id, order, busy, run, preview, showThumbnails, setShowThumbnails }: Props) {
+  const [webpLossless, setWebpLossless] = useState(false);
   const [transparent, setTransparent] = useState(false);
   const [dpi, setDpi] = useState("150");
   const [exportQuality, setExportQuality] = useState("90");
@@ -117,12 +118,18 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
       break;
     case "pdf-jpg":
     case "pdf-png":
-      submit = id === "pdf-jpg" ? "Export JPG pages" : "Export PNG pages";
-      if (isInteger(dpi, 36, 600) && (!text || validRange) && (id === "pdf-png" || isInteger(exportQuality, 1, 100))) {
-        const format = id === "pdf-jpg" ? { kind: "jpeg" as const, quality: Number(exportQuality) } : { kind: "png" as const, transparent };
+    case "pdf-webp": {
+      submit = id === "pdf-jpg" ? "Export JPG pages" : id === "pdf-png" ? "Export PNG pages" : "Export WebP pages";
+      const qualityRequired = id === "pdf-jpg" || (id === "pdf-webp" && !webpLossless);
+      if (isInteger(dpi, 36, 600) && (!text || validRange) && (!qualityRequired || isInteger(exportQuality, 1, 100))) {
+        const quality = qualityRequired ? Number(exportQuality) : 90;
+        const format = id === "pdf-jpg" ? { kind: "jpeg" as const, quality }
+          : id === "pdf-png" ? { kind: "png" as const, transparent }
+          : { kind: "webp" as const, quality, lossless: webpLossless, transparent };
         action = { kind: "raster", ranges: text || null, dpi: Number(dpi), format };
       }
       break;
+    }
     case "document":
       submit = "Export PDF";
       action = { kind: "document", paper: paper === "Letter" ? "letter" : "a4" };
@@ -260,13 +267,12 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           </>}
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
-        {(id === "pdf-jpg" || id === "pdf-png") && <>
+        {(id === "pdf-jpg" || id === "pdf-png" || id === "pdf-webp") && <>
           <label>Pages<input value={ranges} onChange={(event) => setRanges(event.target.value)} placeholder="1, 3-5" /><small>Leave blank to export every page.</small></label>
           <label>Resolution (DPI)<input type="number" min="36" max="600" value={dpi} onChange={(event) => setDpi(event.target.value)} required /></label>
-          {id === "pdf-jpg"
-            ? <label>JPEG quality<input type="number" min="1" max="100" value={exportQuality} onChange={(event) => setExportQuality(event.target.value)} required /></label>
-            : <label>Background<select value={transparent ? "transparent" : "white"} onChange={(event) => setTransparent(event.target.value === "transparent")}><option value="white">White</option><option value="transparent">Transparent</option></select></label>}
-
+          {id === "pdf-webp" && <label>Encoding<select value={webpLossless ? "lossless" : "lossy"} onChange={(event) => setWebpLossless(event.target.value === "lossless")}><option value="lossy">Lossy</option><option value="lossless">Lossless</option></select></label>}
+          {(id === "pdf-jpg" || (id === "pdf-webp" && !webpLossless)) && <label>Image quality<input type="number" min="1" max="100" value={exportQuality} onChange={(event) => setExportQuality(event.target.value)} required /></label>}
+          {id !== "pdf-jpg" && <label>Background<select value={transparent ? "transparent" : "white"} onChange={(event) => setTransparent(event.target.value === "transparent")}><option value="white">White</option><option value="transparent">Transparent</option></select></label>}
         </>}
         {id === "document" && <label>Base page size<select value={paper} onChange={(e) => setPaper(e.target.value as PaperSize)}><option value="A4">A4</option><option value="Letter">US Letter</option></select></label>}
         {id === "images" && <>

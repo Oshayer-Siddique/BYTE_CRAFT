@@ -11,6 +11,7 @@ const paths = {
   images: "M3 4h18v16H3z M7 16l4-4 3 3 2-2 3 3 M7 8h1",
   "pdf-jpg": rasterIcon,
   "pdf-png": rasterIcon,
+  "pdf-webp": rasterIcon,
   document: "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6",
   optimize: "M3 7h18M3 12h18M3 17h18 M7 5v4 M16 10v4 M10 15v4",
   compress: "M4 4l6 6 M10 5v5H5 M20 20l-6-6 M14 19v-5h5 M16 3h5v5 M3 16v5h5",

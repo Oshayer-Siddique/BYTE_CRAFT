@@ -76,3 +76,9 @@ Place linked images beside the source document or in one of its subfolders. Remo
 In PDF Studio, open **Edit pages → Add Text to PDF** or **Add Image to PDF**. Choose a PDF and the page to edit. Enter your text, upload a PNG, JPEG, or WebP, or choose **Draw signature** and select **Use signature**. Click or drag to place the item on the preview. Use the position and rotation fields for finer adjustments, and **Undo position** to restore an earlier placement. Click **Save PDF copy** to save the edit. To place another item, select **Use saved PDF** and open the appropriate tool again.
 
 A drawn signature is placed as a transparent image. Placement runs locally with QPDF and Chromium, Chrome, or Edge. These tools add new content in front of the page and preserve the source PDF.
+
+## Export PDF pages as images
+
+In PDF Studio, open **Convert → PDF to JPG**, **PDF to PNG**, or **PDF to WebP**. Enter the pages and resolution, then choose a parent folder. ByteCraft saves one image per selected page in a new folder named after the PDF and format. JPG supports adjustable quality. PNG and WebP let unpainted areas stay transparent. WebP also offers a lossless mode.
+
+These tools use Poppler. On Linux, install `poppler-utils` and `webp`. On Windows, set `BYTECRAFT_POPPLER` to the absolute Poppler bin folder and `BYTECRAFT_CWEBP` to the absolute path of `cwebp.exe`. QPDF is also required.

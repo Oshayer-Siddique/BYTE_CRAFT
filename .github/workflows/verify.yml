@@ -28,7 +28,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev qpdf poppler-utils xvfb xauth xdotool python3-gi python3-pyatspi at-spi2-core
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev qpdf poppler-utils webp xvfb xauth xdotool python3-gi python3-pyatspi at-spi2-core
       - name: Install QPDF on Windows for integration tests
         if: runner.os == 'Windows'
         shell: pwsh
@@ -61,6 +61,21 @@ jobs:
           $renderer = Get-ChildItem -Path $directory -Filter pdftocairo.exe -Recurse -File | Select-Object -First 1
           if (-not $renderer) { throw 'Poppler utilities not found.' }
           "BYTECRAFT_POPPLER=$($renderer.DirectoryName)" >> $env:GITHUB_ENV
+      - name: Install cwebp on Windows for PDF export tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'libwebp-1.6.0.zip'
+          Invoke-WebRequest -Uri 'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0-windows-x64.zip' -OutFile $archive
+          $expected = '48886F506B21F62E4661F0F4CBFCA19800897C385128E8902542D29A950C93F1'
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $expected) {
+            throw 'WebP archive checksum mismatch.'
+          }
+          $directory = Join-Path $env:RUNNER_TEMP 'bytecraft-webp'
+          Expand-Archive -LiteralPath $archive -DestinationPath $directory
+          $encoder = Get-ChildItem -Path $directory -Filter cwebp.exe -Recurse -File | Select-Object -First 1
+          if (-not $encoder) { throw 'cwebp executable not found.' }
+          "BYTECRAFT_CWEBP=$($encoder.FullName)" >> $env:GITHUB_ENV
       - name: Install Rust toolchain
         run: rustup show
       - name: Install frontend dependencies
@@ -96,7 +111,7 @@ jobs:
           "BYTECRAFT_DOCUMENT_TEST_OUTPUT=$env:RUNNER_TEMP/document-export" >> $env:GITHUB_ENV
       - name: Verify PDF operations against QPDF on Linux
         if: runner.os == 'Linux'
-        run: BYTECRAFT_QPDF="$(command -v qpdf)" BYTECRAFT_POPPLER=/usr/bin cargo test --locked -p bytecraft-core -- --ignored
+        run: BYTECRAFT_QPDF="$(command -v qpdf)" BYTECRAFT_POPPLER=/usr/bin BYTECRAFT_CWEBP=/usr/bin/cwebp cargo test --locked -p bytecraft-core -- --ignored
       - name: Verify PDF operations against QPDF on Windows
         if: runner.os == 'Windows'
         run: cargo test --locked -p bytecraft-core -- --ignored

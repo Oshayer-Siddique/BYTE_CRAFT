@@ -16,24 +16,36 @@ const MAX_PAGES: usize = 200;
 const MAX_PIXELS: u64 = 16_000_000;
 const MAX_SIDE: u32 = 16_384;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum RasterFormat {
-    Jpeg { quality: u8 },
-    Png { transparent: bool },
+    Jpeg {
+        quality: u8,
+    },
+    Png {
+        transparent: bool,
+    },
+    Webp {
+        quality: u8,
+        lossless: bool,
+        transparent: bool,
+        encoder: PathBuf,
+    },
 }
 
 impl RasterFormat {
-    fn extension(self) -> &'static str {
+    fn extension(&self) -> &'static str {
         match self {
             Self::Jpeg { .. } => "jpg",
             Self::Png { .. } => "png",
+            Self::Webp { .. } => "webp",
         }
     }
 
-    fn image_format(self) -> ImageFormat {
+    fn image_format(&self) -> ImageFormat {
         match self {
             Self::Jpeg { .. } => ImageFormat::Jpeg,
             Self::Png { .. } => ImageFormat::Png,
+            Self::Webp { .. } => ImageFormat::WebP,
         }
     }
 }
@@ -65,16 +77,20 @@ impl Qpdf {
                 "Choose a resolution between 36 and 600 DPI",
             ));
         }
-        if let RasterFormat::Jpeg { quality } = options.format
-            && !(1..=100).contains(&quality)
+        if let RasterFormat::Jpeg { quality } | RasterFormat::Webp { quality, .. } = &options.format
+            && !(1..=100).contains(quality)
         {
             return Err(PdfError::InvalidInput(
-                "Choose a JPEG quality between 1 and 100",
+                "Choose an image quality between 1 and 100",
             ));
         }
         let operation = self.operation(&cancelled)?;
         let output = StagedDirectory::new(destination)?;
         let executable = pdftocairo.canonicalize()?;
+        let webp_encoder = match &options.format {
+            RasterFormat::Webp { encoder, .. } => Some(encoder.canonicalize()?),
+            _ => None,
+        };
         let (source, _) =
             operation.snapshot_with_limit(input, &output.path().join("input.pdf"), MAX_SOURCE)?;
         let (_, total_pages) = operation.inspect_input(&source, 1)?;
@@ -113,13 +129,13 @@ impl Qpdf {
                     "-l",
                     &page,
                 ]);
-                match options.format {
+                match &options.format {
                     RasterFormat::Jpeg { quality } => {
                         render.args(["-jpeg", "-jpegopt", &format!("quality={quality}")]);
                     }
-                    RasterFormat::Png { transparent } => {
+                    RasterFormat::Png { transparent } | RasterFormat::Webp { transparent, .. } => {
                         render.arg("-png");
-                        if transparent {
+                        if *transparent {
                             render.arg("-transp");
                         }
                     }
@@ -131,6 +147,34 @@ impl Qpdf {
                         engine: "Poppler page renderer",
                         status,
                     });
+                }
+                if let RasterFormat::Webp {
+                    quality, lossless, ..
+                } = &options.format
+                {
+                    let png = prefix.with_extension("png");
+                    validate_image(&png, ImageFormat::Png)?;
+                    operation.check_active()?;
+                    let mut encoder =
+                        Command::new(webp_encoder.as_ref().expect("WebP encoder checked"));
+                    encoder.arg("-quiet");
+                    if *lossless {
+                        encoder.args(["-z", "6", "-exact"]);
+                    } else {
+                        encoder.args(["-q", &quality.to_string()]);
+                    }
+                    encoder
+                        .arg(qpdf_path(&png)?)
+                        .arg("-o")
+                        .arg(qpdf_path(&file)?);
+                    let (status, _) = operation.run_command(&mut encoder, CAPTURE_LIMIT)?;
+                    if !status.success() {
+                        return Err(PdfError::ExternalFailed {
+                            engine: "WebP encoder",
+                            status,
+                        });
+                    }
+                    fs::remove_file(png)?;
                 }
                 let metadata = fs::symlink_metadata(&file)?;
                 if !metadata.is_file()

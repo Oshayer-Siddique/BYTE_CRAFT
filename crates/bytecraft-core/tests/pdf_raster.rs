@@ -112,3 +112,53 @@ fn preserves_unpainted_png_background_when_requested() -> Result<(), Box<dyn std
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires QPDF, Poppler and cwebp"]
+fn encodes_lossless_and_lossy_webp_with_transparency() -> Result<(), Box<dyn std::error::Error>> {
+    let qpdf = env::var_os("BYTECRAFT_QPDF").expect("set BYTECRAFT_QPDF");
+    let encoder = env::var_os("BYTECRAFT_CWEBP").expect("set BYTECRAFT_CWEBP");
+    let engine = Qpdf::new(Path::new(&qpdf), Duration::from_secs(35))?;
+    let work = tempfile::tempdir()?;
+    let source = work.path().join("paper.pdf");
+    common::write_pdf(&source, "Visible WebP text")?;
+    let renderer = poppler("pdftocairo");
+    let png = engine.render_pages(
+        &source,
+        RasterExport {
+            ranges: None,
+            dpi: 144,
+            format: RasterFormat::Png { transparent: true },
+        },
+        &renderer,
+        &work.path().join("png"),
+        || false,
+    )?;
+    let reference = image::open(png.directory.join("page-0001.png"))?.into_rgba8();
+    for lossless in [false, true] {
+        let result = engine.render_pages(
+            &source,
+            RasterExport {
+                ranges: None,
+                dpi: 144,
+                format: RasterFormat::Webp {
+                    transparent: true,
+                    lossless,
+                    quality: 70,
+                    encoder: encoder.clone().into(),
+                },
+            },
+            &renderer,
+            &work.path().join(format!("webp-{lossless}")),
+            || false,
+        )?;
+        assert_eq!(fs::read_dir(&result.directory)?.count(), 1);
+        let webp = image::open(result.directory.join("page-0001.webp"))?.into_rgba8();
+        assert_eq!(webp.dimensions(), reference.dimensions());
+        assert_eq!(webp.get_pixel(0, 0)[3], 0);
+        if lossless {
+            assert_eq!(reference, webp);
+        }
+    }
+    Ok(())
+}
