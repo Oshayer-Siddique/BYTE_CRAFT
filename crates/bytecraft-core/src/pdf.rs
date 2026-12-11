@@ -12,7 +12,9 @@ mod text_export;
 
 pub use compression::{CompressionMode, CompressionResult, CompressionTarget};
 pub use document::{DocumentPaper, DocumentRenderer, is_document_path};
-pub use finish::{PageFinishing, WatermarkPlacement};
+pub use finish::{
+    PageAlignment, PageEdge, PageFinishing, PageNumberFormat, PageTextStyle, WatermarkPlacement,
+};
 pub use geometry::CropMargins;
 pub use images::{ImageLayout, ImagePageOptions, MAX_IMAGES_PER_PDF};
 pub use office::{OFFICE_EXTENSIONS, is_office_path};

@@ -1,5 +1,5 @@
 use super::{
-    ImageOverlay, Operation, PdfError, PdfResult, Qpdf, StagedOutput, TextOverlay,
+    ImageOverlay, Operation, OverlayFont, PdfError, PdfResult, Qpdf, StagedOutput, TextOverlay,
     document::chromium,
     format_ranges,
     geometry::{OverlayPage, PageObjects, patch_trim_boxes},
@@ -46,7 +46,122 @@ impl WatermarkPlacement {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum PageAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy)]
+pub struct PageEdge {
+    pub alignment: PageAlignment,
+    pub top: bool,
+    pub margin_points: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct PageTextStyle {
+    pub font: OverlayFont,
+    pub size_points: f64,
+    pub color: [u8; 3],
+}
+
+impl PageEdge {
+    fn stamp(self, page: &OverlayPage, content: &str) -> Result<String, PdfError> {
+        if !(0.0..=720.0).contains(&self.margin_points) {
+            return Err(PdfError::InvalidInput(
+                "Choose a margin from 0 to 720 points",
+            ));
+        }
+        let [left, top, width, height] = page.visible;
+        let margin = self.margin_points;
+        let (x, dx) = match self.alignment {
+            PageAlignment::Left => (left + margin, 0),
+            PageAlignment::Center => (left + width / 2., -50),
+            PageAlignment::Right => (left + width - margin, -100),
+        };
+        let (y, dy) = if self.top {
+            (top + margin, 0)
+        } else {
+            (top + height - margin, -100)
+        };
+        Ok(format!(
+            r#"<div class="stamp" style="left:{x:.6}pt;top:{y:.6}pt;transform:translate({dx}%,{dy}%)">{content}</div>"#
+        ))
+    }
+}
+
+impl PageTextStyle {
+    fn fragment(self, text: &str) -> Result<String, PdfError> {
+        text_fragment(&TextOverlay {
+            text,
+            font: self.font,
+            size_points: self.size_points,
+            color: self.color,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum PageNumberFormat {
+    Decimal,
+    TwoDigit,
+    RomanUpper,
+    RomanLower,
+}
+
+impl PageNumberFormat {
+    fn label(self, number: u32) -> Result<String, PdfError> {
+        match self {
+            Self::Decimal => Ok(number.to_string()),
+            Self::TwoDigit => Ok(format!("{number:02}")),
+            Self::RomanUpper | Self::RomanLower => {
+                if !(1..=3999).contains(&number) {
+                    return Err(PdfError::InvalidInput(
+                        "Roman page numbers support values from 1 to 3999",
+                    ));
+                }
+                let mut remaining = number;
+                let mut roman = String::new();
+                for (value, token) in [
+                    (1000, "M"),
+                    (900, "CM"),
+                    (500, "D"),
+                    (400, "CD"),
+                    (100, "C"),
+                    (90, "XC"),
+                    (50, "L"),
+                    (40, "XL"),
+                    (10, "X"),
+                    (9, "IX"),
+                    (5, "V"),
+                    (4, "IV"),
+                    (1, "I"),
+                ] {
+                    for _ in 0..remaining / value {
+                        roman.push_str(token);
+                    }
+                    remaining %= value;
+                }
+                if matches!(self, Self::RomanLower) {
+                    roman.make_ascii_lowercase();
+                }
+                Ok(roman)
+            }
+        }
+    }
+}
+
 pub enum PageFinishing<'a> {
+    PageNumbers {
+        start: u32,
+        format: PageNumberFormat,
+        prefix: &'a str,
+        suffix: &'a str,
+        style: PageTextStyle,
+        edge: PageEdge,
+    },
     ImageWatermark {
         image: ImageOverlay<'a>,
         placement: WatermarkPlacement,
@@ -69,6 +184,36 @@ impl Qpdf {
     ) -> Result<PdfResult, PdfError> {
         let operation = self.operation(&cancelled)?;
         match finishing {
+            PageFinishing::PageNumbers {
+                start,
+                format,
+                prefix,
+                suffix,
+                style,
+                edge,
+            } => {
+                if start == 0 || prefix.len() + suffix.len() > 1000 {
+                    return Err(PdfError::InvalidInput(
+                        "Choose a positive starting number and shorter text around it",
+                    ));
+                }
+                apply(
+                    &operation,
+                    input,
+                    ranges,
+                    browser,
+                    destination,
+                    "",
+                    |page, _, index, _| {
+                        let number = start.checked_add(index).ok_or(PdfError::InvalidInput(
+                            "Page numbering exceeds the supported range",
+                        ))?;
+                        let label = format.label(number)?;
+                        edge.stamp(page, &style.fragment(&format!("{prefix}{label}{suffix}"))?)
+                    },
+                )
+            }
+
             PageFinishing::ImageWatermark { image, placement } => {
                 placement.validate()?;
                 operation.check_active()?;

@@ -6,9 +6,9 @@ use bytecraft_core::{
         BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
         CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImageOverlay, ImagePageOptions,
         MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES, OFFICE_EXTENSIONS, OptimizeOptions,
-        OverlayFont, OverlayPosition, PageFinishing, PagePlacement, PdfError, PdfResult, Qpdf,
-        RasterExport, RasterFormat, SplitMode, TextOverlay, WatermarkPlacement, is_document_path,
-        is_office_path,
+        OverlayFont, OverlayPosition, PageAlignment, PageEdge, PageFinishing, PageNumberFormat,
+        PagePlacement, PageTextStyle, PdfError, PdfResult, Qpdf, RasterExport, RasterFormat,
+        SplitMode, TextOverlay, WatermarkPlacement, is_document_path, is_office_path,
     },
     tools,
 };
@@ -174,9 +174,58 @@ impl From<WatermarkRequest> for WatermarkPlacement {
     }
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlignmentRequest {
+    Left,
+    Center,
+    Right,
+}
+
+impl From<AlignmentRequest> for PageAlignment {
+    fn from(value: AlignmentRequest) -> Self {
+        match value {
+            AlignmentRequest::Left => Self::Left,
+            AlignmentRequest::Center => Self::Center,
+            AlignmentRequest::Right => Self::Right,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberRequest {
+    Decimal,
+    TwoDigit,
+    RomanUpper,
+    RomanLower,
+}
+
+impl From<NumberRequest> for PageNumberFormat {
+    fn from(value: NumberRequest) -> Self {
+        match value {
+            NumberRequest::Decimal => Self::Decimal,
+            NumberRequest::TwoDigit => Self::TwoDigit,
+            NumberRequest::RomanUpper => Self::RomanUpper,
+            NumberRequest::RomanLower => Self::RomanLower,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FinishRequest {
+    PageNumbers {
+        start: u32,
+        format: NumberRequest,
+        prefix: String,
+        suffix: String,
+        font: FontRequest,
+        size_points: f64,
+        alignment: AlignmentRequest,
+        top: bool,
+        margin_points: f64,
+    },
     ImageWatermark {
         base64: String,
         width_fraction: f64,
@@ -194,6 +243,7 @@ pub enum FinishRequest {
 impl FinishRequest {
     fn tool_id(&self) -> &'static str {
         match self {
+            Self::PageNumbers { .. } => "pdf.add-page-numbers",
             Self::TextWatermark { .. } => "pdf.add-text-watermark",
             Self::ImageWatermark { .. } => "pdf.add-image-watermark",
         }
@@ -1372,6 +1422,32 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 image
                     .and_then(|bytes| {
                         let finishing = match effect {
+                            FinishRequest::PageNumbers {
+                                start,
+                                format,
+                                ref prefix,
+                                ref suffix,
+                                font,
+                                size_points,
+                                alignment,
+                                top,
+                                margin_points,
+                            } => PageFinishing::PageNumbers {
+                                start,
+                                format: format.into(),
+                                prefix,
+                                suffix,
+                                style: PageTextStyle {
+                                    font: font.into(),
+                                    size_points,
+                                    color: [17, 24, 39],
+                                },
+                                edge: PageEdge {
+                                    alignment: alignment.into(),
+                                    top,
+                                    margin_points,
+                                },
+                            },
                             FinishRequest::TextWatermark {
                                 ref text,
                                 font,

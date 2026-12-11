@@ -178,3 +178,52 @@ fn image_watermark_changes_only_selected_page_pixels() -> Result<(), Box<dyn std
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires QPDF, Chromium and Poppler"]
+fn numbers_discontinuous_pages_across_different_page_sizes()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::pdf::{PageAlignment, PageEdge, PageNumberFormat, PageTextStyle};
+    let qpdf = PathBuf::from(env::var_os("BYTECRAFT_QPDF").expect("BYTECRAFT_QPDF"));
+    let browser = PathBuf::from(env::var_os("BYTECRAFT_CHROMIUM").expect("BYTECRAFT_CHROMIUM"));
+    let engine = Qpdf::new(&qpdf, Duration::from_secs(45))?;
+    let work = tempfile::tempdir()?;
+    let a = work.path().join("one.pdf");
+    let b = work.path().join("two.pdf");
+    let c = work.path().join("three.pdf");
+    common::write_pdf(&a, "Original one")?;
+    common::write_pdf(&b, "Original two")?;
+    common::write_pdf(&c, "Original three")?;
+    let wide = work.path().join("wide.pdf");
+    engine.resize_pages(&c, 300.0, 180.0, None, &wide, || false)?;
+    let merged = work.path().join("merged.pdf");
+    engine.merge(&[a, b, wide], &merged, || false)?;
+    let target = work.path().join("numbered.pdf");
+    engine.finish_pages(
+        &merged,
+        Some(&[1..=1, 3..=3]),
+        PageFinishing::PageNumbers {
+            start: 9,
+            format: PageNumberFormat::RomanUpper,
+            prefix: "Leaf ",
+            suffix: " / draft",
+            style: PageTextStyle {
+                font: OverlayFont::Serif,
+                size_points: 12.0,
+                color: [0; 3],
+            },
+            edge: PageEdge {
+                alignment: PageAlignment::Right,
+                top: false,
+                margin_points: 15.0,
+            },
+        },
+        &browser,
+        &target,
+        || false,
+    )?;
+    assert!(extract_page(&target, 1)?.contains("Leaf IX / draft"));
+    assert!(!extract_page(&target, 2)?.contains("Leaf"));
+    assert!(extract_page(&target, 3)?.contains("Leaf X / draft"));
+    Ok(())
+}

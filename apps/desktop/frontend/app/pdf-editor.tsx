@@ -323,7 +323,7 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
 }
 
 export default function PdfEditor(props: Props) {
-  return props.id === "text-watermark" || props.id === "image-watermark"
+  return props.id === "text-watermark" || props.id === "image-watermark" || props.id === "page-numbers"
     ? <FinishEditor id={props.id} busy={props.busy} run={props.run} />
     : <StandardEditor {...props} />;
 }
