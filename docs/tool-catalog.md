@@ -2,6 +2,17 @@
 
 Stable IDs below identify the 70 tools in the master specification. Branch numbers are independent of tool IDs.
 
+| Studio | Tool numbers | Count |
+| --- | --- | ---: |
+| PDF Studio | 1–32 | 32 |
+| Image Studio | 33–42 | 10 |
+| Video Studio | 43–50 | 8 |
+| Audio Studio | 51–57 | 7 |
+| Document Studio | 58–62 | 5 |
+| Archive Studio | 63–67 | 5 |
+| Data Studio | 68–70 | 3 |
+| **Total** | | **70** |
+
 | # | Stable ID | Tool |
 | --- | --- | --- |
 | 1 | `pdf.merge` | Merge PDF |

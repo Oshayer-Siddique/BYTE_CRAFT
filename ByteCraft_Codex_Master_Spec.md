@@ -83,16 +83,16 @@ accounts. No telemetry by default.
 
 ByteCraft v0.1 targets exactly **70 user-facing processing tools**.
 
-  Area                            Tools
-  ---------------------------- --------
-  PDF                                32
-  Images                             10
-  Video                               8
-  Audio                               7
-  Documents                           5
-  Archives                            5
-  Data / developer utilities          3
-  **Total**                      **70**
+| Studio | Tools |
+| --- | ---: |
+| PDF Studio | 32 |
+| Image Studio | 10 |
+| Video Studio | 8 |
+| Audio Studio | 7 |
+| Document Studio | 5 |
+| Archive Studio | 5 |
+| Data Studio | 3 |
+| **Total** | **70** |
 
 PDF is the flagship module and receives the most engineering and testing
 attention.
@@ -1257,7 +1257,7 @@ Without full extraction where possible:
 
 ------------------------------------------------------------------------
 
-# Data / Developer Utilities --- Tools 68--70
+# Data Studio --- Tools 68--70
 
 ## 68. Structured Data Converter
 
@@ -2181,7 +2181,7 @@ ByteCraft
 ├── Audio Studio             7 tools
 ├── Document Studio          5 tools
 ├── Archive Studio           5 tools
-└── Data / Utilities         3 tools
+└── Data Studio              3 tools
 
 TOTAL                       70 tools
 ```
