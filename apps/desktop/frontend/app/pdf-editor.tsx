@@ -5,6 +5,7 @@ import type { ToolId } from "./studio-tools";
 import { Icon } from "./studio-icon";
 import type { Preview } from "./pdf-preview";
 import type { Position, PlacementFont } from "./pdf-placement";
+import FinishEditor, { type FinishAction } from "./finish-editor";
 import CropOptions, { edges, type Margins } from "./crop-options";
 import PdfThumbnails from "./pdf-thumbnails";
 
@@ -22,6 +23,7 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
 export type PdfAction =
+  | FinishAction
   | { kind: "office" }
   | { kind: "extract_images" }
   | { kind: "export_text"; page_breaks: boolean }
@@ -57,7 +59,7 @@ type Props = {
   run: (action: PdfAction) => void;
 };
 
-export default function PdfEditor({ id, order, busy, run, preview, showThumbnails, setShowThumbnails }: Props) {
+function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShowThumbnails }: Props) {
   const [pageBreaks, setPageBreaks] = useState(true);
   const [webpLossless, setWebpLossless] = useState(false);
   const [transparent, setTransparent] = useState(false);
@@ -318,4 +320,10 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
     </form>
     {id === "reorder" && showThumbnails && <PdfThumbnails preview={preview} busy={busy} onClose={() => setShowThumbnails(false)} onSave={(pages) => run({ kind: "reorder", order: pages.join(", ") })} />}
   </section>;
+}
+
+export default function PdfEditor(props: Props) {
+  return props.id === "text-watermark"
+    ? <FinishEditor id={props.id} busy={props.busy} run={props.run} />
+    : <StandardEditor {...props} />;
 }

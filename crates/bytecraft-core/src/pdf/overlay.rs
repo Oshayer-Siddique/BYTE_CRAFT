@@ -59,34 +59,13 @@ impl Qpdf {
         destination: &Path,
         cancelled: impl Fn() -> bool,
     ) -> Result<PdfResult, PdfError> {
-        if text.text.trim().is_empty()
-            || text.text.len() > 8_000
-            || text
-                .text
-                .chars()
-                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-            || !(6.0..=144.0).contains(&text.size_points)
-        {
-            return Err(PdfError::InvalidInput(
-                "Enter some text and choose a font size between 6 and 144 pt",
-            ));
-        }
-        let [r, g, b] = text.color;
-        let fragment = format!(
-            r#"<span id="placement" style="font-family:{};font-size:{}pt;line-height:1.2;color:#{r:02x}{g:02x}{b:02x};white-space:pre">{}</span>"#,
-            text.font.css(),
-            text.size_points,
-            text.text
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;"),
-        );
+        let fragment = text_fragment(&text)?;
         let operation = self.operation(&cancelled)?;
         apply_overlay(
             &operation,
             input,
             position,
-            |_| fragment,
+            |_| fragment.replacen("<span ", "<span id=\"placement\" ", 1),
             browser,
             destination,
         )
@@ -143,6 +122,33 @@ impl Qpdf {
             destination,
         )
     }
+}
+
+pub(super) fn text_fragment(text: &TextOverlay<'_>) -> Result<String, PdfError> {
+    if text.text.trim().is_empty()
+        || text.text.len() > 8_000
+        || text
+            .text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        || !(6.0..=144.0).contains(&text.size_points)
+    {
+        return Err(PdfError::InvalidInput(
+            "Enter some text and choose a font size between 6 and 144 pt",
+        ));
+    }
+
+    let [r, g, b] = text.color;
+    let escaped = text
+        .text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    Ok(format!(
+        r#"<span style="font-family:{};font-size:{}pt;line-height:1.2;color:#{r:02x}{g:02x}{b:02x};white-space:pre">{escaped}</span>"#,
+        text.font.css(),
+        text.size_points,
+    ))
 }
 
 fn apply_overlay(

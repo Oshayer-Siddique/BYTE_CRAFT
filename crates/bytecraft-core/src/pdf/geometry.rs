@@ -362,42 +362,48 @@ pub(super) fn overlay_page(
     pages: u32,
     number: u32,
 ) -> Result<OverlayPage, PdfError> {
-    let doc = PageObjects::read(operation, input, pages)?;
-    let page = &doc.pages[(number - 1) as usize];
-    let media_box = doc.rectangle(doc.inherited(page, "/MediaBox")?.ok_or(BOX_ERROR)?)?;
-    let crop = doc
-        .inherited(page, "/CropBox")?
-        .map(|v| doc.rectangle(v))
-        .transpose()?;
-    let trim_box = doc
-        .dictionary(page)?
-        .get("/TrimBox")
-        .filter(|v| !v.is_null())
-        .map(|v| doc.rectangle(v))
-        .transpose()?;
-    let [x0, y0, x1, y1] = media_box;
-    let [cx0, cy0, cx1, cy1] = doc.visible_box(page)?;
-    let unit = doc.user_unit(page)?;
-    let (width, height, left, top, visible_width, visible_height) = match doc.rotation(page)? {
-        0 => (x1 - x0, y1 - y0, cx0 - x0, y1 - cy1, cx1 - cx0, cy1 - cy0),
-        90 => (y1 - y0, x1 - x0, cy0 - y0, cx0 - x0, cy1 - cy0, cx1 - cx0),
-        180 => (x1 - x0, y1 - y0, x1 - cx1, cy0 - y0, cx1 - cx0, cy1 - cy0),
-        270 => (y1 - y0, x1 - x0, y1 - cy1, x1 - cx1, cy1 - cy0, cx1 - cx0),
-        _ => return Err(BOX_ERROR),
-    };
-    Ok(OverlayPage {
-        width: width * unit,
-        height: height * unit,
-        visible: [
-            left * unit,
-            top * unit,
-            visible_width * unit,
-            visible_height * unit,
-        ],
-        media_box,
-        trim_box,
-        needs_trim_patch: trim_box.or(crop).is_some_and(|bounds| bounds != media_box),
-    })
+    PageObjects::read(operation, input, pages)?.overlay(number)
+}
+
+impl PageObjects {
+    pub(super) fn overlay(&self, number: u32) -> Result<OverlayPage, PdfError> {
+        let doc = self;
+        let page = &doc.pages[(number - 1) as usize];
+        let media_box = doc.rectangle(doc.inherited(page, "/MediaBox")?.ok_or(BOX_ERROR)?)?;
+        let crop = doc
+            .inherited(page, "/CropBox")?
+            .map(|v| doc.rectangle(v))
+            .transpose()?;
+        let trim_box = doc
+            .dictionary(page)?
+            .get("/TrimBox")
+            .filter(|v| !v.is_null())
+            .map(|v| doc.rectangle(v))
+            .transpose()?;
+        let [x0, y0, x1, y1] = media_box;
+        let [cx0, cy0, cx1, cy1] = doc.visible_box(page)?;
+        let unit = doc.user_unit(page)?;
+        let (width, height, left, top, visible_width, visible_height) = match doc.rotation(page)? {
+            0 => (x1 - x0, y1 - y0, cx0 - x0, y1 - cy1, cx1 - cx0, cy1 - cy0),
+            90 => (y1 - y0, x1 - x0, cy0 - y0, cx0 - x0, cy1 - cy0, cx1 - cx0),
+            180 => (x1 - x0, y1 - y0, x1 - cx1, cy0 - y0, cx1 - cx0, cy1 - cy0),
+            270 => (y1 - y0, x1 - x0, y1 - cy1, x1 - cx1, cy1 - cy0, cx1 - cx0),
+            _ => return Err(BOX_ERROR),
+        };
+        Ok(OverlayPage {
+            width: width * unit,
+            height: height * unit,
+            visible: [
+                left * unit,
+                top * unit,
+                visible_width * unit,
+                visible_height * unit,
+            ],
+            media_box,
+            trim_box,
+            needs_trim_patch: trim_box.or(crop).is_some_and(|bounds| bounds != media_box),
+        })
+    }
 }
 
 pub(super) fn patch_trim_box(
@@ -408,19 +414,33 @@ pub(super) fn patch_trim_box(
     trim_box: Option<Rectangle>,
     destination: &Path,
 ) -> Result<(), PdfError> {
+    patch_trim_boxes(operation, source, pages, [(number, trim_box)], destination)
+}
+
+pub(super) fn patch_trim_boxes(
+    operation: &super::Operation<'_>,
+    source: &Path,
+    pages: u32,
+    changes: impl IntoIterator<Item = (u32, Option<Rectangle>)>,
+    destination: &Path,
+) -> Result<(), PdfError> {
     let document = PageObjects::read(operation, source, pages)?;
-    let page = &document.pages[(number - 1) as usize];
-    let mut dictionary = document.dictionary(page)?.clone();
-    if let Some(bounds) = trim_box {
-        dictionary.insert("/TrimBox".to_owned(), json!(bounds));
-    } else {
-        dictionary.remove("/TrimBox");
+    let mut dictionaries = Map::new();
+    for (number, trim_box) in changes {
+        let page = &document.pages[(number - 1) as usize];
+        let mut dictionary = document.dictionary(page)?.clone();
+        if let Some(bounds) = trim_box {
+            dictionary.insert("/TrimBox".to_owned(), json!(bounds));
+        } else {
+            dictionary.remove("/TrimBox");
+        }
+        dictionaries.insert(format!("obj:{page}"), json!({"value": dictionary}));
     }
     let directory = destination.parent().ok_or(BOX_ERROR)?;
     let mut patch = tempfile::NamedTempFile::new_in(directory)?;
     serde_json::to_writer(
         patch.as_file_mut(),
-        &json!({"qpdf": [document.header, {format!("obj:{page}"): {"value": dictionary}}]}),
+        &json!({"qpdf": [document.header, dictionaries]}),
     )
     .map_err(io_error)?;
     let patch = patch.into_temp_path();

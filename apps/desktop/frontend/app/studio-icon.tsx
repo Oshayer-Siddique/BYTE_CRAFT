@@ -23,6 +23,7 @@ const paths = {
   reorder: "M3 6h11 M3 12h8 M3 18h11 M18 4v16 m-3-3 3 3 3-3",
   extract: "M11 4H4v16h13v-6 M11 12l9-9 M14 3h6v6",
   "add-image": "M3 5h13v14H3z M5 16l3-4 3 3 2-2 3 3 M7 8h1 M17 10h5 M19.5 7.5v5",
+  "text-watermark": "M4 4h16v16H4z M7 10l2 5 3-4 3 4 2-5",
   "add-text": "M4 7V4h13v3 M10.5 4v16 M7 20h7 M16 14h6 M19 11v6",
   crop: "M6 3v15h15 M3 6h15v15",
   resize: "M9 3H3v6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6 M8 16l8-8 M11 8h5v5",

@@ -6,8 +6,9 @@ use bytecraft_core::{
         BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
         CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImageOverlay, ImagePageOptions,
         MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES, OFFICE_EXTENSIONS, OptimizeOptions,
-        OverlayFont, OverlayPosition, PagePlacement, PdfError, PdfResult, Qpdf, RasterExport,
-        RasterFormat, SplitMode, TextOverlay, is_document_path, is_office_path,
+        OverlayFont, OverlayPosition, PageFinishing, PagePlacement, PdfError, PdfResult, Qpdf,
+        RasterExport, RasterFormat, SplitMode, TextOverlay, WatermarkPlacement, is_document_path,
+        is_office_path,
     },
     tools,
 };
@@ -120,7 +121,7 @@ impl From<PlacementRequest> for OverlayPosition {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FontRequest {
     Sans,
@@ -154,9 +155,52 @@ pub enum RasterRequest {
     },
 }
 
+#[derive(Clone, Copy, Deserialize)]
+pub struct WatermarkRequest {
+    x: f64,
+    y: f64,
+    degrees: f64,
+    opacity: f64,
+}
+
+impl From<WatermarkRequest> for WatermarkPlacement {
+    fn from(value: WatermarkRequest) -> Self {
+        Self {
+            x: value.x,
+            y: value.y,
+            degrees: value.degrees,
+            opacity: value.opacity,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FinishRequest {
+    TextWatermark {
+        text: String,
+        font: FontRequest,
+        size_points: f64,
+        color: [u8; 3],
+        placement: WatermarkRequest,
+    },
+}
+
+impl FinishRequest {
+    fn tool_id(&self) -> &'static str {
+        match self {
+            Self::TextWatermark { .. } => "pdf.add-text-watermark",
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    Finish {
+        ranges: Option<String>,
+        effect: FinishRequest,
+    },
     Office,
     ExtractImages,
     ExportText {
@@ -257,6 +301,11 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    Finish {
+        ranges: Option<Vec<RangeInclusive<u32>>>,
+        effect: FinishRequest,
+        browser: PathBuf,
+    },
     Office {
         converter: PathBuf,
     },
@@ -768,6 +817,22 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::Finish { ranges, effect } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to finish.".into());
+                }
+                (
+                    effect.tool_id(),
+                    selection,
+                    Operation::Finish {
+                        ranges: ranges.as_deref().map(parse_ranges).transpose()?,
+                        effect,
+                        browser: find_document_browser()?,
+                    },
+                    "finished.pdf",
+                )
+            }
+
             PdfAction::Office => {
                 if selection.len() != 1 {
                     return Err("Choose one Office document.".into());
@@ -1281,6 +1346,40 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         };
         let cancelled = || started.cancellation.is_requested();
         let result = match operation {
+            Operation::Finish {
+                ranges,
+                effect,
+                browser,
+            } => {
+                let finishing = match &effect {
+                    FinishRequest::TextWatermark {
+                        text,
+                        font,
+                        size_points,
+                        color,
+                        placement,
+                    } => PageFinishing::TextWatermark {
+                        text: TextOverlay {
+                            text,
+                            font: (*font).into(),
+                            size_points: *size_points,
+                            color: *color,
+                        },
+                        placement: (*placement).into(),
+                    },
+                };
+                engine
+                    .finish_pages(
+                        &started.request.inputs[0],
+                        ranges.as_deref(),
+                        finishing,
+                        &browser,
+                        &started.request.output,
+                        cancelled,
+                    )
+                    .map(|pdf| ResultSummary::saved(pdf, None))
+            }
+
             Operation::Office { converter } => engine
                 .office_to_pdf(
                     &started.request.inputs[0],
