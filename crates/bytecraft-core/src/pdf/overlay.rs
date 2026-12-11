@@ -1,7 +1,8 @@
 use super::{
     Operation, PdfError, PdfResult, Qpdf, StagedOutput,
     document::chromium,
-    geometry::{overlay_page, patch_trim_box},
+    format_ranges,
+    geometry::{overlay_page, patch_trim_box, patch_trim_boxes},
     qpdf_path,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -282,4 +283,56 @@ fn apply_overlay(
         )?;
     }
     operation.publish(output, pages)
+}
+
+type TrimPatch = (u32, [f64; 4], Option<[f64; 4]>);
+
+pub(super) fn compose_layers(
+    operation: &Operation<'_>,
+    source: &Path,
+    total: u32,
+    stamp: &Path,
+    ranges: &[(u32, u32)],
+    patched: Vec<TrimPatch>,
+    output: StagedOutput,
+) -> Result<PdfResult, PdfError> {
+    let directory = output
+        .path()
+        .parent()
+        .expect("staged output has a directory");
+    let full_page = tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
+    let composite = tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
+    let (base, target) = if patched.is_empty() {
+        (source, output.path())
+    } else {
+        patch_trim_boxes(
+            operation,
+            source,
+            total,
+            patched
+                .iter()
+                .map(|(number, media, _)| (*number, Some(*media))),
+            &full_page,
+        )?;
+        (full_page.as_ref(), composite.as_ref())
+    };
+    let selection = format!("--to={}", format_ranges(ranges));
+    operation.expect_success([
+        qpdf_path(base)?,
+        OsStr::new("--overlay"),
+        qpdf_path(stamp)?,
+        OsStr::new(&selection),
+        OsStr::new("--"),
+        qpdf_path(target)?,
+    ])?;
+    if !patched.is_empty() {
+        patch_trim_boxes(
+            operation,
+            &composite,
+            total,
+            patched.into_iter().map(|(number, _, trim)| (number, trim)),
+            output.path(),
+        )?;
+    }
+    operation.publish(output, total)
 }

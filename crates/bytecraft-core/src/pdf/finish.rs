@@ -1,13 +1,11 @@
 use super::{
     ImageOverlay, Operation, OverlayFont, PdfError, PdfResult, Qpdf, StagedOutput, TextOverlay,
     document::chromium,
-    format_ranges,
-    geometry::{OverlayPage, PageObjects, patch_trim_boxes},
+    geometry::{OverlayPage, PageObjects},
     normalized_ranges,
-    overlay::{image_data_uri, text_fragment},
-    qpdf_path,
+    overlay::{compose_layers, image_data_uri, text_fragment},
 };
-use std::{ffi::OsStr, fmt::Write as _, ops::RangeInclusive, path::Path};
+use std::{fmt::Write as _, ops::RangeInclusive, path::Path};
 
 const MAX_PAGES: u32 = 200;
 const SHEET_TRACK_GAP: f64 = 1.0;
@@ -395,39 +393,5 @@ fn apply(
     )?;
     operation.validate_pages(&stamp, index)?;
 
-    let full_page = tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
-    let composite = tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
-    let (base, target) = if patched.is_empty() {
-        (source.as_ref(), output.path())
-    } else {
-        patch_trim_boxes(
-            operation,
-            &source,
-            total,
-            patched
-                .iter()
-                .map(|(number, media, _)| (*number, Some(*media))),
-            &full_page,
-        )?;
-        (full_page.as_ref(), composite.as_ref())
-    };
-    let selection = format!("--to={}", format_ranges(&ranges));
-    operation.expect_success([
-        qpdf_path(base)?,
-        OsStr::new("--overlay"),
-        qpdf_path(&stamp)?,
-        OsStr::new(&selection),
-        OsStr::new("--"),
-        qpdf_path(target)?,
-    ])?;
-    if !patched.is_empty() {
-        patch_trim_boxes(
-            operation,
-            &composite,
-            total,
-            patched.into_iter().map(|(number, _, trim)| (number, trim)),
-            output.path(),
-        )?;
-    }
-    operation.publish(output, total)
+    compose_layers(operation, &source, total, &stamp, &ranges, patched, output)
 }

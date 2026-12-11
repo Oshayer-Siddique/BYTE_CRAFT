@@ -6,10 +6,10 @@ use bytecraft_core::{
         BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
         CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImageOverlay, ImagePageOptions,
         MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES, MetadataChange, MetadataField,
-        OFFICE_EXTENSIONS, OptimizeOptions, OverlayFont, OverlayPosition, PageAlignment, PageEdge,
-        PageFinishing, PageNumberFormat, PagePlacement, PageTextStyle, PdfError, PdfPrinting,
-        PdfProtection, PdfResult, Qpdf, RasterExport, RasterFormat, SplitMode, TextOverlay,
-        WatermarkPlacement, is_document_path, is_office_path,
+        OFFICE_EXTENSIONS, OcrEngines, OcrLanguage, OcrOptions, OptimizeOptions, OverlayFont,
+        OverlayPosition, PageAlignment, PageEdge, PageFinishing, PageNumberFormat, PagePlacement,
+        PageTextStyle, PdfError, PdfPrinting, PdfProtection, PdfResult, Qpdf, RasterExport,
+        RasterFormat, SplitMode, TextOverlay, WatermarkPlacement, is_document_path, is_office_path,
     },
     tools,
 };
@@ -327,8 +327,31 @@ pub struct MetadataSummary {
     has_xmp: bool,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OcrRequest {
+    English,
+    Bangla,
+    EnglishBangla,
+}
+
+impl From<OcrRequest> for OcrLanguage {
+    fn from(value: OcrRequest) -> Self {
+        match value {
+            OcrRequest::English => Self::English,
+            OcrRequest::Bangla => Self::Bangla,
+            OcrRequest::EnglishBangla => Self::EnglishBangla,
+        }
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    Ocr {
+        ranges: Option<String>,
+        dpi: u16,
+        language: OcrRequest,
+    },
     EditMetadata {
         changes: Vec<MetadataRequest>,
         remove_xmp: bool,
@@ -443,6 +466,15 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    Ocr {
+        ranges: Option<Vec<RangeInclusive<u32>>>,
+        dpi: u16,
+        language: OcrLanguage,
+        renderer: PathBuf,
+        extractor: PathBuf,
+        tesseract: PathBuf,
+    },
+
     EditMetadata(Vec<MetadataRequest>, bool),
     Unlock(String),
     Protect(ProtectRequest),
@@ -675,6 +707,34 @@ fn office_program() -> Result<PathBuf, String> {
         .find(|path| path.is_absolute() && path.is_file())
         .ok_or_else(|| {
             "Install LibreOffice or set BYTECRAFT_SOFFICE to its executable path.".into()
+        })
+}
+
+fn ocr_program() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("BYTECRAFT_TESSERACT").map(PathBuf::from) {
+        if path.is_absolute() && path.is_file() {
+            return Ok(path);
+        }
+        return Err("Set BYTECRAFT_TESSERACT to the absolute path of Tesseract.".into());
+    }
+    #[cfg(windows)]
+    let candidates = ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|path| {
+            PathBuf::from(path)
+                .join("Tesseract-OCR")
+                .join("tesseract.exe")
+        });
+    #[cfg(not(windows))]
+    let candidates = ["/usr/bin/tesseract", "/usr/local/bin/tesseract"]
+        .into_iter()
+        .map(PathBuf::from);
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            "Install Tesseract and its language data, or set BYTECRAFT_TESSERACT.".into()
         })
 }
 
@@ -1005,6 +1065,29 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::Ocr {
+                ranges,
+                dpi,
+                language,
+            } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF for OCR.".into());
+                }
+                (
+                    "pdf.ocr",
+                    selection,
+                    Operation::Ocr {
+                        ranges: ranges.as_deref().map(parse_ranges).transpose()?,
+                        dpi,
+                        language: language.into(),
+                        renderer: poppler_program("pdftocairo")?,
+                        extractor: poppler_program("pdftotext")?,
+                        tesseract: ocr_program()?,
+                    },
+                    "searchable.pdf",
+                )
+            }
+
             PdfAction::EditMetadata {
                 changes,
                 remove_xmp,
@@ -1567,6 +1650,31 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         let cancelled = || started.cancellation.is_requested();
         let encrypted_output = matches!(operation, Operation::Protect(_));
         let result = match operation {
+            Operation::Ocr {
+                ranges,
+                dpi,
+                language,
+                renderer,
+                extractor,
+                tesseract,
+            } => engine
+                .searchable_pdf(
+                    &started.request.inputs[0],
+                    OcrOptions {
+                        ranges: ranges.as_deref(),
+                        dpi,
+                        language,
+                    },
+                    OcrEngines {
+                        renderer: &renderer,
+                        extractor: &extractor,
+                        tesseract: &tesseract,
+                    },
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+
             Operation::EditMetadata(changes, remove_xmp) => {
                 let changes: Vec<_> = changes
                     .iter()

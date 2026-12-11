@@ -24,7 +24,10 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
+type OcrLanguage = "english" | "bangla" | "english_bangla";
+
 export type PdfAction =
+  | { kind: "ocr"; ranges: string | null; dpi: number; language: OcrLanguage }
   | MetadataAction
   | ProtectionAction
   | FinishAction
@@ -67,6 +70,8 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
   const [pageBreaks, setPageBreaks] = useState(true);
   const [webpLossless, setWebpLossless] = useState(false);
   const [transparent, setTransparent] = useState(false);
+  const [ocrLanguage, setOcrLanguage] = useState<OcrLanguage>("english");
+  const [ocrDpi, setOcrDpi] = useState("300");
   const [dpi, setDpi] = useState("150");
   const [exportQuality, setExportQuality] = useState("90");
   const [ranges, setRanges] = useState("");
@@ -129,6 +134,10 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
     case "extract-images":
       submit = "Extract images";
       action = { kind: "extract_images" };
+      break;
+    case "ocr":
+      submit = "Save searchable PDF";
+      if (isInteger(ocrDpi, 100, 400) && (!text || validRange)) action = { kind: "ocr", ranges: text || null, dpi: Number(ocrDpi), language: ocrLanguage };
       break;
     case "pdf-text":
       submit = "Save text file";
@@ -290,6 +299,14 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
         {id === "extract-images" && <p>Embedded photos are saved as JPEG when possible. Other images and separate masks are saved as PNG.</p>}
+        {id === "ocr" && <>
+          <label>Recognition language<select value={ocrLanguage} onChange={(event) => setOcrLanguage(event.target.value as OcrLanguage)}>
+            <option value="english">English</option><option value="bangla">Bangla</option><option value="english_bangla">English and Bangla</option>
+          </select></label>
+          <label>Resolution (DPI)<input type="number" min="100" max="400" value={ocrDpi} onChange={(event) => setOcrDpi(event.target.value)} required /></label>
+          <label>Pages<input value={ranges} onChange={(event) => setRanges(event.target.value)} placeholder="1, 3-5" /><small>Leave blank to check every page.</small></label>
+          <p className="placement-text crop-help">Pages with selectable text are skipped. Recognition needs the matching Tesseract language data.</p>
+        </>}
         {id === "pdf-text" && <div className="option-list">
           <label className="check-option"><input type="checkbox" checked={pageBreaks} onChange={(event) => setPageBreaks(event.target.checked)} />
             <span>Keep page breaks<small>Use form feeds to mark where each PDF page ends.</small></span>

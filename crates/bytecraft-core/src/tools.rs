@@ -406,8 +406,18 @@ pub const CATALOG: &[Tool] = &[
     ),
 ];
 
+pub const PDF_EXTENSIONS: &[Tool] = &[Tool::new(
+    "pdf.ocr",
+    "Searchable PDF (OCR)",
+    Category::Pdf,
+    PDF,
+)];
+
 pub fn find(id: &str) -> Option<&'static Tool> {
-    CATALOG.iter().find(|tool| tool.id.as_str() == id)
+    CATALOG
+        .iter()
+        .chain(PDF_EXTENSIONS)
+        .find(|tool| tool.id.as_str() == id)
 }
 
 /// A caller supplies IDs whose processing handlers are registered and whose
@@ -418,6 +428,7 @@ pub fn available_for(
 ) -> impl Iterator<Item = &'static Tool> + '_ {
     CATALOG
         .iter()
+        .chain(PDF_EXTENSIONS)
         .filter(move |tool| ready.contains(&tool.id) && tool.matches_format(format))
 }
 

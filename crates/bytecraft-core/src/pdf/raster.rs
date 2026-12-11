@@ -2,7 +2,7 @@ use super::{
     CAPTURE_LIMIT, PdfError, Qpdf, StagedDirectory, geometry::PageObjects, normalized_ranges,
     qpdf_path,
 };
-use image::{ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 use std::{
     fs, io,
     ops::RangeInclusive,
@@ -211,6 +211,10 @@ pub(super) fn check_size(width: u32, height: u32) -> Result<(), PdfError> {
 }
 
 pub(super) fn validate_image(path: &Path, expected: ImageFormat) -> Result<(), PdfError> {
+    decode_image(path, expected).map(drop)
+}
+
+pub(super) fn decode_image(path: &Path, expected: ImageFormat) -> Result<DynamicImage, PdfError> {
     let mut reader = ImageReader::open(path)?.with_guessed_format()?;
     if reader.format() != Some(expected) {
         return Err(PdfError::InvalidOutput(
@@ -223,5 +227,6 @@ pub(super) fn validate_image(path: &Path, expected: ImageFormat) -> Result<(), P
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
     let image = reader.decode().map_err(io::Error::other)?;
-    check_size(image.width(), image.height())
+    check_size(image.width(), image.height())?;
+    Ok(image)
 }
