@@ -1,5 +1,7 @@
 import type { Group, ToolId } from "./studio-tools";
 
+const rasterIcon = "M3 4h18v16H3z M6 16l4-4 3 3 2-2 3 3 M7 8h1";
+
 const paths = {
   studio: "M3 6h6l2 2h10v11H3z M3 6V4h7l2 2h7",
   grid: "M3.5 3.5h7v7h-7z M14 3.5h6.5v7H14z M3.5 14h7v6.5h-7z M14 14h6.5v6.5H14z",
@@ -7,7 +9,8 @@ const paths = {
   edit: "M12 4H5v16h14v-7 M10 15l1-4 7-7 3 3-7 7z",
   target: "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5 M12 8v8 M8 12h8",
   images: "M3 4h18v16H3z M7 16l4-4 3 3 2-2 3 3 M7 8h1",
-  "pdf-jpg": "M3 4h18v16H3z M6 16l4-4 3 3 2-2 3 3 M7 8h1",
+  "pdf-jpg": rasterIcon,
+  "pdf-png": rasterIcon,
   document: "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6",
   optimize: "M3 7h18M3 12h18M3 17h18 M7 5v4 M16 10v4 M10 15v4",
   compress: "M4 4l6 6 M10 5v5H5 M20 20l-6-6 M14 19v-5h5 M16 3h5v5 M3 16v5h5",

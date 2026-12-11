@@ -139,11 +139,18 @@ impl From<FontRequest> for OverlayFont {
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RasterRequest {
+    Jpeg { quality: u8 },
+    Png { transparent: bool },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
-    RasterJpeg {
+    Raster {
         ranges: Option<String>,
         dpi: u16,
-        quality: u8,
+        format: RasterRequest,
     },
     AddImage {
         position: PlacementRequest,
@@ -657,27 +664,34 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
-            PdfAction::RasterJpeg {
+            PdfAction::Raster {
                 ranges,
                 dpi,
-                quality,
+                format,
             } => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to export its pages.".into());
                 }
+                let (tool, suffix, format) = match format {
+                    RasterRequest::Jpeg { quality } => {
+                        ("pdf.jpg", "-jpg", RasterFormat::Jpeg { quality })
+                    }
+                    RasterRequest::Png { transparent } => {
+                        ("pdf.png", "-png", RasterFormat::Png { transparent })
+                    }
+                };
                 (
-                    "pdf.jpg",
+                    tool,
                     selection,
                     Operation::Raster {
                         ranges: ranges.as_deref().map(parse_ranges).transpose()?,
                         dpi,
-                        format: RasterFormat::Jpeg { quality },
+                        format,
                         renderer: poppler_program("pdftocairo")?,
                     },
-                    "-jpg",
+                    suffix,
                 )
             }
-
             PdfAction::AddImage {
                 position,
                 base64,

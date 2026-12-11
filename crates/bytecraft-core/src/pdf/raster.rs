@@ -19,18 +19,21 @@ const MAX_SIDE: u32 = 16_384;
 #[derive(Debug, Clone, Copy)]
 pub enum RasterFormat {
     Jpeg { quality: u8 },
+    Png { transparent: bool },
 }
 
 impl RasterFormat {
     fn extension(self) -> &'static str {
         match self {
             Self::Jpeg { .. } => "jpg",
+            Self::Png { .. } => "png",
         }
     }
 
     fn image_format(self) -> ImageFormat {
         match self {
             Self::Jpeg { .. } => ImageFormat::Jpeg,
+            Self::Png { .. } => ImageFormat::Png,
         }
     }
 }
@@ -62,8 +65,9 @@ impl Qpdf {
                 "Choose a resolution between 36 and 600 DPI",
             ));
         }
-        let RasterFormat::Jpeg { quality } = options.format;
-        if !(1..=100).contains(&quality) {
+        if let RasterFormat::Jpeg { quality } = options.format
+            && !(1..=100).contains(&quality)
+        {
             return Err(PdfError::InvalidInput(
                 "Choose a JPEG quality between 1 and 100",
             ));
@@ -99,20 +103,28 @@ impl Qpdf {
                 let file = prefix.with_extension(options.format.extension());
                 let page = page.to_string();
                 let mut render = Command::new(&executable);
-                render
-                    .args([
-                        "-singlefile",
-                        "-cropbox",
-                        "-r",
-                        &options.dpi.to_string(),
-                        "-f",
-                        &page,
-                        "-l",
-                        &page,
-                    ])
-                    .args(["-jpeg", "-jpegopt", &format!("quality={quality}")])
-                    .arg(qpdf_path(&source)?)
-                    .arg(qpdf_path(&prefix)?);
+                render.args([
+                    "-singlefile",
+                    "-cropbox",
+                    "-r",
+                    &options.dpi.to_string(),
+                    "-f",
+                    &page,
+                    "-l",
+                    &page,
+                ]);
+                match options.format {
+                    RasterFormat::Jpeg { quality } => {
+                        render.args(["-jpeg", "-jpegopt", &format!("quality={quality}")]);
+                    }
+                    RasterFormat::Png { transparent } => {
+                        render.arg("-png");
+                        if transparent {
+                            render.arg("-transp");
+                        }
+                    }
+                }
+                render.arg(qpdf_path(&source)?).arg(qpdf_path(&prefix)?);
                 let (status, _) = operation.run_command(&mut render, CAPTURE_LIMIT)?;
                 if !status.success() {
                     return Err(PdfError::ExternalFailed {

@@ -30,6 +30,7 @@ fn exports_selected_cropped_and_rotated_pages_at_requested_dpi()
     let merged = dir.join("merged.pdf");
     engine.merge(&[first, second], &merged, || false)?;
     let cropped = dir.join("cropped.pdf");
+    let selected = std::slice::from_ref(&(2..=2));
     engine.crop_pages(
         &merged,
         CropMargins {
@@ -38,7 +39,7 @@ fn exports_selected_cropped_and_rotated_pages_at_requested_dpi()
             right: 0.,
             bottom: 0.,
         },
-        Some(&[2..=2]),
+        Some(selected),
         &cropped,
         || false,
     )?;
@@ -46,14 +47,14 @@ fn exports_selected_cropped_and_rotated_pages_at_requested_dpi()
     engine.rotate_pages(
         &cropped,
         ClockwiseRotation::Quarter,
-        Some(&[2..=2]),
+        Some(selected),
         &rotated,
         || false,
     )?;
     let original = fs::read(&rotated)?;
     let destination = dir.join("selected-jpg");
     let options = || RasterExport {
-        ranges: Some(&[2..=2]),
+        ranges: Some(selected),
         dpi: 144,
         format: RasterFormat::Jpeg { quality: 85 },
     };
@@ -81,5 +82,33 @@ fn exports_selected_cropped_and_rotated_pages_at_requested_dpi()
         Err(PdfError::Cancelled)
     ));
     assert!(!cancelled.exists());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires QPDF and Poppler"]
+fn preserves_unpainted_png_background_when_requested() -> Result<(), Box<dyn std::error::Error>> {
+    let qpdf = env::var_os("BYTECRAFT_QPDF").expect("set BYTECRAFT_QPDF");
+    let engine = Qpdf::new(Path::new(&qpdf), Duration::from_secs(35))?;
+    let work = tempfile::tempdir()?;
+    let source = work.path().join("paper.pdf");
+    common::write_pdf(&source, "Text on paper")?;
+    for transparent in [false, true] {
+        let output = engine.render_pages(
+            &source,
+            RasterExport {
+                ranges: None,
+                dpi: 144,
+                format: RasterFormat::Png { transparent },
+            },
+            &poppler("pdftocairo"),
+            &work.path().join(format!("png-{transparent}")),
+            || false,
+        )?;
+        let png = image::open(output.directory.join("page-0001.png"))?.into_rgba8();
+        assert_eq!(png.dimensions(), (400, 400));
+        assert_eq!(png.get_pixel(0, 0).0[3], if transparent { 0 } else { 255 });
+        assert!(png.pixels().any(|pixel| pixel[3] == 255 && pixel[0] < 40));
+    }
     Ok(())
 }

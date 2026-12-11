@@ -18,6 +18,7 @@ export const tools = [
   { id: "insert", name: "Insert pages", description: "Bring pages in from another PDF.", group: "Edit pages" },
   { id: "duplicate", name: "Duplicate pages", description: "Copy a page range to another position.", group: "Edit pages" },
   { id: "blank", name: "Insert blank pages", description: "Add blank sheets in a preset or custom size.", group: "Edit pages" },
+  { id: "pdf-png", name: "PDF to PNG", description: "Save crisp page images with an optional transparent background.", group: "Convert" },
   { id: "pdf-jpg", name: "PDF to JPG", description: "Save PDF pages as JPEG images.", group: "Convert" },
   { id: "document", name: "HTML, Markdown & Text to PDF", description: "Export documents with room for wide tables and charts.", group: "Convert" },
   { id: "images", name: "Images to PDF", description: "Arrange images and save them as one PDF.", group: "Convert" },
