@@ -33,6 +33,10 @@ The desktop uses one Studio name per tool category. The seven names are PDF Stud
 
 The owner prioritized HTML, Markdown, and TXT export with readable wide tables and intact charts. BYCR-39 uses an installed Chromium browser for local print layout, sanitized UTF-8 input, and a bundled Mermaid renderer for Markdown. It adjusts page width or orientation where needed, repeats table headers, and keeps charts together. QPDF validates the output before publication. Script-driven HTML charts require a static SVG or image, and remote assets are blocked.
 
+## PDF page placement
+
+The owner approved placing new text, photos, and visible signatures through the page preview. BYCR-41 adds selectable text with font, size, color, and rotation controls. Add Image to PDF will share its page placement controls and accept a signature drawn in the app or loaded as an image. Placement saves a PDF copy and uses the existing PDF tool IDs. Certificate signing and direct editing of existing text are outside the v0.1 scope.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

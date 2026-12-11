@@ -87,7 +87,9 @@ jobs:
         run: cargo test --locked -p bytecraft-core -- --ignored
       - name: Inspect text and layout in the exported document PDFs
         shell: bash
-        run: node apps/desktop/scripts/check-document-pdf.mjs "$BYTECRAFT_DOCUMENT_TEST_OUTPUT"
+        run: |
+          node apps/desktop/scripts/check-document-pdf.mjs "$BYTECRAFT_DOCUMENT_TEST_OUTPUT"
+          node apps/desktop/scripts/check-overlay-pdf.mjs "$BYTECRAFT_DOCUMENT_TEST_OUTPUT"
       - name: Build native desktop executable
         run: npm run tauri -- build --debug --no-bundle
         working-directory: apps/desktop

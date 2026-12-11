@@ -3,12 +3,14 @@ mod document;
 mod geometry;
 mod images;
 mod optimize;
+mod overlay;
 
 pub use compression::{CompressionMode, CompressionResult, CompressionTarget};
 pub use document::{DocumentPaper, DocumentRenderer, is_document_path};
 pub use geometry::CropMargins;
 pub use images::{ImageLayout, ImagePageOptions, MAX_IMAGES_PER_PDF};
 pub use optimize::OptimizeOptions;
+pub use overlay::{OverlayFont, OverlayPosition, TextOverlay};
 
 use crate::output::{StagedDirectory, StagedOutput};
 use std::ffi::{OsStr, OsString};

@@ -4,8 +4,8 @@ use bytecraft_core::{
     pdf::{
         BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
         CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImagePageOptions,
-        MAX_IMAGES_PER_PDF, OptimizeOptions, PagePlacement, PdfError, PdfResult, Qpdf, SplitMode,
-        is_document_path,
+        MAX_IMAGES_PER_PDF, OptimizeOptions, OverlayFont, OverlayPosition, PagePlacement, PdfError,
+        PdfResult, Qpdf, SplitMode, TextOverlay, is_document_path,
     },
     tools,
 };
@@ -99,8 +99,52 @@ impl From<CompressionPreset> for CompressionMode {
 }
 
 #[derive(Deserialize)]
+pub struct PlacementRequest {
+    page: NonZeroU32,
+    x: f64,
+    y: f64,
+    degrees: f64,
+}
+
+impl From<PlacementRequest> for OverlayPosition {
+    fn from(value: PlacementRequest) -> Self {
+        Self {
+            page: value.page,
+            x: value.x,
+            y: value.y,
+            degrees: value.degrees,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontRequest {
+    Sans,
+    Serif,
+    Mono,
+}
+
+impl From<FontRequest> for OverlayFont {
+    fn from(value: FontRequest) -> Self {
+        match value {
+            FontRequest::Sans => Self::Sans,
+            FontRequest::Serif => Self::Serif,
+            FontRequest::Mono => Self::Mono,
+        }
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    AddText {
+        position: PlacementRequest,
+        text: String,
+        font: FontRequest,
+        size_points: f64,
+        color: [u8; 3],
+    },
     Document {
         paper: PaperRequest,
     },
@@ -179,6 +223,14 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    AddText {
+        position: OverlayPosition,
+        text: String,
+        font: OverlayFont,
+        size_points: f64,
+        color: [u8; 3],
+        browser: PathBuf,
+    },
     Images(ImagePageOptions),
     Document {
         paper: DocumentPaper,
@@ -341,7 +393,7 @@ fn find_document_browser() -> Result<PathBuf, String> {
     .into_iter()
     .map(PathBuf::from);
     candidates.into_iter().find(|path| path.is_absolute() && path.is_file()).ok_or_else(||
-        "Install Chromium, Chrome, or Edge to export documents. For a custom installation, set BYTECRAFT_CHROMIUM.".into())
+        "Install Chromium, Chrome, or Edge to render this PDF operation. For a custom installation, set BYTECRAFT_CHROMIUM.".into())
 }
 
 async fn pick_sources(app: AppHandle, kind: SourceKind) -> Result<Option<Vec<SourceFile>>, String> {
@@ -553,6 +605,31 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::AddText {
+                position,
+                text,
+                font,
+                size_points,
+                color,
+            } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to place text.".into());
+                }
+                (
+                    "pdf.add-text-to",
+                    selection,
+                    Operation::AddText {
+                        position: position.into(),
+                        text,
+                        font: font.into(),
+                        size_points,
+                        color,
+                        browser: find_document_browser()?,
+                    },
+                    "with-text.pdf",
+                )
+            }
+
             PdfAction::Document { paper } => {
                 if selection.len() != 1 {
                     return Err("Choose one HTML, Markdown, or TXT document.".into());
@@ -922,6 +999,29 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         };
         let cancelled = || started.cancellation.is_requested();
         let result = match operation {
+            Operation::AddText {
+                position,
+                text,
+                font,
+                size_points,
+                color,
+                browser,
+            } => engine
+                .add_text(
+                    &started.request.inputs[0],
+                    position,
+                    TextOverlay {
+                        text: &text,
+                        font,
+                        size_points,
+                        color,
+                    },
+                    &browser,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+
             Operation::Document {
                 paper,
                 browser,

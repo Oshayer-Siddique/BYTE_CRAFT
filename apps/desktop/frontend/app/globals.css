@@ -293,3 +293,10 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 .editor-fields .check-option { display: flex; align-items: flex-start; gap: .65rem; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: .5rem; }
 .check-option input[type=checkbox] { width: 1rem; height: 1rem; margin-top: .13rem; accent-color: #3f50b2; }
 .check-option small { display: block; margin-top: .15rem; }
+
+.placement-paper .crop-surface { container-type: inline-size; }
+.placed-item { position: absolute; pointer-events: none; width: max-content; }
+.placed-text { white-space: pre; line-height: 1.2; }
+.placement-fields { margin-block: .9rem .6rem; }
+.placement-text { grid-column: 1 / -1; }
+.placement-text textarea { font: inherit; color: inherit; background: var(--well); border: 1px solid var(--line); border-radius: .45rem; padding: .6rem; width: 100%; resize: vertical; }

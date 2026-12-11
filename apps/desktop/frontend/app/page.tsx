@@ -8,6 +8,7 @@ import PdfReader from "./pdf-reader";
 import { usePdfPreview } from "./pdf-preview";
 import ResultPanel, { formatBytes, type PdfResult, type SourceFile } from "./pdf-result";
 import ToolSearch from "./tool-search";
+import { TextPlacement } from "./pdf-placement";
 import PdfEditor, { type PdfAction } from "./pdf-editor";
 import { Brand, Icon, groupIcon } from "./studio-icon";
 import { acceptsFiles, groups, selectionHint, tools, type Group, type ToolId, type StudioTool } from "./studio-tools";
@@ -49,7 +50,7 @@ export default function Home() {
   const [reader, setReader] = useState(false);
   const [thumbnails, setThumbnails] = useState(false);
   const sourceKind = files[0]?.kind;
-  const preview = usePdfPreview(reader || thumbnails || (tool?.id === "crop" && sourceKind === "pdf" && files.length === 1), selectionVersion);
+  const preview = usePdfPreview(reader || thumbnails || ((tool?.id === "crop" || tool?.id === "add-text") && sourceKind === "pdf" && files.length === 1), selectionVersion);
   const title = useRef<HTMLHeadingElement>(null);
   const busy = activity !== "idle";
   const compatible = tools.filter((item) => !files.length || acceptsFiles(item.id, files.length, sourceKind));
@@ -217,7 +218,8 @@ export default function Home() {
         {running && <button className="secondary" disabled={cancelling} onClick={cancel}>Cancel job</button>}
         {error && <p className="error-box" role="alert">{error}</p>}
         {tool ? files.length > 0 && (acceptsFiles(tool.id, files.length, sourceKind)
-          ? <PdfEditor key={`${tool.id}-${selectionVersion}`} id={tool.id} order={order} busy={busy} run={processPdf} preview={preview} showThumbnails={thumbnails} setShowThumbnails={setThumbnails} />
+          ? tool.id === "add-text" ? <TextPlacement key={selectionVersion} preview={preview} busy={busy} run={processPdf} />
+            : <PdfEditor key={`${tool.id}-${selectionVersion}`} id={tool.id} order={order} busy={busy} run={processPdf} preview={preview} showThumbnails={thumbnails} setShowThumbnails={setThumbnails} />
           : <p className="setting-note">{selectionHint(tool.id)}</p>)
           : <section className="library" aria-label="Tool library">
             <div className="section-line"><h2>{files.length ? "Compatible tools" : "Tool library"} <span className="count">{visible.length}</span></h2></div>

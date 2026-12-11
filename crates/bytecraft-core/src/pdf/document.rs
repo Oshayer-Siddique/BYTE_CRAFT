@@ -1,4 +1,4 @@
-mod chromium;
+pub(super) mod chromium;
 
 use super::{PdfError, PdfResult, Qpdf, StagedOutput};
 use ammonia::Builder;

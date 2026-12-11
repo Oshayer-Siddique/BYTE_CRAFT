@@ -16,7 +16,7 @@ use tungstenite::{
 
 const MAX_PDF_BYTES: usize = 128 * 1024 * 1024;
 
-pub(super) fn render(
+pub(in crate::pdf) fn render(
     operation: &Operation<'_>,
     executable: &Path,
     profile: &Path,
