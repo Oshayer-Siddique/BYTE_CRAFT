@@ -48,7 +48,7 @@ export default function Home() {
   const interaction = useRef(false);
   const [reader, setReader] = useState(false);
   const [thumbnails, setThumbnails] = useState(false);
-  const preview = usePdfPreview(reader || thumbnails, selectionVersion);
+  const preview = usePdfPreview(reader || thumbnails || (tool?.id === "crop" && files.length === 1), selectionVersion);
   const title = useRef<HTMLHeadingElement>(null);
   const busy = activity !== "idle";
   const compatible = tools.filter((item) => !files.length || acceptsFiles(item.id, files.length));

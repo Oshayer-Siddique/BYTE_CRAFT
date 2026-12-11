@@ -7,6 +7,7 @@ export const tools = [
   { id: "split", name: "Split PDF", description: "Divide a document into separate files.", group: "Organize" },
   { id: "reorder", name: "Reorder pages", description: "Arrange pages visually or by page number.", group: "Organize" },
   { id: "extract", name: "Extract pages", description: "Save selected pages as a new document.", group: "Organize" },
+  { id: "crop", name: "Crop PDF", description: "Trim the visible edges of selected pages.", group: "Edit pages" },
   { id: "rotate", name: "Rotate pages", description: "Turn individual pages or the whole document.", group: "Edit pages" },
   { id: "remove", name: "Remove pages", description: "Save a copy with selected pages removed.", group: "Edit pages" },
   { id: "insert", name: "Insert pages", description: "Bring pages in from another PDF.", group: "Edit pages" },

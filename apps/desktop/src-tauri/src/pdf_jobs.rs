@@ -2,8 +2,8 @@ use bytecraft_core::{
     format::{FileFormat, detect},
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
     pdf::{
-        BlankPages, ClockwiseRotation, CompressionResult, PagePlacement, PdfError, PdfResult, Qpdf,
-        SplitMode,
+        BlankPages, ClockwiseRotation, CompressionResult, CropMargins, PagePlacement, PdfError,
+        PdfResult, Qpdf, SplitMode,
     },
     tools,
 };
@@ -97,6 +97,13 @@ pub enum PdfAction {
         degrees: u16,
         ranges: Option<String>,
     },
+    Crop {
+        left: f64,
+        top: f64,
+        right: f64,
+        bottom: f64,
+        ranges: Option<String>,
+    },
     SplitEvery {
         pages: NonZeroU32,
     },
@@ -116,6 +123,7 @@ enum Operation {
     InsertBlank(BlankPages, PagePlacement),
     Reverse(Option<RangeInclusive<u32>>),
     Rotate(ClockwiseRotation, Option<Vec<RangeInclusive<u32>>>),
+    Crop(CropMargins, Option<Vec<RangeInclusive<u32>>>),
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
     Compress,
@@ -465,6 +473,30 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     "rotated.pdf",
                 )
             }
+            PdfAction::Crop {
+                left,
+                top,
+                right,
+                bottom,
+                ranges,
+            } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to crop pages.".to_owned());
+                }
+                let margins = CropMargins {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
+                let ranges = ranges.as_deref().map(parse_ranges).transpose()?;
+                (
+                    "pdf.crop",
+                    selection,
+                    Operation::Crop(margins, ranges),
+                    "cropped.pdf",
+                )
+            }
             PdfAction::SplitEvery { pages } => (
                 "pdf.split",
                 selection,
@@ -629,6 +661,15 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 .rotate_pages(
                     &started.request.inputs[0],
                     rotation,
+                    ranges.as_deref(),
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::Crop(margins, ranges) => engine
+                .crop_pages(
+                    &started.request.inputs[0],
+                    margins,
                     ranges.as_deref(),
                     &started.request.output,
                     cancelled,

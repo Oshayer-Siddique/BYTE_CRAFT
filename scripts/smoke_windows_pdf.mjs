@@ -335,6 +335,31 @@ try {
     [0, 90],
   );
 
+  await switchTool("Crop PDF");
+  const cropSurface = await poll(() => evaluate(`(() => {
+    const canvas = document.querySelector(".crop-paper canvas:not([hidden])");
+    if (!canvas) return null;
+    const surface = document.querySelector(".crop-surface");
+    surface.scrollIntoView({ block: "center" });
+    const { x, y, width, height } = surface.getBoundingClientRect();
+    return { x, y, width, height };
+  })()`), "Crop preview did not render.");
+  const startX = cropSurface.x + cropSurface.width / 4;
+  const startY = cropSurface.y + cropSurface.height / 4;
+  const endX = startX + cropSurface.width / 2;
+  const endY = startY + cropSurface.height / 2;
+  await command("Input.dispatchMouseEvent", { type: "mousePressed", x: startX, y: startY, button: "left", buttons: 1, clickCount: 1 });
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: endX, y: endY, button: "left", buttons: 1 });
+  await command("Input.dispatchMouseEvent", { type: "mouseReleased", x: endX, y: endY, button: "left", buttons: 0, clickCount: 1 });
+  await poll(() => evaluate('Number(document.querySelector(".crop-options input").value) > 0'), "Dragging did not set crop margins.");
+  const cropped = join(directory, "cropped.pdf");
+  await save("Crop pages", cropped, 2);
+  const cropData = JSON.parse((await execute(qpdf, ["--json=2", "--json-key=pages", "--json-key=qpdf", cropped])).stdout);
+  for (const page of cropData.pages) {
+    const crop = cropData.qpdf[1][`obj:${page.object}`].value["/CropBox"];
+    assert(crop.every((edge, i) => Math.abs(edge - [153, 198, 459, 594][i]) < 3), `Unexpected crop box ${crop}`);
+  }
+
   await switchTool("Duplicate pages");
   await fill("1, 3-5", "2");
   await save("Duplicate selected pages", join(directory, "duplicated.pdf"), 3);

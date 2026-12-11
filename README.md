@@ -52,3 +52,5 @@ Choose one PDF to remove a set of pages, reorder the document by entering every 
 To duplicate pages, choose one PDF, enter the source ranges and an insertion position, and select **Duplicate selected pages**. To insert pages from another PDF, choose two PDFs and place the base document first. Enter source ranges or leave them blank to take all pages from the second PDF. Position 0 inserts before the first page.
 
 In **Blank pages**, choose the reference page, before or after, and the number of new pages. The size selector includes A3, A4, A5, Letter, Legal, and custom dimensions in points. Portrait and landscape set the orientation. **Reverse all pages** flips the entire order. Enter a single range to reverse just that portion.
+
+In **Crop PDF**, draw a rectangle on the page preview or enter margins in points. Apply the same margins to all pages or to specified ranges. Cropping hides content outside the visible page area. The hidden content remains in the saved PDF.

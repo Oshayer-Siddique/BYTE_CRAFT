@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { ToolId } from "./studio-tools";
 import { Icon } from "./studio-icon";
 import type { Preview } from "./pdf-preview";
+import CropOptions, { edges, type Margins } from "./crop-options";
 import PdfThumbnails from "./pdf-thumbnails";
 
 const PAPER_SIZES = {
@@ -28,6 +29,7 @@ export type PdfAction =
   | { kind: "rotate"; degrees: number; ranges: string | null }
   | { kind: "split_every"; pages: number }
   | { kind: "split_ranges"; ranges: string }
+  | ({ kind: "crop"; ranges: string | null } & Margins<number>)
   | { kind: "compress" };
 
 type Props = {
@@ -44,6 +46,7 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
   const [ranges, setRanges] = useState("");
   const [mode, setMode] = useState<"default" | "range">("default");
   const [after, setAfter] = useState("0");
+  const [margins, setMargins] = useState<Margins<string>>({ left: "0", top: "0", right: "0", bottom: "0" });
   const [rotation, setRotation] = useState(90);
   const [paper, setPaper] = useState<PaperSize>("A4");
   const [landscape, setLandscape] = useState(false);
@@ -81,6 +84,15 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
       submit = rangeMode ? "Rotate selected pages" : "Rotate all pages";
       if (!rangeMode || validRange) action = { kind: "rotate", ranges: rangeMode ? text : null, degrees: rotation };
       break;
+    case "crop": {
+      submit = "Crop pages";
+      const values = { left: Number(margins.left), top: Number(margins.top), right: Number(margins.right), bottom: Number(margins.bottom) };
+      if ((!rangeMode || validRange) && edges.every((edge) => margins[edge] !== "" && Number.isFinite(values[edge]) && values[edge] >= 0)
+        && edges.some((edge) => values[edge] > 0)) {
+        action = { kind: "crop", ...values, ranges: rangeMode ? text : null };
+      }
+      break;
+    }
     case "reverse":
       submit = rangeMode ? "Reverse one range" : "Reverse all pages";
       if (!rangeMode || (validRange && !text.includes(","))) action = { kind: "reverse", range: rangeMode ? text : null };
@@ -111,7 +123,7 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
       <fieldset disabled={busy} className="editor-fields">
         {id === "compress" && <div className="setting-note"><strong>Lossless compression</strong><p>Keep text, vectors and image resolution. ByteCraft saves a copy only if it is smaller.</p></div>}
         {id === "merge" && <p>Pages follow the file order shown above.</p>}
-        {["split", "rotate", "reverse"].includes(id) && <label>{id === "split" ? "Split method" : "Apply to"}
+        {["split", "rotate", "reverse", "crop"].includes(id) && <label>{id === "split" ? "Split method" : "Apply to"}
           <select value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}>
             <option value="default">{id === "split" ? "Fixed page count" : "All pages"}</option>
             <option value="range">{id === "reverse" ? "One page range" : "Page ranges"}</option>
@@ -137,6 +149,7 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
       </fieldset>
+      {id === "crop" && <CropOptions margins={margins} onMargins={setMargins} preview={preview} busy={busy} />}
       {!showThumbnails && <div className="form-actions"><button className="primary" type="submit" disabled={busy || !action}>{submit}<Icon name="arrow" size={16} /></button>
         {id === "reorder" && <button className="secondary" type="button" disabled={busy} onClick={() => setShowThumbnails(true)}>Show thumbnails</button>}
       </div>}

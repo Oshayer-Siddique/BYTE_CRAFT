@@ -1,3 +1,7 @@
+mod geometry;
+
+pub use geometry::CropMargins;
+
 use crate::output::{StagedDirectory, StagedOutput};
 use std::ffi::{OsStr, OsString};
 use std::fmt;

@@ -10,6 +10,7 @@ const paths = {
   split: "M12 21v-6c0-4-6-3-6-8V3 m-3 3 3-3 3 3 M12 15c0-4 6-3 6-8V3 m-3 3 3-3 3 3",
   reorder: "M3 6h11 M3 12h8 M3 18h11 M18 4v16 m-3-3 3 3 3-3",
   extract: "M11 4H4v16h13v-6 M11 12l9-9 M14 3h6v6",
+  crop: "M6 3v15h15 M3 6h15v15",
   rotate: "M7 6a8 8 0 1 1-2.5 9 M3 4v5h5 M9 10h6v7H9z",
   remove: "M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13 M10 11v5 M14 11v5",
   insert: "M4 4h9l3 3v4 M4 4v16h9 M17 12v8 M13 16h8",

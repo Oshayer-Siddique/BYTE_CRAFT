@@ -277,3 +277,14 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 @media (max-width: 660px) {
   .rail.expanded .appearance-control { display: flex; margin-top: 10px; padding: 10px 8px 2px; justify-content: flex-start; gap: 12px; }
 }
+
+.crop-options { margin-top: 1rem; }
+.crop-help { color: var(--muted); font-size: .85rem; margin: .65rem 0; }
+.crop-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; font-size: .85rem; }
+.crop-stage { margin-top: .8rem; padding: .75rem; background: var(--well); border: 1px solid var(--line); border-radius: .5rem; }
+.crop-paper { position: relative; display: inline-block; overflow: hidden; max-width: 100%; vertical-align: top; }
+.crop-paper canvas { display: block; max-width: 100%; height: auto !important; }
+.crop-paper canvas[hidden] { display: none; }
+.crop-paper:not(:has(canvas:not([hidden]))) .crop-surface { display: none; }
+.crop-surface { position: absolute; inset: 0; touch-action: none; cursor: crosshair; }
+.crop-rectangle { position: absolute; border: 1px dashed white; outline: 1px solid #263e76; box-shadow: 0 0 0 1000px rgb(15 23 42 / 45%); pointer-events: none; }
