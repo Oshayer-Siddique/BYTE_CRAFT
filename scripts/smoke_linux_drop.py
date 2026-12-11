@@ -12,7 +12,7 @@ import pyatspi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 
 def xdo(*args):
@@ -24,11 +24,16 @@ def wait_for(read, message, timeout=15):
     while time.monotonic() < deadline:
         while Gtk.events_pending():
             Gtk.main_iteration_do(False)
-        value = read()
+        try:
+            value = read()
+        except GLib.Error as error:
+            if "application no longer exists" not in str(error).lower():
+                raise
+            value = None
         if value:
             return value
         time.sleep(0.04)
-    raise RuntimeError(f"{message} Visible UI: {document_text()[:28]}")
+    raise RuntimeError(f"{message} Visible UI: {[text for text in document_text() if text][:100]}")
 
 
 def document_text():
@@ -73,7 +78,11 @@ def main():
         env = dict(os.environ, XDG_DATA_HOME=directory, XDG_CONFIG_HOME=directory)
         app = subprocess.Popen([str(exe)], env=env)
         try:
-            wait_for(lambda: "Choose PDFs" in document_text(), "PDF Studio did not open.")
+            def ready():
+                text = document_text()
+                return "Choose PDFs" in text and "File access requires the desktop app." not in text
+
+            wait_for(ready, "PDF Studio did not become ready.")
             target = xdo("search", "--onlyvisible", "--name", "^ByteCraft$").splitlines()[0]
             handle = xdo("search", "--onlyvisible", "--name", "^ByteCraft drag source$").splitlines()[0]
             xdo("windowmove", target, 0, 0)
@@ -90,6 +99,8 @@ def main():
                         while time.monotonic() < until:
                             Gtk.main_iteration_do(False)
                             time.sleep(0.01)
+                    wait_for(lambda: "Drop to open PDFs" in document_text(),
+                             "PDF Studio did not acknowledge the external drag.")
                 finally:
                     xdo("mouseup", 1)
 
