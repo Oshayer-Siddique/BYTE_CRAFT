@@ -10,6 +10,7 @@ use super::{
 use std::{ffi::OsStr, fmt::Write as _, ops::RangeInclusive, path::Path};
 
 const MAX_PAGES: u32 = 200;
+const SHEET_TRACK_GAP: f64 = 1.0;
 
 #[derive(Clone, Copy)]
 pub struct WatermarkPlacement {
@@ -81,13 +82,18 @@ impl PageEdge {
             PageAlignment::Center => (left + width / 2., -50),
             PageAlignment::Right => (left + width - margin, -100),
         };
-        let (y, dy) = if self.top {
-            (top + margin, 0)
+        let vertical = if self.top {
+            format!("top:{:.6}pt", top + margin)
         } else {
-            (top + height - margin, -100)
+            // In print layout the box must fit before transforms are applied.
+            // Position from the bottom of the section rather than moving it up visually.
+            format!(
+                "bottom:{:.6}pt",
+                (page.height - SHEET_TRACK_GAP) - top - height + margin
+            )
         };
         Ok(format!(
-            r#"<div class="stamp" style="left:{x:.6}pt;top:{y:.6}pt;transform:translate({dx}%,{dy}%)">{content}</div>"#
+            r#"<div class="stamp" style="left:{x:.6}pt;{vertical};transform:translateX({dx}%)">{content}</div>"#
         ))
     }
 }
@@ -358,7 +364,7 @@ fn apply(
                 body,
                 r#"<section style="page:sheet{number};width:{width:.6}pt;height:{height_offset:.6}pt"
                     data-left="{left}" data-top="{top}" data-width="{visible_width}" data-height="{visible_height}" data-page="{number}">{fragment}</section>"#,
-                height_offset = height - 1.0,
+                height_offset = height - SHEET_TRACK_GAP,
             ).expect("writing a string");
             if page.needs_trim_patch {
                 patched.push((number, page.media_box, page.trim_box));
