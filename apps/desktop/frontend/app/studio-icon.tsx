@@ -6,6 +6,7 @@ const paths = {
   layers: "m3 8 9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5",
   edit: "M12 4H5v16h14v-7 M10 15l1-4 7-7 3 3-7 7z",
   target: "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5 M12 8v8 M8 12h8",
+  images: "M3 4h18v16H3z M7 16l4-4 3 3 2-2 3 3 M7 8h1",
   optimize: "M3 7h18M3 12h18M3 17h18 M7 5v4 M16 10v4 M10 15v4",
   compress: "M4 4l6 6 M10 5v5H5 M20 20l-6-6 M14 19v-5h5 M16 3h5v5 M3 16v5h5",
   merge: "M5 3v5c0 4 7 3 7 8 M19 3v5c0 4-7 3-7 8 M12 14v7 m-4-4 4 4 4-4",
@@ -36,7 +37,7 @@ const paths = {
 } as const;
 
 export type IconName = keyof typeof paths;
-export const groupIcon: Record<Group, IconName> = { Organize: "layers", "Edit pages": "edit", Optimize: "compress" };
+export const groupIcon: Record<Group, IconName> = { Organize: "layers", "Edit pages": "edit", Optimize: "compress", Convert: "images" };
 
 export function Icon({ name, size = 20 }: { name: ToolId | IconName; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;

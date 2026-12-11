@@ -9,10 +9,20 @@ pub enum FileFormat {
     Jpeg,
     Gif,
     WebP,
+    Bmp,
+    Tiff,
     Wave,
     Flac,
     ZipContainer,
 }
+
+pub const PDF_IMAGE_FORMATS: &[FileFormat] = &[
+    FileFormat::Jpeg,
+    FileFormat::Png,
+    FileFormat::WebP,
+    FileFormat::Bmp,
+    FileFormat::Tiff,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Detection {
@@ -86,6 +96,8 @@ fn identify(header: &[u8]) -> Option<FileFormat> {
             b'E',
             ..,
         ] => Some(Wave),
+        [b'B', b'M', _, _, _, _, _, _, _, _, _, _, ..] => Some(Bmp),
+        [b'I', b'I', 42 | 43, 0, ..] | [b'M', b'M', 0, 42 | 43, ..] => Some(Tiff),
         [b'f', b'L', b'a', b'C', ..] => Some(Flac),
         [b'P', b'K', 3, 4, ..] | [b'P', b'K', 5, 6, ..] => Some(ZipContainer),
         _ => None,
@@ -101,6 +113,8 @@ fn extension_format(extension: &str) -> Option<FileFormat> {
         "jpg" | "jpeg" => Some(Jpeg),
         "gif" => Some(Gif),
         "webp" => Some(WebP),
+        "bmp" => Some(Bmp),
+        "tif" | "tiff" => Some(Tiff),
         "wav" => Some(Wave),
         "flac" => Some(Flac),
         "zip" | "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" => Some(ZipContainer),

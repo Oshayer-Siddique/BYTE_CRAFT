@@ -1,9 +1,10 @@
 use bytecraft_core::{
-    format::{FileFormat, detect},
+    format::{FileFormat, PDF_IMAGE_FORMATS, detect},
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
     pdf::{
         BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
-        CropMargins, OptimizeOptions, PagePlacement, PdfError, PdfResult, Qpdf, SplitMode,
+        CropMargins, ImageLayout, ImagePageOptions, MAX_IMAGES_PER_PDF, OptimizeOptions,
+        PagePlacement, PdfError, PdfResult, Qpdf, SplitMode,
     },
     tools,
 };
@@ -23,8 +24,21 @@ use std::{
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, Window, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SourceKind {
+    Pdf,
+    Image,
+}
+
+#[derive(Default)]
+struct Selection {
+    paths: Vec<PathBuf>,
+    kind: Option<SourceKind>,
+}
+
 pub struct PdfJobs {
-    selection: Mutex<Vec<PathBuf>>,
+    selection: Mutex<Selection>,
     last_saved_pdf: Mutex<Option<PathBuf>>,
     dropped: Mutex<Option<Result<Vec<PathBuf>, String>>>,
     queue: Mutex<(JobQueue, Option<JobId>)>,
@@ -85,6 +99,13 @@ impl From<CompressionPreset> for CompressionMode {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    Images {
+        order: Vec<usize>,
+        width_points: f64,
+        height_points: f64,
+        margin_points: f64,
+        fill: bool,
+    },
     Merge {
         order: Vec<usize>,
     },
@@ -153,6 +174,7 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    Images(ImagePageOptions),
     Merge,
     Extract(Vec<RangeInclusive<u32>>),
     Remove(Vec<RangeInclusive<u32>>),
@@ -173,6 +195,7 @@ enum Operation {
 
 #[derive(Serialize)]
 pub struct SourceFile {
+    kind: SourceKind,
     name: String,
     bytes: u64,
 }
@@ -238,28 +261,44 @@ impl ResultSummary {
 
 #[tauri::command]
 pub async fn pick_pdfs(app: AppHandle) -> Result<Option<Vec<SourceFile>>, String> {
+    pick_sources(app, SourceKind::Pdf).await
+}
+
+#[tauri::command]
+pub async fn pick_images(app: AppHandle) -> Result<Option<Vec<SourceFile>>, String> {
+    pick_sources(app, SourceKind::Image).await
+}
+
+async fn pick_sources(app: AppHandle, kind: SourceKind) -> Result<Option<Vec<SourceFile>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&jobs.interaction)?;
-        let Some(files) = app
-            .dialog()
-            .file()
-            .add_filter("PDF", &["pdf"])
-            .blocking_pick_files()
-        else {
+        let dialog = app.dialog().file();
+        let dialog = match kind {
+            SourceKind::Pdf => dialog.add_filter("PDF", &["pdf"]),
+            SourceKind::Image => dialog.add_filter(
+                "Images",
+                &["png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif"],
+            ),
+        };
+        let Some(files) = dialog.blocking_pick_files() else {
             return Ok(None);
         };
         let paths = files
             .into_iter()
             .map(|file| file.into_path().map_err(|error| error.to_string()))
             .collect::<Result<Vec<_>, _>>()?;
-        replace_selection(&jobs, paths).map(Some)
+        replace_selection(&jobs, paths, Some(kind)).map(Some)
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
-fn replace_selection(jobs: &PdfJobs, paths: Vec<PathBuf>) -> Result<Vec<SourceFile>, String> {
+fn replace_selection(
+    jobs: &PdfJobs,
+    paths: Vec<PathBuf>,
+    mut kind: Option<SourceKind>,
+) -> Result<Vec<SourceFile>, String> {
     let mut names = Vec::with_capacity(paths.len());
     for path in &paths {
         let name = path
@@ -268,20 +307,35 @@ fn replace_selection(jobs: &PdfJobs, paths: Vec<PathBuf>) -> Result<Vec<SourceFi
             .to_string_lossy();
         let metadata = fs::metadata(path).map_err(|error| format!("{name}: {error}"))?;
         if !metadata.is_file() {
-            return Err(format!("{name} is not a regular PDF file."));
+            return Err(format!("{name} is not a regular file."));
         }
         let file = File::open(path).map_err(|error| format!("{name}: {error}"))?;
         let detection = detect(file, Some(path)).map_err(|error| format!("{name}: {error}"))?;
-        if detection.format != Some(FileFormat::Pdf) {
-            return Err(format!("{name} is not a recognized PDF."));
+        let found = match detection.format {
+            Some(FileFormat::Pdf) => SourceKind::Pdf,
+            Some(format) if PDF_IMAGE_FORMATS.contains(&format) => SourceKind::Image,
+            _ => {
+                return Err(format!(
+                    "{name} is not a recognized PDF or supported image."
+                ));
+            }
+        };
+        if kind.get_or_insert(found) != &found {
+            return Err("Choose PDFs or images in separate selections.".to_owned());
         }
         names.push(SourceFile {
+            kind: found,
             name: name.into_owned(),
             bytes: metadata.len(),
         });
     }
+    if kind == Some(SourceKind::Image) && paths.len() > MAX_IMAGES_PER_PDF {
+        return Err(format!(
+            "Choose up to {MAX_IMAGES_PER_PDF} images at a time."
+        ));
+    }
     *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
-    *jobs.selection.lock().map_err(lock_error)? = paths;
+    *jobs.selection.lock().map_err(lock_error)? = Selection { paths, kind };
     Ok(names)
 }
 
@@ -299,7 +353,7 @@ pub fn file_drop(window: &Window, event: &WindowEvent) {
                 "leave"
             } else if let Ok(mut dropped) = jobs.dropped.lock() {
                 *dropped = Some(if paths.len() > 256 {
-                    Err("Drop up to 256 PDFs at a time.".to_owned())
+                    Err("Drop up to 256 files at a time.".to_owned())
                 } else {
                     Ok(paths.clone())
                 });
@@ -325,7 +379,7 @@ pub async fn take_pdf_drop(app: AppHandle) -> Result<Option<Vec<SourceFile>>, St
             .take()
             .transpose()?;
         pending
-            .map(|paths| replace_selection(&jobs, paths))
+            .map(|paths| replace_selection(&jobs, paths, None))
             .transpose()
     })
     .await
@@ -336,7 +390,7 @@ pub async fn take_pdf_drop(app: AppHandle) -> Result<Option<Vec<SourceFile>>, St
 pub fn clear_pdf_selection(jobs: State<'_, PdfJobs>) -> Result<(), String> {
     let _interaction = Interaction::acquire(&jobs.interaction)?;
     *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
-    jobs.selection.lock().map_err(lock_error)?.clear();
+    *jobs.selection.lock().map_err(lock_error)? = Selection::default();
     Ok(())
 }
 
@@ -351,7 +405,7 @@ pub async fn select_saved_pdf(app: AppHandle) -> Result<Vec<SourceFile>, String>
             .map_err(lock_error)?
             .clone()
             .ok_or_else(|| "There is no saved PDF to use.".to_owned())?;
-        replace_selection(&jobs, vec![path])
+        replace_selection(&jobs, vec![path], Some(SourceKind::Pdf))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -366,7 +420,7 @@ pub async fn preview_pdf(app: AppHandle) -> Result<tauri::ipc::Response, String>
         let _interaction = Interaction::acquire(&jobs.interaction)?;
         let path = {
             let selection = jobs.selection.lock().map_err(lock_error)?;
-            let [path] = selection.as_slice() else {
+            let [path] = selection.paths.as_slice() else {
                 return Err("Select one PDF to preview.".to_owned());
             };
             path.canonicalize().map_err(|error| error.to_string())?
@@ -400,8 +454,45 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         let jobs = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&jobs.interaction)?;
         *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
-        let selection = jobs.selection.lock().map_err(lock_error)?.clone();
+        let selection = {
+            let selected = jobs.selection.lock().map_err(lock_error)?;
+            let expected = if matches!(action, PdfAction::Images { .. }) {
+                SourceKind::Image
+            } else {
+                SourceKind::Pdf
+            };
+            if selected.kind.is_some_and(|kind| kind != expected) {
+                return Err(if expected == SourceKind::Image {
+                    "Choose images for this tool."
+                } else {
+                    "Choose PDFs for this tool."
+                }
+                .to_owned());
+            }
+            selected.paths.clone()
+        };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::Images {
+                order,
+                width_points,
+                height_points,
+                margin_points,
+                fill,
+            } => (
+                "pdf.images",
+                ordered_selection(&selection, &order)?,
+                Operation::Images(ImagePageOptions {
+                    width_points,
+                    height_points,
+                    margin_points,
+                    layout: if fill {
+                        ImageLayout::Fill
+                    } else {
+                        ImageLayout::Fit
+                    },
+                }),
+                "images.pdf",
+            ),
             PdfAction::Merge { order } => (
                 "pdf.merge",
                 order_inputs(&selection, &order)?,
@@ -717,6 +808,14 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         };
         let cancelled = || started.cancellation.is_requested();
         let result = match operation {
+            Operation::Images(options) => engine
+                .images_to_pdf(
+                    &started.request.inputs,
+                    options,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
             Operation::Merge => engine
                 .merge(&started.request.inputs, &started.request.output, cancelled)
                 .map(|pdf| ResultSummary::saved(pdf, None)),
@@ -900,8 +999,15 @@ fn lock_error<T>(_: std::sync::PoisonError<T>) -> String {
 }
 
 fn order_inputs(selection: &[PathBuf], order: &[usize]) -> Result<Vec<PathBuf>, String> {
-    if selection.len() < 2 || order.len() != selection.len() {
+    if selection.len() < 2 {
         return Err("Select at least two PDFs to merge.".to_owned());
+    }
+    ordered_selection(selection, order)
+}
+
+fn ordered_selection(selection: &[PathBuf], order: &[usize]) -> Result<Vec<PathBuf>, String> {
+    if selection.is_empty() || order.len() != selection.len() {
+        return Err("Choose a valid file order.".to_owned());
     }
     let mut seen = vec![false; selection.len()];
     order
@@ -909,9 +1015,9 @@ fn order_inputs(selection: &[PathBuf], order: &[usize]) -> Result<Vec<PathBuf>, 
         .map(|&index| {
             let used = seen
                 .get_mut(index)
-                .ok_or_else(|| "Invalid PDF order.".to_owned())?;
+                .ok_or_else(|| "Invalid file order.".to_owned())?;
             if std::mem::replace(used, true) {
-                return Err("Invalid PDF order.".to_owned());
+                return Err("Invalid file order.".to_owned());
             }
             Ok(selection[index].clone())
         })

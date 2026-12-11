@@ -134,7 +134,12 @@ pub const CATALOG: &[Tool] = &[
         PDF,
     ),
     Tool::new("pdf.optimize", "Optimize PDF", Category::Pdf, PDF),
-    Tool::new("pdf.images", "Images → PDF", Category::Pdf, RASTER_IMAGES),
+    Tool::new(
+        "pdf.images",
+        "Images → PDF",
+        Category::Pdf,
+        Input::Signatures(crate::format::PDF_IMAGE_FORMATS),
+    ),
     Tool::new("pdf.jpg", "PDF → JPG", Category::Pdf, PDF),
     Tool::new("pdf.png", "PDF → PNG", Category::Pdf, PDF),
     Tool::new("pdf.webp", "PDF → WebP", Category::Pdf, PDF),

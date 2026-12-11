@@ -1,9 +1,11 @@
 mod compression;
 mod geometry;
+mod images;
 mod optimize;
 
 pub use compression::{CompressionMode, CompressionResult, CompressionTarget};
 pub use geometry::CropMargins;
+pub use images::{ImageLayout, ImagePageOptions, MAX_IMAGES_PER_PDF};
 pub use optimize::OptimizeOptions;
 
 use crate::output::{StagedDirectory, StagedOutput};

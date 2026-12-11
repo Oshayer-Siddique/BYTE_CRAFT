@@ -12,7 +12,7 @@ import pyatspi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
 
 def xdo(*args):
@@ -62,6 +62,10 @@ def main():
         subprocess.run(["qpdf", "--empty", str(fixture)], check=True)
         invalid = Path(directory) / "invalid.pdf"
         invalid.write_text("This file has a misleading extension.")
+        image = Path(directory) / "studio-image.png"
+        pixels = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 12, 8)
+        pixels.fill(0x4255BFFF)
+        pixels.savev(str(image), "png", [], [])
         paths = [fixture]
         source = Gtk.Window(title="ByteCraft drag source")
         source.set_default_size(170, 85)
@@ -123,7 +127,13 @@ def main():
             wait_for(lambda: any("not a recognized PDF" in text for text in document_text()),
                      "The mixed drop did not report an invalid PDF.")
             assert fixture.name in document_text(), "A failed drop replaced the last selection."
-            print("Linux external PDF drop and atomic rejection of mixed inputs passed.")
+            paths[:] = [image]
+            drop()
+            wait_for(lambda: image.name in document_text(), "The dropped image was not selected.")
+            tools = document_text()
+            assert any("Images to PDF" in text for text in tools), "The image conversion tool was not offered."
+            assert not any("Merge PDFs" in text for text in tools), "A PDF-only tool was offered for images."
+            print("Linux PDF and image drops and atomic rejection of mixed inputs passed.")
         finally:
             app.terminate()
             app.wait(timeout=10)

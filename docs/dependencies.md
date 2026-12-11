@@ -13,7 +13,7 @@ Installation observations are from the [environment report](environment-report.m
 | LibreOffice | Absent | Isolated headless profiles, verify system or controlled distribution strategy | Audit exact distribution and filters bundled |
 | Pandoc | Absent | Pinned adapter for verified text and markup routes | Review GPL obligations and dependencies before redistribution |
 | libarchive and 7-Zip | 7z/7zz absent, libarchive unverified | Evaluate against selected archive features and extraction limits | Review 7-Zip components and RAR restrictions before any RAR support |
-| Image codecs | WebP and HEIF runtime libraries present, development support unverified, AVIF unverified | Prefer tested Rust codecs, add native dependencies for verified routes | Audit each codec and linked backend separately |
+| Image codecs | WebP and HEIF runtime libraries present, development support unverified, AVIF unverified | Images to PDF uses pinned image 0.25.10 with JPEG, PNG, WebP, BMP, and TIFF decoders and flate2 1.1.11 for lossless PDF streams | Audit each codec and linked backend separately |
 | JBIG2 and JPEG 2000 | Unverified | Candidate benchmark dependencies only | Verify exact codec build, licensing and Windows/Linux reader compatibility |
 
 Use the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), [QPDF manual](https://qpdf.readthedocs.io/en/stable/cli.html), and [FFmpeg legal guidance](https://ffmpeg.org/legal.html). Record each shipped binary version, build flags, provenance, license text, and notices in the release licensing record. System detection is a development aid until the installer and capability tests establish an end-user route.

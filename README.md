@@ -60,3 +60,7 @@ In **Resize PDF Pages**, choose A3, A4, A5, Letter, Legal, or custom dimensions 
 In **Optimize PDF**, rewrite the PDF structure without changing image quality. **Fast Web View** enables progressive loading in compatible viewers and can increase file size. **Remove document metadata** clears the document information dictionary and the catalog-level XMP metadata. ByteCraft saves a verified copy and preserves the original.
 
 In **Target-Size PDF Compression**, enter a size in KB or MB. ByteCraft tries lossless first. If you allow JPEG compression, it tries up to six settings from the original and uses the highest tested quality that fits. If none fit, it saves the smallest tested copy if that copy improves on the original, and reports the shortfall.
+
+In **Images to PDF** under **Convert**, choose or drop JPEG, PNG, WebP, BMP, or TIFF images. Reorder them with the arrows in the source list. Choose paper size, orientation, and a uniform margin. **Fit whole image** shows the entire image. **Fill page area** centers and crops it to the available area. Each input contributes one page. TIFF and animated inputs use their first frame. Compatible JPEG files retain their encoded bytes. Other decoded images use lossless PDF streams and preserve supported transparency and sample depth.
+
+A job accepts up to 128 images, with limits of 64 MiB per image, 16 megapixels and 16,384 pixels per edge, 512 MiB of input in total, and 1 GiB of output.

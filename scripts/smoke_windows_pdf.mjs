@@ -473,6 +473,40 @@ try {
 
   await click("Clear");
   await poll(() => evaluate('document.querySelector(".intake-button")?.textContent === "Choose PDFs" && !document.querySelector(".source-list")'), "Clear did not empty the source list.");
+  await click("Back to tools");
+  await openTool("Images to PDF");
+  function bitmap(width, height) {
+    const stride = Math.ceil(width * 3 / 4) * 4;
+    const bytes = Buffer.alloc(54 + stride * height);
+    bytes.write("BM");
+    bytes.writeUInt32LE(bytes.length, 2);
+    bytes.writeUInt32LE(54, 10);
+    bytes.writeUInt32LE(40, 14);
+    bytes.writeUInt32LE(width, 18);
+    bytes.writeUInt32LE(height, 22);
+    bytes.writeUInt16LE(1, 26);
+    bytes.writeUInt16LE(24, 28);
+    bytes.writeUInt32LE(stride * height, 34);
+    bytes.fill(58, 54);
+    return bytes;
+  }
+  const smallImage = join(directory, "small.bmp");
+  const wideImage = join(directory, "wide.bmp");
+  await writeFile(smallImage, bitmap(10, 20));
+  await writeFile(wideImage, bitmap(30, 20));
+  await click("Choose images");
+  await nativeDialog(app.pid, `"${smallImage}" "${wideImage}"`);
+  const firstImage = await poll(() => evaluate('document.querySelectorAll(".source-list li").length === 2 && document.querySelector(".filename").textContent'), "Images did not reach the source list.");
+  if (firstImage === "small.bmp") await click("Move small.bmp down", true);
+  const imageOutput = join(directory, "images.pdf");
+  await save("Create PDF", imageOutput, 2);
+  const imageData = JSON.parse((await execute(qpdf, ["--json=2", "--json-key=pages", imageOutput])).stdout);
+  assert.deepEqual(imageData.pages.map(page => page.images[0].width), [30, 10]);
+  await click("Use saved PDF");
+  await click("Preview PDF");
+  await poll(() => evaluate('Boolean(document.querySelector(".reader-area canvas:not([hidden])"))'), "The generated PDF did not render in the reader.");
+  await key("Escape", "Escape", 27);
+
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readFile(second), secondOriginal);
   console.log(`Desktop native dialogs, PDF jobs and thumbnail drag-and-drop passed (${original.length} → ${output.length} bytes).`);

@@ -48,10 +48,11 @@ export default function Home() {
   const interaction = useRef(false);
   const [reader, setReader] = useState(false);
   const [thumbnails, setThumbnails] = useState(false);
-  const preview = usePdfPreview(reader || thumbnails || (tool?.id === "crop" && files.length === 1), selectionVersion);
+  const sourceKind = files[0]?.kind;
+  const preview = usePdfPreview(reader || thumbnails || (tool?.id === "crop" && sourceKind === "pdf" && files.length === 1), selectionVersion);
   const title = useRef<HTMLHeadingElement>(null);
   const busy = activity !== "idle";
-  const compatible = tools.filter((item) => !files.length || acceptsFiles(item.id, files.length));
+  const compatible = tools.filter((item) => !files.length || acceptsFiles(item.id, files.length, sourceKind));
   const visible = compatible.filter((item) => !group || (group === "Favorites" ? favorites.includes(item.id) : item.group === group));
 
   useEffect(() => { void Promise.resolve().then(() => setDesktop(isTauri())); }, []);
@@ -96,7 +97,7 @@ export default function Home() {
     });
   }
 
-  async function selectFiles(source: "pick_pdfs" | "take_pdf_drop" | "clear_pdf_selection" | "select_saved_pdf") {
+  async function selectFiles(source: "pick_images" | "pick_pdfs" | "take_pdf_drop" | "clear_pdf_selection" | "select_saved_pdf") {
     if (interaction.current) return;
     interaction.current = true;
     setActivity("selecting");
@@ -113,6 +114,8 @@ export default function Home() {
         setSelectionVersion((version) => version + 1);
         setResult(null);
         if (source === "select_saved_pdf") navigate(null, null);
+        else if (selection.length && tool && !acceptsFiles(tool.id, selection.length, selection[0].kind)
+          && (tool.id === "images" || selection[0].kind === "image")) navigate(null, null);
         else if (!tool) setGroup(null);
       }
     } catch (error) {
@@ -164,18 +167,19 @@ export default function Home() {
     catch (error) { setError(String(error)); }
   }
 
-  const status = activity === "selecting" ? "Choose PDF files."
+  const status = activity === "selecting" ? "Choose source files."
     : activity === "processing" ? cancelling ? "Cancelling PDF job…" : running ? "Processing PDF…" : "Choose an output location."
     : result?.kind === "no_savings" ? result.target_bytes !== null && result.input_bytes <= result.target_bytes ? "The original already meets the target size." : "Compression could not produce a smaller copy."
     : result?.kind === "split" ? `Saved ${result.parts} PDF ${result.parts === 1 ? "file" : "files"}.`
     : result?.kind === "saved" ? `Saved ${result.pages} ${result.pages === 1 ? "page" : "pages"}.` : "";
-  const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles("pick_pdfs")}><Icon name="folder" size={17} />{files.length ? "Change files" : "Choose PDFs"}</button>;
+  const chooseImages = tool ? tool.id === "images" : sourceKind === "image";
+  const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles(chooseImages ? "pick_images" : "pick_pdfs")}><Icon name="folder" size={17} />{files.length ? "Change files" : chooseImages ? "Choose images" : "Choose PDFs"}</button>;
   const intake = !files.length ? <section className="intake" aria-label="Open files">
-    <div className="intake-copy"><h2>Drop your PDFs here</h2><p>{tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
+    <div className="intake-copy"><h2>{chooseImages ? "Drop your images here" : "Drop your PDFs here"}</h2><p>{tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
       {select}{!desktop && <small>File access requires the desktop app.</small>}
     </div><PaperStack />
-  </section> : <section className="source-panel" aria-label="Selected PDFs">
-    <div className="section-line"><h2>Source {files.length === 1 ? "file" : "files"} <span className="count">{files.length}</span></h2><div className="source-controls">{files.length === 1 && <button className="secondary" disabled={busy} onClick={() => setReader(true)}><Icon name="file" size={15} />Preview PDF</button>}<button className="clear-files" disabled={busy} onClick={() => selectFiles("clear_pdf_selection")}>Clear</button>{select}</div></div>
+  </section> : <section className="source-panel" aria-label={sourceKind === "image" ? "Selected images" : "Selected PDFs"}>
+    <div className="section-line"><h2>Source {files.length === 1 ? "file" : "files"} <span className="count">{files.length}</span></h2><div className="source-controls">{files.length === 1 && sourceKind === "pdf" && <button className="secondary" disabled={busy} onClick={() => setReader(true)}><Icon name="file" size={15} />Preview PDF</button>}<button className="clear-files" disabled={busy} onClick={() => selectFiles("clear_pdf_selection")}>Clear</button>{select}</div></div>
     <ol className="source-list">{order.map((file, position) => <li key={file}><Icon name="file" size={19} /><span className="filename" title={files[file].name}>{files[file].name}</span><span className="source-size">{formatBytes(files[file].bytes)}</span>
       {order.length > 1 && <div className="file-actions">
         <button className="icon-button" disabled={busy || position === 0} onClick={() => move(position, -1)} aria-label={`Move ${files[file].name} up`}><Icon name="up" size={16} /></button>
@@ -184,7 +188,7 @@ export default function Home() {
   </section>;
 
   return <div className="studio-shell">
-    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop to open PDFs</strong>{files.length > 0 && <span>Replace the current selection</span>}</div></div>}
+    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop to open PDFs or images</strong>{files.length > 0 && <span>Replace the current selection</span>}</div></div>}
     {reader && files.length === 1 && <PdfReader name={files[0].name} preview={preview} onClose={() => setReader(false)} />}
     <a className="skip-link" href="#content">Skip to workspace</a>
     <aside className={`rail ${menu ? "expanded" : ""}`}>
@@ -208,7 +212,7 @@ export default function Home() {
         {result && <ResultPanel result={result} selectedBytes={files.reduce((total, file) => total + file.bytes, 0)} busy={busy} onUse={() => selectFiles("select_saved_pdf")} />}
         {running && <button className="secondary" disabled={cancelling} onClick={cancel}>Cancel job</button>}
         {error && <p className="error-box" role="alert">{error}</p>}
-        {tool ? files.length > 0 && (acceptsFiles(tool.id, files.length)
+        {tool ? files.length > 0 && (acceptsFiles(tool.id, files.length, sourceKind)
           ? <PdfEditor key={`${tool.id}-${selectionVersion}`} id={tool.id} order={order} busy={busy} run={processPdf} preview={preview} showThumbnails={thumbnails} setShowThumbnails={setThumbnails} />
           : <p className="setting-note">{selectionHint(tool.id)}</p>)
           : <section className="library" aria-label="Tool library">

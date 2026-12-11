@@ -21,6 +21,7 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
 export type PdfAction =
+  | { kind: "images"; order: number[]; width_points: number; height_points: number; margin_points: number; fill: boolean }
   | { kind: "merge"; order: number[] }
   | { kind: "extract"; ranges: string }
   | { kind: "remove"; ranges: string }
@@ -53,6 +54,8 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
   const [mode, setMode] = useState<"default" | "range">("default");
   const [after, setAfter] = useState("0");
   const [margins, setMargins] = useState<Margins<string>>({ left: "0", top: "0", right: "0", bottom: "0" });
+  const [imageMargin, setImageMargin] = useState("24");
+  const [fillImage, setFillImage] = useState(false);
   const [rotation, setRotation] = useState(90);
   const [paper, setPaper] = useState<PaperSize>("A4");
   const [landscape, setLandscape] = useState(false);
@@ -104,6 +107,14 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
         action = { kind: "compress", mode: { kind: "custom", jpeg_quality: Number(jpegQuality) } };
       }
       break;
+    case "images": {
+      submit = "Create PDF";
+      const margin = Number(imageMargin);
+      if (short >= 3 && long <= 14400 && imageMargin !== "" && margin >= 0 && short - 2 * margin >= 1) {
+        action = { kind: "images", order, width_points: widthPoints, height_points: heightPoints, margin_points: margin, fill: fillImage };
+      }
+      break;
+    }
     case "merge": submit = "Merge PDFs"; action = { kind: "merge", order }; break;
     case "extract": case "remove":
       submit = id === "extract" ? "Extract pages" : "Remove pages";
@@ -221,7 +232,7 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           <label>Reference page<input type="number" min="1" max={max} value={anchor} onChange={(e) => setAnchor(e.target.value)} required /></label>
           <label>Blank page count<input type="number" min="1" max="65535" value={count} onChange={(e) => setCount(e.target.value)} required /></label>
         </>}
-        {(id === "blank" || id === "resize") && <>
+        {(id === "blank" || id === "resize" || id === "images") && <>
           <label>Page size<select value={paper} onChange={(e) => setPaper(e.target.value as PaperSize)}>{[...Object.keys(PAPER_SIZES), "custom"].map((s) => <option key={s} value={s}>{s === "custom" ? "Custom" : s}</option>)}</select></label>
           {paper === "custom" && <>
             <label>Width (pt)<input type="number" min="3" max="14400" step="any" value={width} onChange={(e) => setWidth(e.target.value)} required /></label>
@@ -229,7 +240,12 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           </>}
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
+        {id === "images" && <>
+          <label>Margin (pt)<input type="number" min="0" step="any" value={imageMargin} onChange={(e) => setImageMargin(e.target.value)} required /></label>
+          <label>Placement<select value={fillImage ? "fill" : "fit"} onChange={(e) => setFillImage(e.target.value === "fill")}><option value="fit">Fit whole image</option><option value="fill">Fill page area</option></select></label>
+        </>}
       </fieldset>
+      {id === "images" && <p className="crop-help">One page per file, in the order shown above. Fill can crop image edges. For TIFF files and animated images, only the first frame is used.</p>}
       {id === "target" && <p className="crop-help">ByteCraft tries lossless compression first. If it misses the target, the results show the smallest file found under your settings.</p>}
       {id === "compress" && <p className="crop-help">{compressMode === "lossless"
         ? "Keep text, vectors and image quality. ByteCraft saves a copy only if it is smaller."

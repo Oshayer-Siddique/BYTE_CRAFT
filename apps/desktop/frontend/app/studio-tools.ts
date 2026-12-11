@@ -1,4 +1,4 @@
-export const groups = ["Organize", "Edit pages", "Optimize"] as const;
+export const groups = ["Organize", "Edit pages", "Optimize", "Convert"] as const;
 export type Group = typeof groups[number];
 
 export const tools = [
@@ -16,19 +16,23 @@ export const tools = [
   { id: "insert", name: "Insert pages", description: "Bring pages in from another PDF.", group: "Edit pages" },
   { id: "duplicate", name: "Duplicate pages", description: "Copy a page range to another position.", group: "Edit pages" },
   { id: "blank", name: "Insert blank pages", description: "Add blank sheets in a preset or custom size.", group: "Edit pages" },
+  { id: "images", name: "Images to PDF", description: "Arrange images and save them as one PDF.", group: "Convert" },
   { id: "reverse", name: "Reverse pages", description: "Flip the order of a document or range.", group: "Organize" },
 ] as const satisfies ReadonlyArray<{ id: string; name: string; description: string; group: Group }>;
 
 export type StudioTool = typeof tools[number];
 export type ToolId = StudioTool["id"];
 
-export function acceptsFiles(id: ToolId, count: number) {
+export function acceptsFiles(id: ToolId, count: number, kind?: "image" | "pdf") {
+  if (id === "images") return kind === "image" && count > 0;
+  if (kind === "image") return false;
   if (id === "merge") return count >= 2;
   if (id === "insert") return count === 2;
   return count === 1;
 }
 
 export function selectionHint(id: ToolId) {
+  if (id === "images") return "Choose JPEG, PNG, WebP, BMP, or TIFF images.";
   if (id === "merge") return "Choose two or more PDFs to combine.";
   if (id === "insert") return "Choose two PDFs. Place the destination document first.";
   return "Choose one PDF to get started.";
