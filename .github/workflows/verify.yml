@@ -63,12 +63,31 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace
+      - name: Configure document export fixtures on Linux
+        if: runner.os == 'Linux'
+        run: |
+          echo "BYTECRAFT_CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          echo "BYTECRAFT_MERMAID=$PWD/apps/desktop/node_modules/mermaid/dist/mermaid.min.js" >> "$GITHUB_ENV"
+          echo "BYTECRAFT_DOCUMENT_TEST_OUTPUT=$RUNNER_TEMP/document-export" >> "$GITHUB_ENV"
+      - name: Configure document export fixtures on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $chrome = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+          if (!(Test-Path $chrome)) { $chrome = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe' }
+          if (!(Test-Path $chrome)) { throw 'No Chromium browser found for document export tests.' }
+          "BYTECRAFT_CHROMIUM=$chrome" >> $env:GITHUB_ENV
+          "BYTECRAFT_MERMAID=$PWD/apps/desktop/node_modules/mermaid/dist/mermaid.min.js" >> $env:GITHUB_ENV
+          "BYTECRAFT_DOCUMENT_TEST_OUTPUT=$env:RUNNER_TEMP/document-export" >> $env:GITHUB_ENV
       - name: Verify PDF operations against QPDF on Linux
         if: runner.os == 'Linux'
         run: BYTECRAFT_QPDF="$(command -v qpdf)" cargo test --locked -p bytecraft-core -- --ignored
       - name: Verify PDF operations against QPDF on Windows
         if: runner.os == 'Windows'
         run: cargo test --locked -p bytecraft-core -- --ignored
+      - name: Inspect text and layout in the exported document PDFs
+        shell: bash
+        run: node apps/desktop/scripts/check-document-pdf.mjs "$BYTECRAFT_DOCUMENT_TEST_OUTPUT"
       - name: Build native desktop executable
         run: npm run tauri -- build --debug --no-bundle
         working-directory: apps/desktop

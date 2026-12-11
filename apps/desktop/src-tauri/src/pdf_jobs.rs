@@ -3,8 +3,9 @@ use bytecraft_core::{
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
     pdf::{
         BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
-        CropMargins, ImageLayout, ImagePageOptions, MAX_IMAGES_PER_PDF, OptimizeOptions,
-        PagePlacement, PdfError, PdfResult, Qpdf, SplitMode,
+        CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImagePageOptions,
+        MAX_IMAGES_PER_PDF, OptimizeOptions, PagePlacement, PdfError, PdfResult, Qpdf, SplitMode,
+        is_document_path,
     },
     tools,
 };
@@ -29,6 +30,7 @@ use tauri_plugin_dialog::DialogExt;
 enum SourceKind {
     Pdf,
     Image,
+    Document,
 }
 
 #[derive(Default)]
@@ -99,6 +101,9 @@ impl From<CompressionPreset> for CompressionMode {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    Document {
+        paper: PaperRequest,
+    },
     Images {
         order: Vec<usize>,
         width_points: f64,
@@ -175,6 +180,11 @@ pub enum PdfAction {
 
 enum Operation {
     Images(ImagePageOptions),
+    Document {
+        paper: DocumentPaper,
+        browser: PathBuf,
+        mermaid: Option<String>,
+    },
     Merge,
     Extract(Vec<RangeInclusive<u32>>),
     Remove(Vec<RangeInclusive<u32>>),
@@ -269,6 +279,71 @@ pub async fn pick_images(app: AppHandle) -> Result<Option<Vec<SourceFile>>, Stri
     pick_sources(app, SourceKind::Image).await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaperRequest {
+    A4,
+    Letter,
+}
+
+#[tauri::command]
+pub async fn pick_document(app: AppHandle) -> Result<Option<Vec<SourceFile>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let file = app
+            .dialog()
+            .file()
+            .add_filter(
+                "HTML, Markdown, or text",
+                &["html", "htm", "md", "markdown", "txt"],
+            )
+            .blocking_pick_file();
+        file.map(|file| {
+            let path = file.into_path().map_err(|error| error.to_string())?;
+            replace_selection(&jobs, vec![path], Some(SourceKind::Document))
+        })
+        .transpose()
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn find_document_browser() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("BYTECRAFT_CHROMIUM").map(PathBuf::from) {
+        if path.is_absolute() && path.is_file() {
+            return Ok(path);
+        }
+        return Err(
+            "Set BYTECRAFT_CHROMIUM to the absolute path of your browser executable.".into(),
+        );
+    }
+    #[cfg(windows)]
+    let candidates = ["ProgramFiles(x86)", "ProgramFiles", "LocalAppData"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .flat_map(|folder| {
+            [
+                PathBuf::from(&folder).join(r"Microsoft\Edge\Application\msedge.exe"),
+                PathBuf::from(folder).join(r"Google\Chrome\Application\chrome.exe"),
+            ]
+        });
+    #[cfg(not(windows))]
+    let candidates = [
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/microsoft-edge",
+        "/usr/bin/microsoft-edge-stable",
+        "/snap/bin/chromium",
+    ]
+    .into_iter()
+    .map(PathBuf::from);
+    candidates.into_iter().find(|path| path.is_absolute() && path.is_file()).ok_or_else(||
+        "Install Chromium, Chrome, or Edge to export documents. For a custom installation, set BYTECRAFT_CHROMIUM.".into())
+}
+
 async fn pick_sources(app: AppHandle, kind: SourceKind) -> Result<Option<Vec<SourceFile>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
@@ -280,6 +355,7 @@ async fn pick_sources(app: AppHandle, kind: SourceKind) -> Result<Option<Vec<Sou
                 "Images",
                 &["png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif"],
             ),
+            SourceKind::Document => unreachable!("documents use the single-file picker"),
         };
         let Some(files) = dialog.blocking_pick_files() else {
             return Ok(None);
@@ -309,25 +385,32 @@ fn replace_selection(
         if !metadata.is_file() {
             return Err(format!("{name} is not a regular file."));
         }
-        let file = File::open(path).map_err(|error| format!("{name}: {error}"))?;
-        let detection = detect(file, Some(path)).map_err(|error| format!("{name}: {error}"))?;
-        let found = match detection.format {
-            Some(FileFormat::Pdf) => SourceKind::Pdf,
-            Some(format) if PDF_IMAGE_FORMATS.contains(&format) => SourceKind::Image,
-            _ => {
-                return Err(format!(
-                    "{name} is not a recognized PDF or supported image."
-                ));
+        let found = if is_document_path(path) {
+            SourceKind::Document
+        } else {
+            let file = File::open(path).map_err(|error| format!("{name}: {error}"))?;
+            let detection = detect(file, Some(path)).map_err(|error| format!("{name}: {error}"))?;
+            match detection.format {
+                Some(FileFormat::Pdf) => SourceKind::Pdf,
+                Some(format) if PDF_IMAGE_FORMATS.contains(&format) => SourceKind::Image,
+                _ => {
+                    return Err(format!(
+                        "{name} is not a recognized PDF, supported image, or HTML, Markdown, or TXT document."
+                    ));
+                }
             }
         };
         if kind.get_or_insert(found) != &found {
-            return Err("Choose PDFs or images in separate selections.".to_owned());
+            return Err("Choose one file type per selection.".to_owned());
         }
         names.push(SourceFile {
             kind: found,
             name: name.into_owned(),
             bytes: metadata.len(),
         });
+    }
+    if kind == Some(SourceKind::Document) && paths.len() != 1 {
+        return Err("Choose one HTML, Markdown, or TXT document.".into());
     }
     if kind == Some(SourceKind::Image) && paths.len() > MAX_IMAGES_PER_PDF {
         return Err(format!(
@@ -456,22 +539,53 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
         let selection = {
             let selected = jobs.selection.lock().map_err(lock_error)?;
-            let expected = if matches!(action, PdfAction::Images { .. }) {
-                SourceKind::Image
-            } else {
-                SourceKind::Pdf
+            let (expected, hint) = match action {
+                PdfAction::Images { .. } => (SourceKind::Image, "Choose images for this tool."),
+                PdfAction::Document { .. } => (
+                    SourceKind::Document,
+                    "Choose one HTML, Markdown, or TXT document.",
+                ),
+                _ => (SourceKind::Pdf, "Choose PDFs for this tool."),
             };
             if selected.kind.is_some_and(|kind| kind != expected) {
-                return Err(if expected == SourceKind::Image {
-                    "Choose images for this tool."
-                } else {
-                    "Choose PDFs for this tool."
-                }
-                .to_owned());
+                return Err(hint.into());
             }
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::Document { paper } => {
+                if selection.len() != 1 {
+                    return Err("Choose one HTML, Markdown, or TXT document.".into());
+                }
+                let browser = find_document_browser()?;
+                let bundle = app
+                    .asset_resolver()
+                    .get("document-renderer/mermaid.min.js".into())
+                    .map(|asset| asset.bytes);
+                #[cfg(debug_assertions)]
+                let bundle = bundle.or_else(|| {
+                    fs::read(
+                        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                            .join("../frontend/public/document-renderer/mermaid.min.js"),
+                    )
+                    .ok()
+                });
+                let mermaid = bundle.and_then(|bytes| String::from_utf8(bytes).ok());
+                let paper = match paper {
+                    PaperRequest::A4 => DocumentPaper::A4,
+                    PaperRequest::Letter => DocumentPaper::Letter,
+                };
+                (
+                    "pdf.html-markdown-txt",
+                    selection,
+                    Operation::Document {
+                        paper,
+                        browser,
+                        mermaid,
+                    },
+                    "document.pdf",
+                )
+            }
             PdfAction::Images {
                 order,
                 width_points,
@@ -808,6 +922,22 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         };
         let cancelled = || started.cancellation.is_requested();
         let result = match operation {
+            Operation::Document {
+                paper,
+                browser,
+                mermaid,
+            } => engine
+                .document_to_pdf(
+                    &started.request.inputs[0],
+                    paper,
+                    DocumentRenderer {
+                        executable: &browser,
+                        mermaid: mermaid.as_deref(),
+                    },
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
             Operation::Images(options) => engine
                 .images_to_pdf(
                     &started.request.inputs,

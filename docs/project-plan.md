@@ -27,6 +27,10 @@ See [architecture](architecture.md), [environment report](environment-report.md)
 
 The owner prioritized the working desktop interface after BYCR-25. BYCR-26 introduces a PDF Studio with a browsable tool library, selection-aware navigation, and a dedicated editor for each implemented operation. BYCR-27 through BYCR-32 add keyboard tool search, local favorites, native PDF drops, measured results with a saved-file handoff, a zoomable page reader, and device-local appearance preferences. Use the real desktop workflows and native integration tests when extending the studio. This sequence preserves the frozen processing-tool catalog.
 
+## Document conversion
+
+The owner prioritized HTML, Markdown, and TXT export with readable wide tables and intact charts. BYCR-39 uses an installed Chromium browser for local print layout, sanitized UTF-8 input, and a bundled Mermaid renderer for Markdown. It adjusts page width or orientation where needed, repeats table headers, and keeps charts together. QPDF validates the output before publication. Script-driven HTML charts require a static SVG or image, and remote assets are blocked.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

@@ -16,6 +16,7 @@ fn main() {
             app_version,
             pdf_jobs::pick_pdfs,
             pdf_jobs::pick_images,
+            pdf_jobs::pick_document,
             pdf_jobs::take_pdf_drop,
             pdf_jobs::clear_pdf_selection,
             pdf_jobs::select_saved_pdf,

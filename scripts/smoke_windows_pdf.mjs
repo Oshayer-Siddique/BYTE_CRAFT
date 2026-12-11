@@ -507,6 +507,20 @@ try {
   await poll(() => evaluate('Boolean(document.querySelector(".reader-area canvas:not([hidden])"))'), "The generated PDF did not render in the reader.");
   await key("Escape", "Escape", 27);
 
+  await click("Clear");
+  await openTool("HTML, Markdown & Text to PDF");
+  const markdown = join(directory, "document.md");
+  const markdownSource = "# Document export\n\n```mermaid\nflowchart LR\n  Draft --> Export\n```\n";
+  await writeFile(markdown, markdownSource);
+  await click("Choose document");
+  await nativeDialog(app.pid, markdown);
+  const documentPdf = join(directory, "document.pdf");
+  await save("Export PDF", documentPdf, 1);
+  await click("Use saved PDF");
+  await click("Preview PDF");
+  await poll(() => evaluate('Boolean(document.querySelector(".reader-area canvas:not([hidden])"))'), "The exported document did not render in the reader.");
+  assert.equal(await readFile(markdown, "utf8"), markdownSource);
+
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readFile(second), secondOriginal);
   console.log(`Desktop native dialogs, PDF jobs and thumbnail drag-and-drop passed (${original.length} → ${output.length} bytes).`);

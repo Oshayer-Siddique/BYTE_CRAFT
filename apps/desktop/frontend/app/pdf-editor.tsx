@@ -21,6 +21,7 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
 export type PdfAction =
+  | { kind: "document"; paper: "a4" | "letter" }
   | { kind: "images"; order: number[]; width_points: number; height_points: number; margin_points: number; fill: boolean }
   | { kind: "merge"; order: number[] }
   | { kind: "extract"; ranges: string }
@@ -106,6 +107,10 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
       } else if (isInteger(jpegQuality, 1, 100)) {
         action = { kind: "compress", mode: { kind: "custom", jpeg_quality: Number(jpegQuality) } };
       }
+      break;
+    case "document":
+      submit = "Export PDF";
+      action = { kind: "document", paper: paper === "Letter" ? "letter" : "a4" };
       break;
     case "images": {
       submit = "Create PDF";
@@ -240,11 +245,13 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           </>}
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
+        {id === "document" && <label>Base page size<select value={paper} onChange={(e) => setPaper(e.target.value as PaperSize)}><option value="A4">A4</option><option value="Letter">US Letter</option></select></label>}
         {id === "images" && <>
           <label>Margin (pt)<input type="number" min="0" step="any" value={imageMargin} onChange={(e) => setImageMargin(e.target.value)} required /></label>
           <label>Placement<select value={fillImage ? "fill" : "fit"} onChange={(e) => setFillImage(e.target.value === "fill")}><option value="fit">Fit whole image</option><option value="fill">Fill page area</option></select></label>
         </>}
       </fieldset>
+      {id === "document" && <p className="crop-help">Wide tables and charts get more page space automatically. Long tables repeat their headers across pages. Markdown supports Mermaid diagrams. Export uses a local Chromium, Chrome, or Edge installation.</p>}
       {id === "images" && <p className="crop-help">One page per file, in the order shown above. Fill can crop image edges. For TIFF files and animated images, only the first frame is used.</p>}
       {id === "target" && <p className="crop-help">ByteCraft tries lossless compression first. If it misses the target, the results show the smallest file found under your settings.</p>}
       {id === "compress" && <p className="crop-help">{compressMode === "lossless"

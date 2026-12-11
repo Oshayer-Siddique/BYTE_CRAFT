@@ -64,3 +64,9 @@ In **Target-Size PDF Compression**, enter a size in KB or MB. ByteCraft tries lo
 In **Images to PDF** under **Convert**, choose or drop JPEG, PNG, WebP, BMP, or TIFF images. Reorder them with the arrows in the source list. Choose paper size, orientation, and a uniform margin. **Fit whole image** shows the entire image. **Fill page area** centers and crops it to the available area. Each input contributes one page. TIFF and animated inputs use their first frame. Compatible JPEG files retain their encoded bytes. Other decoded images use lossless PDF streams and preserve supported transparency and sample depth.
 
 A job accepts up to 128 images, with limits of 64 MiB per image, 16 megapixels and 16,384 pixels per edge, 512 MiB of input in total, and 1 GiB of output.
+
+## Export HTML, Markdown, or text to PDF
+
+Open **Convert → HTML, Markdown & Text to PDF**, choose one UTF-8 document, select A4 or US Letter, and click **Export PDF**. Wide tables and charts can use landscape or larger pages within the same PDF. Long tables continue vertically with repeated header rows. Markdown supports fenced Mermaid diagrams, and HTML supports static SVG and images. Export runs locally with QPDF and an installed Chromium, Chrome, or Edge browser. Set `BYTECRAFT_CHROMIUM` to the absolute executable path for a custom browser installation.
+
+Place linked images beside the source document or in one of its subfolders. Remote assets and browser scripts in the source are blocked. Export script-driven charts as SVG or PNG first. If a table or chart still exceeds the maximum page area after layout, ByteCraft reports an error before saving the PDF.

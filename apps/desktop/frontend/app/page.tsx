@@ -97,7 +97,7 @@ export default function Home() {
     });
   }
 
-  async function selectFiles(source: "pick_images" | "pick_pdfs" | "take_pdf_drop" | "clear_pdf_selection" | "select_saved_pdf") {
+  async function selectFiles(source: "pick_images" | "pick_document" | "pick_pdfs" | "take_pdf_drop" | "clear_pdf_selection" | "select_saved_pdf") {
     if (interaction.current) return;
     interaction.current = true;
     setActivity("selecting");
@@ -115,7 +115,7 @@ export default function Home() {
         setResult(null);
         if (source === "select_saved_pdf") navigate(null, null);
         else if (selection.length && tool && !acceptsFiles(tool.id, selection.length, selection[0].kind)
-          && (tool.id === "images" || selection[0].kind === "image")) navigate(null, null);
+          && (tool.group === "Convert" || selection[0].kind !== "pdf")) navigate(null, null);
         else if (!tool) setGroup(null);
       }
     } catch (error) {
@@ -172,13 +172,17 @@ export default function Home() {
     : result?.kind === "no_savings" ? result.target_bytes !== null && result.input_bytes <= result.target_bytes ? "The original already meets the target size." : "Compression could not produce a smaller copy."
     : result?.kind === "split" ? `Saved ${result.parts} PDF ${result.parts === 1 ? "file" : "files"}.`
     : result?.kind === "saved" ? `Saved ${result.pages} ${result.pages === 1 ? "page" : "pages"}.` : "";
-  const chooseImages = tool ? tool.id === "images" : sourceKind === "image";
-  const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles(chooseImages ? "pick_images" : "pick_pdfs")}><Icon name="folder" size={17} />{files.length ? "Change files" : chooseImages ? "Choose images" : "Choose PDFs"}</button>;
+  const picker = (tool ? tool.id === "images" : sourceKind === "image")
+    ? { command: "pick_images", label: "Choose images", drop: "Drop your images here" } as const
+    : (tool ? tool.id === "document" : sourceKind === "document")
+      ? { command: "pick_document", label: "Choose document", drop: "Drop your document here" } as const
+      : { command: "pick_pdfs", label: "Choose PDFs", drop: "Drop your PDFs here" } as const;
+  const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles(picker.command)}><Icon name="folder" size={17} />{files.length ? sourceKind === "document" ? "Change document" : "Change files" : picker.label}</button>;
   const intake = !files.length ? <section className="intake" aria-label="Open files">
-    <div className="intake-copy"><h2>{chooseImages ? "Drop your images here" : "Drop your PDFs here"}</h2><p>{tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
+    <div className="intake-copy"><h2>{picker.drop}</h2><p>{tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
       {select}{!desktop && <small>File access requires the desktop app.</small>}
     </div><PaperStack />
-  </section> : <section className="source-panel" aria-label={sourceKind === "image" ? "Selected images" : "Selected PDFs"}>
+  </section> : <section className="source-panel" aria-label={sourceKind === "image" ? "Selected images" : sourceKind === "document" ? "Selected document" : "Selected PDFs"}>
     <div className="section-line"><h2>Source {files.length === 1 ? "file" : "files"} <span className="count">{files.length}</span></h2><div className="source-controls">{files.length === 1 && sourceKind === "pdf" && <button className="secondary" disabled={busy} onClick={() => setReader(true)}><Icon name="file" size={15} />Preview PDF</button>}<button className="clear-files" disabled={busy} onClick={() => selectFiles("clear_pdf_selection")}>Clear</button>{select}</div></div>
     <ol className="source-list">{order.map((file, position) => <li key={file}><Icon name="file" size={19} /><span className="filename" title={files[file].name}>{files[file].name}</span><span className="source-size">{formatBytes(files[file].bytes)}</span>
       {order.length > 1 && <div className="file-actions">
@@ -188,7 +192,7 @@ export default function Home() {
   </section>;
 
   return <div className="studio-shell">
-    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop to open PDFs or images</strong>{files.length > 0 && <span>Replace the current selection</span>}</div></div>}
+    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop to open PDFs, images, or documents</strong>{files.length > 0 && <span>Replace the current selection</span>}</div></div>}
     {reader && files.length === 1 && <PdfReader name={files[0].name} preview={preview} onClose={() => setReader(false)} />}
     <a className="skip-link" href="#content">Skip to workspace</a>
     <aside className={`rail ${menu ? "expanded" : ""}`}>

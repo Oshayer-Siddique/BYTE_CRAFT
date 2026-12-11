@@ -66,6 +66,8 @@ def main():
         pixels = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 12, 8)
         pixels.fill(0x4255BFFF)
         pixels.savev(str(image), "png", [], [])
+        document = Path(directory) / "studio-document.txt"
+        document.write_text("BMarkup can begin with the letters BM.", encoding="utf-8")
         paths = [fixture]
         source = Gtk.Window(title="ByteCraft drag source")
         source.set_default_size(170, 85)
@@ -133,7 +135,13 @@ def main():
             tools = document_text()
             assert any("Images to PDF" in text for text in tools), "The image conversion tool was not offered."
             assert not any("Merge PDFs" in text for text in tools), "A PDF-only tool was offered for images."
-            print("Linux PDF and image drops and atomic rejection of mixed inputs passed.")
+            paths[:] = [document]
+            drop()
+            wait_for(lambda: document.name in document_text(), "The dropped text document was not selected.")
+            tools = document_text()
+            assert any("HTML, Markdown & Text to PDF" in text for text in tools), "The document conversion tool was not offered."
+            assert not any("Images to PDF" in text for text in tools), "The image tool was offered for text."
+            print("Linux PDF, image, and document drops and atomic rejection of mixed inputs passed.")
         finally:
             app.terminate()
             app.wait(timeout=10)

@@ -19,3 +19,11 @@ await Promise.all([
     "LICENSE_JBIG2", "LICENSE_OPENJPEG", "LICENSE_PDFJS_JBIG2", "LICENSE_PDFJS_OPENJPEG",
   ].map((name) => cp(join(source, "wasm", name), join(target, "wasm", name))),
 ]);
+
+const mermaidSource = dirname(require.resolve("mermaid/package.json"));
+const mermaidTarget = fileURLToPath(new URL("../frontend/public/document-renderer/", import.meta.url));
+await mkdir(mermaidTarget, { recursive: true });
+await Promise.all([
+  cp(join(mermaidSource, "dist", "mermaid.min.js"), join(mermaidTarget, "mermaid.min.js")),
+  cp(join(mermaidSource, "LICENSE"), join(mermaidTarget, "LICENSE")),
+]);

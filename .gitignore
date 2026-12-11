@@ -9,3 +9,4 @@ next-env.d.ts
 /scripts/__pycache__/
 
 /apps/desktop/frontend/public/pdf-preview/
+/apps/desktop/frontend/public/document-renderer/
