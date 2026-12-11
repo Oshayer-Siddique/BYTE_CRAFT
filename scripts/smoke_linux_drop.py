@@ -71,6 +71,14 @@ def main():
         box.add(label)
         box.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, [], Gdk.DragAction.COPY)
         box.drag_source_add_uri_targets()
+        dragging = False
+
+        def set_dragging(_widget, _context, active):
+            nonlocal dragging
+            dragging = active
+
+        box.connect("drag-begin", set_dragging, True)
+        box.connect("drag-end", set_dragging, False)
         box.connect("drag-data-get", lambda widget, ctx, data, info, stamp:
                     data.set_uris([path.as_uri() for path in paths]))
         source.add(box)
@@ -93,16 +101,19 @@ def main():
                 xdo("mousemove", "--window", handle, 80, 40)
                 xdo("mousedown", 1)
                 try:
-                    for x, y in [(1090, 110), (1050, 117), (990, 125), (850, 165), (650, 215)]:
+                    xdo("mousemove", "--window", handle, 105, 40)
+                    wait_for(lambda: dragging, "The source did not begin the GTK drag.")
+                    for x, y in [(1050, 117), (990, 125), (850, 165), (650, 215)]:
                         xdo("mousemove", x, y)
                         until = time.monotonic() + 0.12
                         while time.monotonic() < until:
                             Gtk.main_iteration_do(False)
                             time.sleep(0.01)
-                    wait_for(lambda: "Drop to open PDFs" in document_text(),
+                    wait_for(lambda: any("Drop to open PDFs" in text for text in document_text()),
                              "PDF Studio did not acknowledge the external drag.")
                 finally:
                     xdo("mouseup", 1)
+                wait_for(lambda: not dragging, "The source did not finish the GTK drag.")
 
             drop()
             wait_for(lambda: fixture.name in document_text(), "The dropped PDF was not selected.")
