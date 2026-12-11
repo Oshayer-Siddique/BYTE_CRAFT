@@ -28,7 +28,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev qpdf xvfb xauth xdotool python3-gi python3-pyatspi at-spi2-core
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev qpdf poppler-utils xvfb xauth xdotool python3-gi python3-pyatspi at-spi2-core
       - name: Install QPDF on Windows for integration tests
         if: runner.os == 'Windows'
         shell: pwsh
@@ -46,6 +46,21 @@ jobs:
           & $qpdf.FullName --version
           if ($LASTEXITCODE -ne 0) { throw 'QPDF version check failed.' }
           "BYTECRAFT_QPDF=$($qpdf.FullName)" >> $env:GITHUB_ENV
+      - name: Install Poppler on Windows for PDF export tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'poppler-26.09.0.zip'
+          Invoke-WebRequest -Uri 'https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip' -OutFile $archive
+          $expected = '7A6F256A0DDF7536182246A5733331BF4677CBCC34F4663774947AD34556C8D0'
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $expected) {
+            throw 'Poppler archive checksum mismatch.'
+          }
+          $directory = Join-Path $env:RUNNER_TEMP 'bytecraft-poppler'
+          Expand-Archive -LiteralPath $archive -DestinationPath $directory
+          $renderer = Get-ChildItem -Path $directory -Filter pdftocairo.exe -Recurse -File | Select-Object -First 1
+          if (-not $renderer) { throw 'Poppler utilities not found.' }
+          "BYTECRAFT_POPPLER=$($renderer.DirectoryName)" >> $env:GITHUB_ENV
       - name: Install Rust toolchain
         run: rustup show
       - name: Install frontend dependencies
@@ -81,7 +96,7 @@ jobs:
           "BYTECRAFT_DOCUMENT_TEST_OUTPUT=$env:RUNNER_TEMP/document-export" >> $env:GITHUB_ENV
       - name: Verify PDF operations against QPDF on Linux
         if: runner.os == 'Linux'
-        run: BYTECRAFT_QPDF="$(command -v qpdf)" cargo test --locked -p bytecraft-core -- --ignored
+        run: BYTECRAFT_QPDF="$(command -v qpdf)" BYTECRAFT_POPPLER=/usr/bin cargo test --locked -p bytecraft-core -- --ignored
       - name: Verify PDF operations against QPDF on Windows
         if: runner.os == 'Windows'
         run: cargo test --locked -p bytecraft-core -- --ignored

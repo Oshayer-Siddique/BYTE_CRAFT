@@ -6,7 +6,8 @@ use bytecraft_core::{
         BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
         CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImageOverlay, ImagePageOptions,
         MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES, OptimizeOptions, OverlayFont, OverlayPosition,
-        PagePlacement, PdfError, PdfResult, Qpdf, SplitMode, TextOverlay, is_document_path,
+        PagePlacement, PdfError, PdfResult, Qpdf, RasterExport, RasterFormat, SplitMode,
+        TextOverlay, is_document_path,
     },
     tools,
 };
@@ -139,6 +140,11 @@ impl From<FontRequest> for OverlayFont {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    RasterJpeg {
+        ranges: Option<String>,
+        dpi: u16,
+        quality: u8,
+    },
     AddImage {
         position: PlacementRequest,
         base64: String,
@@ -229,6 +235,12 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    Raster {
+        ranges: Option<Vec<RangeInclusive<u32>>>,
+        dpi: u16,
+        format: RasterFormat,
+        renderer: PathBuf,
+    },
     AddImage {
         position: OverlayPosition,
         bytes: Vec<u8>,
@@ -288,6 +300,11 @@ pub enum ResultSummary {
     NoSavings {
         input_bytes: u64,
         target_bytes: Option<u64>,
+    },
+    Files {
+        path: String,
+        files: usize,
+        output_bytes: u64,
     },
     Split {
         path: String,
@@ -371,6 +388,29 @@ pub async fn pick_document(app: AppHandle) -> Result<Option<Vec<SourceFile>>, St
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn poppler_program(name: &str) -> Result<PathBuf, String> {
+    let filename = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    if let Some(directory) = std::env::var_os("BYTECRAFT_POPPLER").map(PathBuf::from) {
+        let executable = directory.join(&filename);
+        if directory.is_absolute() && executable.is_file() {
+            return Ok(executable);
+        }
+        return Err(format!(
+            "Set BYTECRAFT_POPPLER to the absolute folder containing {filename}."
+        ));
+    }
+    #[cfg(not(windows))]
+    for folder in ["/usr/bin", "/usr/local/bin"] {
+        let path = PathBuf::from(folder).join(&filename);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    Err(format!(
+        "Install Poppler utilities and set BYTECRAFT_POPPLER to the folder containing {filename}."
+    ))
 }
 
 fn find_document_browser() -> Result<PathBuf, String> {
@@ -617,6 +657,27 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::RasterJpeg {
+                ranges,
+                dpi,
+                quality,
+            } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to export its pages.".into());
+                }
+                (
+                    "pdf.jpg",
+                    selection,
+                    Operation::Raster {
+                        ranges: ranges.as_deref().map(parse_ranges).transpose()?,
+                        dpi,
+                        format: RasterFormat::Jpeg { quality },
+                        renderer: poppler_program("pdftocairo")?,
+                    },
+                    "-jpg",
+                )
+            }
+
             PdfAction::AddImage {
                 position,
                 base64,
@@ -974,15 +1035,21 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         let engine = Qpdf::new(&executable, Duration::from_secs(120))
             .map_err(|error| format!("Could not open QPDF: {error}"))?;
         let dialog = app.dialog().file();
-        let output = if matches!(
-            operation,
-            Operation::SplitEvery(_) | Operation::SplitRanges(_)
-        ) {
+        let folder_output = match operation {
+            Operation::SplitEvery(_) | Operation::SplitRanges(_) => {
+                Some(("-split", "Choose a folder for the split PDFs"))
+            }
+            Operation::Raster { .. } => {
+                Some((output_name, "Choose a folder for the exported images"))
+            }
+            _ => None,
+        };
+        let output = if let Some((suffix, title)) = folder_output {
             let [input] = inputs.as_slice() else {
-                return Err("Select one PDF to split.".to_owned());
+                return Err("Select one source PDF.".to_owned());
             };
             let Some(parent) = dialog
-                .set_title("Choose a folder for the split PDFs")
+                .set_title(title)
                 .set_directory(input.parent().unwrap_or(input))
                 .blocking_pick_folder()
             else {
@@ -992,7 +1059,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 .file_stem()
                 .unwrap_or(input.as_os_str())
                 .to_os_string();
-            folder.push("-split");
+            folder.push(suffix);
             parent
                 .into_path()
                 .map_err(|error| error.to_string())?
@@ -1038,6 +1105,29 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         };
         let cancelled = || started.cancellation.is_requested();
         let result = match operation {
+            Operation::Raster {
+                ranges,
+                dpi,
+                format,
+                renderer,
+            } => engine
+                .render_pages(
+                    &started.request.inputs[0],
+                    RasterExport {
+                        ranges: ranges.as_deref(),
+                        dpi,
+                        format,
+                    },
+                    &renderer,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|result| ResultSummary::Files {
+                    path: result.directory.to_string_lossy().into_owned(),
+                    files: result.files,
+                    output_bytes: result.output_bytes,
+                }),
+
             Operation::AddImage {
                 position,
                 bytes,

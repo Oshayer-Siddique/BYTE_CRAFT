@@ -189,14 +189,18 @@ fn io_error(error: serde_json::Error) -> PdfError {
     std::io::Error::other(error).into()
 }
 
-struct PageObjects {
+pub(super) struct PageObjects {
     header: Value,
     objects: Map<String, Value>,
     pages: Vec<String>,
 }
 
 impl PageObjects {
-    fn read(operation: &super::Operation<'_>, path: &Path, pages: u32) -> Result<Self, PdfError> {
+    pub(super) fn read(
+        operation: &super::Operation<'_>,
+        path: &Path,
+        pages: u32,
+    ) -> Result<Self, PdfError> {
         let (status, bytes) = operation.run_with_limit(
             [
                 OsStr::new("--json=2"),
@@ -297,6 +301,19 @@ impl PageObjects {
             return Ok(intersection(media, crop).unwrap_or(media));
         }
         Ok(media)
+    }
+
+    pub(super) fn visible_dimensions(&self, number: u32) -> Result<(f64, f64), PdfError> {
+        let page = &self.pages[(number - 1) as usize];
+        let [x0, y0, x1, y1] = self.visible_box(page)?;
+        let unit = self.user_unit(page)?;
+        let width = (x1 - x0) * unit;
+        let height = (y1 - y0) * unit;
+        Ok(if matches!(self.rotation(page)?, 90 | 270) {
+            (height, width)
+        } else {
+            (width, height)
+        })
     }
 
     fn rotation(&self, page: &str) -> Result<i64, PdfError> {

@@ -22,6 +22,7 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
 export type PdfAction =
+  | { kind: "raster_jpeg"; ranges: string | null; dpi: number; quality: number }
   | { kind: "add_image"; position: Position; base64: string; width_fraction: number }
   | { kind: "add_text"; position: Position; text: string; font: PlacementFont; size_points: number; color: [number, number, number] }
   | { kind: "document"; paper: "a4" | "letter" }
@@ -54,6 +55,8 @@ type Props = {
 };
 
 export default function PdfEditor({ id, order, busy, run, preview, showThumbnails, setShowThumbnails }: Props) {
+  const [dpi, setDpi] = useState("150");
+  const [exportQuality, setExportQuality] = useState("90");
   const [ranges, setRanges] = useState("");
   const [mode, setMode] = useState<"default" | "range">("default");
   const [after, setAfter] = useState("0");
@@ -109,6 +112,12 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
         action = { kind: "compress", mode: { kind: compressMode } };
       } else if (isInteger(jpegQuality, 1, 100)) {
         action = { kind: "compress", mode: { kind: "custom", jpeg_quality: Number(jpegQuality) } };
+      }
+      break;
+    case "pdf-jpg":
+      submit = "Export JPG pages";
+      if (isInteger(dpi, 36, 600) && isInteger(exportQuality, 1, 100) && (!text || validRange)) {
+        action = { kind: "raster_jpeg", ranges: text || null, dpi: Number(dpi), quality: Number(exportQuality) };
       }
       break;
     case "document":
@@ -247,6 +256,11 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
             <label>Height (pt)<input type="number" min="3" max="14400" step="any" value={height} onChange={(e) => setHeight(e.target.value)} required /></label>
           </>}
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
+        </>}
+        {id === "pdf-jpg" && <>
+          <label>Pages<input value={ranges} onChange={(event) => setRanges(event.target.value)} placeholder="1, 3-5" /><small>Leave blank to export every page.</small></label>
+          <label>Resolution (DPI)<input type="number" min="36" max="600" value={dpi} onChange={(event) => setDpi(event.target.value)} required /></label>
+          <label>JPEG quality<input type="number" min="1" max="100" value={exportQuality} onChange={(event) => setExportQuality(event.target.value)} required /></label>
         </>}
         {id === "document" && <label>Base page size<select value={paper} onChange={(e) => setPaper(e.target.value as PaperSize)}><option value="A4">A4</option><option value="Letter">US Letter</option></select></label>}
         {id === "images" && <>

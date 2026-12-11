@@ -4,6 +4,7 @@ import { Icon } from "./studio-icon";
 export type SourceFile = { kind: "pdf" | "image" | "document"; name: string; bytes: number };
 export type PdfResult =
   | { kind: "saved"; path: string; pages: number; output_bytes: number; compressed_from: number | null; jpeg_quality: number | null; target_bytes: number | null }
+  | { kind: "files"; path: string; files: number; output_bytes: number }
   | { kind: "split"; path: string; parts: number; output_bytes: number }
   | { kind: "no_savings"; input_bytes: number; target_bytes: number | null };
 
@@ -25,7 +26,7 @@ export default function ResultPanel({ result, selectedBytes, busy, onUse }: { re
   useEffect(() => { panel.current?.scrollIntoView({ block: "nearest" }); }, [result]);
   const compressed = result.kind === "saved" && result.compressed_from !== null;
   const inputBytes = result.kind === "no_savings" ? result.input_bytes : result.kind === "saved" ? result.compressed_from ?? selectedBytes : selectedBytes;
-  const target = result.kind === "split" ? null : result.target_bytes;
+  const target = result.kind === "saved" || result.kind === "no_savings" ? result.target_bytes : null;
   const achieved = result.kind === "saved" ? result.output_bytes : inputBytes;
   const savings = compressed ? inputBytes - result.output_bytes : 0;
   const percentage = savings > 0 ? (savings / inputBytes) * 100 : 0;
@@ -33,11 +34,11 @@ export default function ResultPanel({ result, selectedBytes, busy, onUse }: { re
 
   return <section ref={panel} className="result-panel" aria-label="Processing result">
     <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span>
-      <h2>{result.kind === "no_savings" ? "Original retained" : compressed ? "Compression complete" : result.kind === "split" ? "Split files saved" : "PDF saved"}</h2>
+      <h2>{result.kind === "no_savings" ? "Original retained" : compressed ? "Compression complete" : result.kind === "split" ? "Split files saved" : result.kind === "files" ? "Files saved" : "PDF saved"}</h2>
     </div>
     <dl className="result-measures">
       <Measurement label={compressed || result.kind === "no_savings" ? "Original size" : "Input at selection"} bytes={inputBytes} />
-      {result.kind !== "no_savings" && <Measurement label={result.kind === "split" ? "Combined output" : "Output size"} bytes={result.output_bytes} />}
+      {result.kind !== "no_savings" && <Measurement label={result.kind === "split" || result.kind === "files" ? "Combined output" : "Output size"} bytes={result.output_bytes} />}
       {target !== null && <Measurement label="Target size" bytes={target} />}
       {compressed && <div className="savings"><dt>Space saved</dt><dd title={`${savings.toLocaleString()} bytes`}>{percentLabel}% <small>({formatBytes(savings)})</small></dd></div>}
     </dl>
@@ -47,7 +48,7 @@ export default function ResultPanel({ result, selectedBytes, busy, onUse }: { re
     {result.kind === "saved" && compressed && <p className="crop-help">{result.jpeg_quality === null
       ? "Lossless compression"
       : `JPEG quality ${result.jpeg_quality} for eligible images`}</p>}
-    {result.kind !== "no_savings" && <div className="result-destination"><span>{result.kind === "split" ? "Output folder" : "Saved file"}</span><p>{result.path}</p></div>}
+    {result.kind !== "no_savings" && <div className="result-destination"><span>{result.kind === "split" || result.kind === "files" ? "Output folder" : "Saved file"}</span><p>{result.path}</p></div>}
     {result.kind === "saved" && <button className="secondary" disabled={busy} onClick={onUse}>Use saved PDF<Icon name="arrow" size={15} /></button>}
   </section>;
 }

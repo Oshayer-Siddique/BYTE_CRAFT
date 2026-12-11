@@ -4,6 +4,7 @@ mod geometry;
 mod images;
 mod optimize;
 mod overlay;
+mod raster;
 
 pub use compression::{CompressionMode, CompressionResult, CompressionTarget};
 pub use document::{DocumentPaper, DocumentRenderer, is_document_path};
@@ -13,6 +14,7 @@ pub use optimize::OptimizeOptions;
 pub use overlay::{
     ImageOverlay, MAX_OVERLAY_IMAGE_BYTES, OverlayFont, OverlayPosition, TextOverlay,
 };
+pub use raster::{ExportedFiles, RasterExport, RasterFormat};
 
 use crate::output::{StagedDirectory, StagedOutput};
 use std::ffi::{OsStr, OsString};
@@ -33,11 +35,20 @@ const DOCUMENT_INSPECTION_LIMIT: u64 = 8 * 1024 * 1024;
 pub enum PdfError {
     Io(io::Error),
     InvalidInput(&'static str),
-    Encrypted { input: usize },
+    Encrypted {
+        input: usize,
+    },
     SignedDocument,
     InspectionLimit,
-    InputFailed { input: usize, source: Box<Self> },
+    InputFailed {
+        input: usize,
+        source: Box<Self>,
+    },
     EngineFailed(ExitStatus),
+    ExternalFailed {
+        engine: &'static str,
+        status: ExitStatus,
+    },
     InvalidOutput(&'static str),
     Cancelled,
     Timeout,
@@ -61,6 +72,7 @@ impl fmt::Display for PdfError {
             Self::InspectionLimit => f.write_str("PDF metadata exceeds the inspection limit"),
             Self::InputFailed { input, source } => write!(f, "input {input}: {source}"),
             Self::EngineFailed(status) => write!(f, "QPDF exited with {status}"),
+            Self::ExternalFailed { engine, status } => write!(f, "{engine} exited with {status}"),
             Self::Cancelled => f.write_str("PDF operation cancelled"),
             Self::Timeout => f.write_str("PDF operation timed out"),
         }
@@ -654,9 +666,24 @@ impl Operation<'_> {
         input: &Path,
         staging_path: &Path,
     ) -> Result<(tempfile::TempPath, u64), PdfError> {
+        self.snapshot_with_limit(input, staging_path, u64::MAX)
+    }
+
+    fn snapshot_with_limit(
+        &self,
+        input: &Path,
+        staging_path: &Path,
+        limit: u64,
+    ) -> Result<(tempfile::TempPath, u64), PdfError> {
         let input = input.canonicalize()?;
-        if !fs::metadata(&input)?.is_file() {
+        let metadata = fs::metadata(&input)?;
+        if !metadata.is_file() {
             return Err(PdfError::InvalidInput("input must be a regular file"));
+        }
+        if metadata.len() > limit {
+            return Err(PdfError::InvalidInput(
+                "The input exceeds the conversion size limit",
+            ));
         }
         let directory = staging_path
             .parent()
@@ -671,8 +698,13 @@ impl Operation<'_> {
             if read == 0 {
                 break;
             }
-            snapshot.write_all(&chunk[..read])?;
             size += read as u64;
+            if size > limit {
+                return Err(PdfError::InvalidInput(
+                    "The input exceeds the conversion size limit",
+                ));
+            }
+            snapshot.write_all(&chunk[..read])?;
         }
         Ok((snapshot.into_temp_path(), size))
     }
@@ -767,11 +799,18 @@ impl Operation<'_> {
         args: impl IntoIterator<Item = &'a OsStr>,
         limit: u64,
     ) -> Result<(ExitStatus, Vec<u8>), PdfError> {
-        self.check_active()?;
         let mut command = Command::new(&self.qpdf.executable);
+        command.args(args).env("QPDF_ZOPFLI", "disabled");
+        self.run_command(&mut command, limit)
+    }
+
+    fn run_command(
+        &self,
+        command: &mut Command,
+        limit: u64,
+    ) -> Result<(ExitStatus, Vec<u8>), PdfError> {
+        self.check_active()?;
         command
-            .args(args)
-            .env("QPDF_ZOPFLI", "disabled")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -785,7 +824,7 @@ impl Operation<'_> {
         let stdout = child
             .stdout
             .take()
-            .expect("QPDF was spawned with a stdout pipe");
+            .expect("the converter was spawned with a stdout pipe");
         let capture = match thread::Builder::new().spawn(move || limited_capture(stdout, limit)) {
             Ok(capture) => capture,
             Err(error) => {
@@ -795,7 +834,7 @@ impl Operation<'_> {
             }
         };
 
-        // QPDF performs these operations in-process. The capture thread drains
+        // The capture thread drains
         // the pipe while the owner polls cancellation and reaps the child.
         let status = loop {
             match child.try_wait() {
@@ -815,7 +854,7 @@ impl Operation<'_> {
         }
         let stdout = capture
             .join()
-            .map_err(|_| io::Error::other("QPDF output reader failed"))?;
+            .map_err(|_| io::Error::other("converter output reader failed"))?;
         Ok((status?, stdout?))
     }
 }
