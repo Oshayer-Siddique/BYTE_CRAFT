@@ -244,6 +244,13 @@ try {
   await poll(() => evaluate('document.querySelector(".result-heading h2")?.textContent === "Original retained"'), "Compression did not report a no-savings result.");
   await assert.rejects(readFile(redundant), { code: "ENOENT" });
 
+  await switchTool("Optimize PDF");
+  await evaluate('document.querySelectorAll(".option-list input").forEach(box => box.click())');
+  const optimized = join(directory, "optimized.pdf");
+  await save("Save optimized PDF", optimized, 1);
+  const linearization = await execute(qpdf, ["--check-linearization", optimized]);
+  assert.match(linearization.stdout, /no linearization errors/);
+
   await switchTool("Extract pages");
   await evaluate('document.querySelector(".editor-fields input").focus()');
   await command("Input.insertText", { text: "1" });

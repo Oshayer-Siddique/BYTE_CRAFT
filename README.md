@@ -56,3 +56,5 @@ In **Blank pages**, choose the reference page, before or after, and the number o
 In **Crop PDF**, draw a rectangle on the page preview or enter margins in points. Apply the same margins to all pages or to specified ranges. Cropping hides content outside the visible page area. The hidden content remains in the saved PDF.
 
 In **Resize PDF Pages**, choose A3, A4, A5, Letter, Legal, or custom dimensions in points. Apply them to all pages or a range. ByteCraft centers the new page on the old visible area and keeps the original content scale. A smaller page can hide content. A larger page can reveal previously cropped content.
+
+In **Optimize PDF**, rewrite the PDF structure without changing image quality. **Fast Web View** enables progressive loading in compatible viewers and can increase file size. **Remove document metadata** clears the document information dictionary and the catalog-level XMP metadata. ByteCraft saves a verified copy and preserves the original.

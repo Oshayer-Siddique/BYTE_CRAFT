@@ -288,3 +288,8 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 .crop-paper:not(:has(canvas:not([hidden]))) .crop-surface { display: none; }
 .crop-surface { position: absolute; inset: 0; touch-action: none; cursor: crosshair; }
 .crop-rectangle { position: absolute; border: 1px dashed white; outline: 1px solid #263e76; box-shadow: 0 0 0 1000px rgb(15 23 42 / 45%); pointer-events: none; }
+
+.option-list { width: 100%; display: grid; gap: .65rem; }
+.editor-fields .check-option { display: flex; align-items: flex-start; gap: .65rem; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: .5rem; }
+.check-option input[type=checkbox] { width: 1rem; height: 1rem; margin-top: .13rem; accent-color: #3f50b2; }
+.check-option small { display: block; margin-top: .15rem; }

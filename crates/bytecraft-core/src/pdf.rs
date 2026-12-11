@@ -1,6 +1,8 @@
 mod geometry;
+mod optimize;
 
 pub use geometry::CropMargins;
+pub use optimize::OptimizeOptions;
 
 use crate::output::{StagedDirectory, StagedOutput};
 use std::ffi::{OsStr, OsString};
@@ -723,6 +725,19 @@ impl Operation<'_> {
     }
 
     fn reject_signatures(&self, path: &Path) -> Result<(), PdfError> {
+        let document = self.document_objects(path)?;
+        let objects = document["qpdf"][1]
+            .as_object()
+            .ok_or(PdfError::InvalidInput(
+                "could not inspect PDF signature metadata",
+            ))?;
+        if objects.values().any(has_signature) {
+            return Err(PdfError::SignedDocument);
+        }
+        Ok(())
+    }
+
+    fn document_objects(&self, path: &Path) -> Result<serde_json::Value, PdfError> {
         let (status, metadata) = self.run_with_limit(
             [
                 OsStr::new("--json=2"),
@@ -739,19 +754,8 @@ impl Operation<'_> {
             return Err(PdfError::InspectionLimit);
         }
         let document: serde_json::Value = serde_json::from_slice(&metadata)
-            .map_err(|_| PdfError::InvalidInput("could not inspect PDF signature metadata"))?;
-        let objects = document
-            .get("qpdf")
-            .and_then(serde_json::Value::as_array)
-            .and_then(|entries| entries.get(1))
-            .and_then(serde_json::Value::as_object)
-            .ok_or(PdfError::InvalidInput(
-                "could not inspect PDF signature metadata",
-            ))?;
-        if objects.values().any(has_signature) {
-            return Err(PdfError::SignedDocument);
-        }
-        Ok(())
+            .map_err(|_| PdfError::InvalidInput("could not inspect PDF document objects"))?;
+        Ok(document)
     }
 
     fn validate_pages(&self, path: &Path, expected_pages: u32) -> Result<(), PdfError> {

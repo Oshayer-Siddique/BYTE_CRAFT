@@ -2,8 +2,8 @@ use bytecraft_core::{
     format::{FileFormat, detect},
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
     pdf::{
-        BlankPages, ClockwiseRotation, CompressionResult, CropMargins, PagePlacement, PdfError,
-        PdfResult, Qpdf, SplitMode,
+        BlankPages, ClockwiseRotation, CompressionResult, CropMargins, OptimizeOptions,
+        PagePlacement, PdfError, PdfResult, Qpdf, SplitMode,
     },
     tools,
 };
@@ -115,6 +115,10 @@ pub enum PdfAction {
     SplitRanges {
         ranges: String,
     },
+    Optimize {
+        fast_web_view: bool,
+        remove_metadata: bool,
+    },
     Compress,
 }
 
@@ -132,6 +136,7 @@ enum Operation {
     Resize(f64, f64, Option<Vec<RangeInclusive<u32>>>),
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
+    Optimize(OptimizeOptions),
     Compress,
 }
 
@@ -531,6 +536,23 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 Operation::SplitRanges(parse_ranges(&ranges)?),
                 "split",
             ),
+            PdfAction::Optimize {
+                fast_web_view,
+                remove_metadata,
+            } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to optimize.".to_owned());
+                }
+                (
+                    "pdf.optimize",
+                    selection,
+                    Operation::Optimize(OptimizeOptions {
+                        fast_web_view,
+                        remove_metadata,
+                    }),
+                    "optimized.pdf",
+                )
+            }
             PdfAction::Compress => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to compress.".to_owned());
@@ -731,6 +753,14 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     parts: result.parts,
                     output_bytes: result.output_bytes,
                 }),
+            Operation::Optimize(options) => engine
+                .optimize(
+                    &started.request.inputs[0],
+                    options,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
             Operation::Compress => engine
                 .compress_lossless(
                     &started.request.inputs[0],

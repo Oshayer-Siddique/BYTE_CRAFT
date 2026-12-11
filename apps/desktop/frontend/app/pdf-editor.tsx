@@ -31,6 +31,7 @@ export type PdfAction =
   | { kind: "split_ranges"; ranges: string }
   | ({ kind: "crop"; ranges: string | null } & Margins<number>)
   | { kind: "resize"; ranges: string | null; width_points: number; height_points: number }
+  | { kind: "optimize"; fast_web_view: boolean; remove_metadata: boolean }
   | { kind: "compress" };
 
 type Props = {
@@ -55,6 +56,8 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
   const [height, setHeight] = useState("");
   const [count, setCount] = useState("1");
   const [anchor, setAnchor] = useState("1");
+  const [fastWebView, setFastWebView] = useState(false);
+  const [removeMetadata, setRemoveMetadata] = useState(false);
   const [before, setBefore] = useState(true);
   const text = ranges.trim();
   const rangeMode = mode === "range";
@@ -72,6 +75,10 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
   let action: PdfAction | null = null;
   let submit = "";
   switch (id) {
+    case "optimize":
+      submit = "Save optimized PDF";
+      action = { kind: "optimize", fast_web_view: fastWebView, remove_metadata: removeMetadata };
+      break;
     case "compress": submit = "Compress losslessly"; action = { kind: "compress" }; break;
     case "merge": submit = "Merge PDFs"; action = { kind: "merge", order }; break;
     case "extract": case "remove":
@@ -131,6 +138,15 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
     <form onSubmit={(event) => { event.preventDefault(); if (!busy && action) run(action); }}>
       <fieldset disabled={busy} className="editor-fields">
         {id === "compress" && <div className="setting-note"><strong>Lossless compression</strong><p>Keep text, vectors and image resolution. ByteCraft saves a copy only if it is smaller.</p></div>}
+        {id === "optimize" && <div className="option-list">
+          <p>Recompress streams and remove unreferenced objects while keeping page content at its original quality.</p>
+          <label className="check-option"><input type="checkbox" checked={fastWebView} onChange={(event) => setFastWebView(event.target.checked)} />
+            <span>Fast Web View<small>Allows supported PDF viewers to load the first page sooner. The file can grow.</small></span>
+          </label>
+          <label className="check-option"><input type="checkbox" checked={removeMetadata} onChange={(event) => setRemoveMetadata(event.target.checked)} />
+            <span>Remove document metadata<small>Clears document properties and embedded XMP. Page content and annotations stay in the file.</small></span>
+          </label>
+        </div>}
         {id === "merge" && <p>Pages follow the file order shown above.</p>}
         {["split", "rotate", "reverse", "crop", "resize"].includes(id) && <label>{id === "split" ? "Split method" : "Apply to"}
           <select value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}>
