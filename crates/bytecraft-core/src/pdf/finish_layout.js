@@ -1,5 +1,9 @@
 (async () => {
   await document.fonts.ready;
+  const original = document.getElementById("watermark")?.content.firstElementChild;
+  for (const image of document.querySelectorAll(".watermark-image")) {
+    image.src = original.getAttribute("src");
+  }
   await Promise.all([...document.images].map((image) => image.decode()));
   const scale = 4 / 3;
   for (const page of document.querySelectorAll("section")) {

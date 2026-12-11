@@ -104,3 +104,77 @@ fn applies_text_watermark_only_to_selected_pages() -> Result<(), Box<dyn std::er
     assert_eq!(fs::read(input)?, original);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires QPDF, Chromium and Poppler"]
+fn image_watermark_changes_only_selected_page_pixels() -> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::pdf::ImageOverlay;
+    use std::io::Cursor;
+    let qpdf = PathBuf::from(env::var_os("BYTECRAFT_QPDF").expect("BYTECRAFT_QPDF"));
+    let browser = PathBuf::from(env::var_os("BYTECRAFT_CHROMIUM").expect("BYTECRAFT_CHROMIUM"));
+    let poppler = PathBuf::from(env::var_os("BYTECRAFT_POPPLER").expect("BYTECRAFT_POPPLER"));
+    let engine = Qpdf::new(&qpdf, Duration::from_secs(45))?;
+    let work = tempfile::tempdir()?;
+    let a = work.path().join("one.pdf");
+    let b = work.path().join("two.pdf");
+    common::write_pdf(&a, "Original one")?;
+    common::write_pdf(&b, "Original two")?;
+    let source = work.path().join("source.pdf");
+    engine.merge(&[a, b], &source, || false)?;
+    let mut png = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        20,
+        10,
+        image::Rgba([240, 0, 0, 255]),
+    ))
+    .write_to(&mut png, image::ImageFormat::Png)?;
+    let target = work.path().join("result.pdf");
+    engine.finish_pages(
+        &source,
+        Some(std::slice::from_ref(&(2..=2))),
+        PageFinishing::ImageWatermark {
+            image: ImageOverlay {
+                bytes: png.get_ref(),
+                width_fraction: 0.25,
+            },
+            placement: WatermarkPlacement {
+                x: 0.5,
+                y: 0.7,
+                degrees: 0.0,
+                opacity: 0.5,
+            },
+        },
+        &browser,
+        &target,
+        || false,
+    )?;
+    for page in [1u32, 2] {
+        let prefix = work.path().join(format!("render-{page}"));
+        let status = Command::new(poppler.join(format!("pdftocairo{}", env::consts::EXE_SUFFIX)))
+            .args([
+                "-png",
+                "-r",
+                "72",
+                "-f",
+                &page.to_string(),
+                "-l",
+                &page.to_string(),
+                "-singlefile",
+            ])
+            .arg(&target)
+            .arg(&prefix)
+            .status()?;
+        assert!(status.success());
+        let pixels = image::open(prefix.with_extension("png"))?.to_rgb8();
+        let [r, g, b] = pixels.get_pixel(100, 140).0;
+        if page == 1 {
+            assert_eq!([r, g, b], [255, 255, 255]);
+        } else {
+            assert!(
+                r > 230 && (110..=145).contains(&g) && (110..=145).contains(&b),
+                "{r},{g},{b}"
+            );
+        }
+    }
+    Ok(())
+}

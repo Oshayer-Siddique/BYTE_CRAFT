@@ -82,46 +82,53 @@ impl Qpdf {
     ) -> Result<PdfResult, PdfError> {
         let operation = self.operation(&cancelled)?;
         operation.check_active()?;
-        if image.bytes.len() > MAX_OVERLAY_IMAGE_BYTES
-            || !(0.01..=1.0).contains(&image.width_fraction)
-        {
-            return Err(PdfError::InvalidInput(
-                "Choose an image up to 8 MiB and a width between 1% and 100%",
-            ));
-        }
-        let (format, mime) = match image::guess_format(image.bytes) {
-            Ok(ImageFormat::Png) => (ImageFormat::Png, "image/png"),
-            Ok(ImageFormat::Jpeg) => (ImageFormat::Jpeg, "image/jpeg"),
-            Ok(ImageFormat::WebP) => (ImageFormat::WebP, "image/webp"),
-            _ => return Err(PdfError::InvalidInput("Choose a PNG, JPEG, or WebP image")),
-        };
-        let (width, height) = ImageReader::with_format(Cursor::new(image.bytes), format)
-            .into_dimensions()
-            .map_err(|_| PdfError::InvalidInput("The image could not be read"))?;
-        if width == 0
-            || height == 0
-            || width.max(height) > 16_384
-            || u64::from(width) * u64::from(height) > 16_000_000
-        {
-            return Err(PdfError::InvalidInput(
-                "Images must fit within 16 megapixels and 16,384 pixels per side",
-            ));
-        }
+        let data_uri = image_data_uri(&image)?;
         apply_overlay(
             &operation,
             input,
             position,
             |page_width| {
                 let width = page_width * image.width_fraction;
-                let data = STANDARD.encode(image.bytes);
                 format!(
-                    r#"<img id="placement" style="width:{width:.6}pt;height:auto" src="data:{mime};base64,{data}" alt="">"#
+                    r#"<img id="placement" style="width:{width:.6}pt;height:auto" src="{data_uri}" alt="">"#
                 )
             },
             browser,
             destination,
         )
     }
+}
+
+pub(super) fn image_data_uri(image: &ImageOverlay<'_>) -> Result<String, PdfError> {
+    if image.bytes.len() > MAX_OVERLAY_IMAGE_BYTES || !(0.01..=1.0).contains(&image.width_fraction)
+    {
+        return Err(PdfError::InvalidInput(
+            "Choose an image up to 8 MiB and a width between 1% and 100%",
+        ));
+    }
+    let (format, mime) = match image::guess_format(image.bytes) {
+        Ok(ImageFormat::Png) => (ImageFormat::Png, "image/png"),
+        Ok(ImageFormat::Jpeg) => (ImageFormat::Jpeg, "image/jpeg"),
+        Ok(ImageFormat::WebP) => (ImageFormat::WebP, "image/webp"),
+        _ => return Err(PdfError::InvalidInput("Choose a PNG, JPEG, or WebP image")),
+    };
+    let (width, height) = ImageReader::with_format(Cursor::new(image.bytes), format)
+        .into_dimensions()
+        .map_err(|_| PdfError::InvalidInput("The image could not be read"))?;
+    if width == 0
+        || height == 0
+        || width.max(height) > 16_384
+        || u64::from(width) * u64::from(height) > 16_000_000
+    {
+        return Err(PdfError::InvalidInput(
+            "Images must fit within 16 megapixels and 16,384 pixels per side",
+        ));
+    }
+
+    Ok(format!(
+        "data:{mime};base64,{}",
+        STANDARD.encode(image.bytes)
+    ))
 }
 
 pub(super) fn text_fragment(text: &TextOverlay<'_>) -> Result<String, PdfError> {

@@ -1,10 +1,10 @@
 use super::{
-    Operation, PdfError, PdfResult, Qpdf, StagedOutput, TextOverlay,
+    ImageOverlay, Operation, PdfError, PdfResult, Qpdf, StagedOutput, TextOverlay,
     document::chromium,
     format_ranges,
     geometry::{OverlayPage, PageObjects, patch_trim_boxes},
     normalized_ranges,
-    overlay::text_fragment,
+    overlay::{image_data_uri, text_fragment},
     qpdf_path,
 };
 use std::{ffi::OsStr, fmt::Write as _, ops::RangeInclusive, path::Path};
@@ -47,6 +47,10 @@ impl WatermarkPlacement {
 }
 
 pub enum PageFinishing<'a> {
+    ImageWatermark {
+        image: ImageOverlay<'a>,
+        placement: WatermarkPlacement,
+    },
     TextWatermark {
         text: TextOverlay<'a>,
         placement: WatermarkPlacement,
@@ -65,6 +69,26 @@ impl Qpdf {
     ) -> Result<PdfResult, PdfError> {
         let operation = self.operation(&cancelled)?;
         match finishing {
+            PageFinishing::ImageWatermark { image, placement } => {
+                placement.validate()?;
+                operation.check_active()?;
+                let data = image_data_uri(&image)?;
+                let template =
+                    format!(r#"<template id="watermark"><img src="{data}" alt=""></template>"#);
+                apply(
+                    &operation,
+                    input,
+                    ranges,
+                    browser,
+                    destination,
+                    &template,
+                    |page, _, _, _| {
+                        let width = page.visible[2] * image.width_fraction;
+                        Ok(placement.stamp(page, &format!(r#"<img class="watermark-image" style="display:block;width:{width:.6}pt;height:auto" alt="">"#)))
+                    },
+                )
+            }
+
             PageFinishing::TextWatermark { text, placement } => {
                 placement.validate()?;
                 let fragment = text_fragment(&text)?;
@@ -74,6 +98,7 @@ impl Qpdf {
                     ranges,
                     browser,
                     destination,
+                    "",
                     |page, _, _, _| Ok(placement.stamp(page, &fragment)),
                 )
             }
@@ -87,6 +112,7 @@ fn apply(
     ranges: Option<&[RangeInclusive<u32>]>,
     browser: &Path,
     destination: &Path,
+    template: &str,
     content: impl Fn(&OverlayPage, u32, u32, u32) -> Result<String, PdfError>,
 ) -> Result<PdfResult, PdfError> {
     let output = StagedOutput::new(destination)?;
@@ -148,6 +174,7 @@ fn apply(
         }
     }
     html.push_str("</style></head><body>");
+    html.push_str(template);
     html.push_str(&body);
     html.push_str("</body></html>");
     let directory = output

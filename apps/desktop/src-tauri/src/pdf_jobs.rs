@@ -177,6 +177,11 @@ impl From<WatermarkRequest> for WatermarkPlacement {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FinishRequest {
+    ImageWatermark {
+        base64: String,
+        width_fraction: f64,
+        placement: WatermarkRequest,
+    },
     TextWatermark {
         text: String,
         font: FontRequest,
@@ -190,6 +195,7 @@ impl FinishRequest {
     fn tool_id(&self) -> &'static str {
         match self {
             Self::TextWatermark { .. } => "pdf.add-text-watermark",
+            Self::ImageWatermark { .. } => "pdf.add-image-watermark",
         }
     }
 }
@@ -1351,35 +1357,59 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 effect,
                 browser,
             } => {
-                let finishing = match &effect {
-                    FinishRequest::TextWatermark {
-                        text,
-                        font,
-                        size_points,
-                        color,
-                        placement,
-                    } => PageFinishing::TextWatermark {
-                        text: TextOverlay {
-                            text,
-                            font: (*font).into(),
-                            size_points: *size_points,
-                            color: *color,
-                        },
-                        placement: (*placement).into(),
-                    },
+                let image = match &effect {
+                    FinishRequest::ImageWatermark { base64, .. } => {
+                        if base64.len() > MAX_OVERLAY_IMAGE_BYTES.div_ceil(3) * 4 {
+                            Err(PdfError::InvalidInput("Choose an image up to 8 MiB"))
+                        } else {
+                            STANDARD.decode(base64).map_err(|_| {
+                                PdfError::InvalidInput("The watermark image could not be read")
+                            })
+                        }
+                    }
+                    _ => Ok(Vec::new()),
                 };
-                engine
-                    .finish_pages(
-                        &started.request.inputs[0],
-                        ranges.as_deref(),
-                        finishing,
-                        &browser,
-                        &started.request.output,
-                        cancelled,
-                    )
+                image
+                    .and_then(|bytes| {
+                        let finishing = match effect {
+                            FinishRequest::TextWatermark {
+                                ref text,
+                                font,
+                                size_points,
+                                color,
+                                placement,
+                            } => PageFinishing::TextWatermark {
+                                text: TextOverlay {
+                                    text,
+                                    font: font.into(),
+                                    size_points,
+                                    color,
+                                },
+                                placement: placement.into(),
+                            },
+                            FinishRequest::ImageWatermark {
+                                width_fraction,
+                                placement,
+                                ..
+                            } => PageFinishing::ImageWatermark {
+                                image: ImageOverlay {
+                                    bytes: &bytes,
+                                    width_fraction,
+                                },
+                                placement: placement.into(),
+                            },
+                        };
+                        engine.finish_pages(
+                            &started.request.inputs[0],
+                            ranges.as_deref(),
+                            finishing,
+                            &browser,
+                            &started.request.output,
+                            cancelled,
+                        )
+                    })
                     .map(|pdf| ResultSummary::saved(pdf, None))
             }
-
             Operation::Office { converter } => engine
                 .office_to_pdf(
                     &started.request.inputs[0],

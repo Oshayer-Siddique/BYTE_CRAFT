@@ -8,10 +8,10 @@ import type { Preview } from "./pdf-preview";
 
 type Point = { x: number; y: number };
 type Graphic = { url: string; width: number; height: number; name: string };
-const acceptedTypes = ["image/png", "image/jpeg", "image/webp"];
+export const acceptedTypes = ["image/png", "image/jpeg", "image/webp"];
 const maxBytes = 8 * 1024 * 1024;
 
-async function readGraphic(file: File): Promise<Graphic> {
+export async function readGraphic(file: File): Promise<Graphic> {
   if (!acceptedTypes.includes(file.type)) throw new Error("Choose a PNG, JPEG, or WebP image.");
   if (file.size > maxBytes) throw new Error("Choose an image up to 8 MiB.");
   const url = await new Promise<string>((resolve, reject) => {
