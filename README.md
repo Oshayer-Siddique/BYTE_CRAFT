@@ -54,3 +54,5 @@ To duplicate pages, choose one PDF, enter the source ranges and an insertion pos
 In **Blank pages**, choose the reference page, before or after, and the number of new pages. The size selector includes A3, A4, A5, Letter, Legal, and custom dimensions in points. Portrait and landscape set the orientation. **Reverse all pages** flips the entire order. Enter a single range to reverse just that portion.
 
 In **Crop PDF**, draw a rectangle on the page preview or enter margins in points. Apply the same margins to all pages or to specified ranges. Cropping hides content outside the visible page area. The hidden content remains in the saved PDF.
+
+In **Resize PDF Pages**, choose A3, A4, A5, Letter, Legal, or custom dimensions in points. Apply them to all pages or a range. ByteCraft centers the new page on the old visible area and keeps the original content scale. A smaller page can hide content. A larger page can reveal previously cropped content.

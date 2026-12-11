@@ -65,6 +65,58 @@ impl Qpdf {
         })
     }
 
+    /// Center new page boxes on the current visible area at the original scale.
+    pub fn resize_pages(
+        &self,
+        input: &Path,
+        width_points: f64,
+        height_points: f64,
+        ranges: Option<&[RangeInclusive<u32>]>,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PdfResult, PdfError> {
+        if [width_points, height_points]
+            .iter()
+            .any(|size| !(3.0..=14_400.0).contains(size))
+        {
+            return Err(PdfError::InvalidInput(
+                "page dimensions must be between 3 and 14400 points",
+            ));
+        }
+
+        self.edit_geometry(input, ranges, destination, cancelled, |doc, page| {
+            let bounds = doc.visible_box(page)?;
+            let unit = doc.user_unit(page)?;
+            let (width, height) = match doc.rotation(page)? {
+                0 | 180 => (width_points, height_points),
+                90 | 270 => (height_points, width_points),
+                _ => return Err(BOX_ERROR),
+            };
+            let center_x = (bounds[0] + bounds[2]) / 2.0;
+            let center_y = (bounds[1] + bounds[3]) / 2.0;
+            let half_width = width / (2.0 * unit);
+            let half_height = height / (2.0 * unit);
+            let new_bounds = [
+                center_x - half_width,
+                center_y - half_height,
+                center_x + half_width,
+                center_y + half_height,
+            ];
+            if new_bounds[0] >= new_bounds[2] || new_bounds[1] >= new_bounds[3] {
+                return Err(BOX_ERROR);
+            }
+            let mut edits = vec![("/MediaBox", new_bounds), ("/CropBox", new_bounds)];
+            let page = doc.dictionary(page)?;
+            for key in ["/BleedBox", "/TrimBox", "/ArtBox"] {
+                if let Some(value) = page.get(key).filter(|value| !value.is_null()) {
+                    let bounds = doc.rectangle(value)?;
+                    edits.push((key, intersection(bounds, new_bounds).unwrap_or(new_bounds)));
+                }
+            }
+            Ok(edits)
+        })
+    }
+
     fn edit_geometry(
         &self,
         input: &Path,
@@ -240,15 +292,7 @@ impl PageObjects {
         let media = self.rectangle(self.inherited(page, "/MediaBox")?.ok_or(BOX_ERROR)?)?;
         if let Some(crop) = self.inherited(page, "/CropBox")? {
             let crop = self.rectangle(crop)?;
-            let intersection = [
-                media[0].max(crop[0]),
-                media[1].max(crop[1]),
-                media[2].min(crop[2]),
-                media[3].min(crop[3]),
-            ];
-            if intersection[0] < intersection[2] && intersection[1] < intersection[3] {
-                return Ok(intersection);
-            }
+            return Ok(intersection(media, crop).unwrap_or(media));
         }
         Ok(media)
     }
@@ -272,4 +316,14 @@ impl PageObjects {
                     .ok_or(BOX_ERROR)
             })
     }
+}
+
+fn intersection(a: Rectangle, b: Rectangle) -> Option<Rectangle> {
+    let overlap = [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ];
+    (overlap[0] < overlap[2] && overlap[1] < overlap[3]).then_some(overlap)
 }

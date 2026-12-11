@@ -104,6 +104,11 @@ pub enum PdfAction {
         bottom: f64,
         ranges: Option<String>,
     },
+    Resize {
+        width_points: f64,
+        height_points: f64,
+        ranges: Option<String>,
+    },
     SplitEvery {
         pages: NonZeroU32,
     },
@@ -124,6 +129,7 @@ enum Operation {
     Reverse(Option<RangeInclusive<u32>>),
     Rotate(ClockwiseRotation, Option<Vec<RangeInclusive<u32>>>),
     Crop(CropMargins, Option<Vec<RangeInclusive<u32>>>),
+    Resize(f64, f64, Option<Vec<RangeInclusive<u32>>>),
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
     Compress,
@@ -497,6 +503,22 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     "cropped.pdf",
                 )
             }
+            PdfAction::Resize {
+                width_points,
+                height_points,
+                ranges,
+            } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to resize pages.".to_owned());
+                }
+                let ranges = ranges.as_deref().map(parse_ranges).transpose()?;
+                (
+                    "pdf.resize-pdf-pages",
+                    selection,
+                    Operation::Resize(width_points, height_points, ranges),
+                    "resized.pdf",
+                )
+            }
             PdfAction::SplitEvery { pages } => (
                 "pdf.split",
                 selection,
@@ -670,6 +692,16 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 .crop_pages(
                     &started.request.inputs[0],
                     margins,
+                    ranges.as_deref(),
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+            Operation::Resize(width, height, ranges) => engine
+                .resize_pages(
+                    &started.request.inputs[0],
+                    width,
+                    height,
                     ranges.as_deref(),
                     &started.request.output,
                     cancelled,

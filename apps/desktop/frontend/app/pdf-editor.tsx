@@ -30,6 +30,7 @@ export type PdfAction =
   | { kind: "split_every"; pages: number }
   | { kind: "split_ranges"; ranges: string }
   | ({ kind: "crop"; ranges: string | null } & Margins<number>)
+  | { kind: "resize"; ranges: string | null; width_points: number; height_points: number }
   | { kind: "compress" };
 
 type Props = {
@@ -66,6 +67,8 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
   const dimensions = paper === "custom" ? [Number(width), Number(height)] : PAPER_SIZES[paper];
   const short = Math.min(...dimensions);
   const long = Math.max(...dimensions);
+  const widthPoints = landscape ? long : short;
+  const heightPoints = landscape ? short : long;
   let action: PdfAction | null = null;
   let submit = "";
   switch (id) {
@@ -109,10 +112,16 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
       submit = "Reorder pages";
       if (/^\d+(?:\s*,\s*\d+)*$/.test(text)) action = { kind: "reorder", order: text };
       break;
+    case "resize":
+      submit = "Resize pages";
+      if ((!rangeMode || validRange) && short >= 3 && long <= 14400) {
+        action = { kind: "resize", ranges: rangeMode ? text : null, width_points: widthPoints, height_points: heightPoints };
+      }
+      break;
     case "blank":
       submit = "Insert blank pages";
       if (isInteger(count, 1, 65535) && isInteger(anchor, 1, max) && short >= 3 && long <= 14400) {
-        action = { kind: "insert_blank", page: Number(anchor), count: Number(count), before, width_points: landscape ? long : short, height_points: landscape ? short : long };
+        action = { kind: "insert_blank", page: Number(anchor), count: Number(count), before, width_points: widthPoints, height_points: heightPoints };
       }
       break;
   }
@@ -123,7 +132,7 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
       <fieldset disabled={busy} className="editor-fields">
         {id === "compress" && <div className="setting-note"><strong>Lossless compression</strong><p>Keep text, vectors and image resolution. ByteCraft saves a copy only if it is smaller.</p></div>}
         {id === "merge" && <p>Pages follow the file order shown above.</p>}
-        {["split", "rotate", "reverse", "crop"].includes(id) && <label>{id === "split" ? "Split method" : "Apply to"}
+        {["split", "rotate", "reverse", "crop", "resize"].includes(id) && <label>{id === "split" ? "Split method" : "Apply to"}
           <select value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}>
             <option value="default">{id === "split" ? "Fixed page count" : "All pages"}</option>
             <option value="range">{id === "reverse" ? "One page range" : "Page ranges"}</option>
@@ -141,6 +150,8 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           <label>Position<select value={before ? "before" : "after"} onChange={(e) => setBefore(e.target.value === "before")}><option value="before">Before page</option><option value="after">After page</option></select></label>
           <label>Reference page<input type="number" min="1" max={max} value={anchor} onChange={(e) => setAnchor(e.target.value)} required /></label>
           <label>Blank page count<input type="number" min="1" max="65535" value={count} onChange={(e) => setCount(e.target.value)} required /></label>
+        </>}
+        {(id === "blank" || id === "resize") && <>
           <label>Page size<select value={paper} onChange={(e) => setPaper(e.target.value as PaperSize)}>{[...Object.keys(PAPER_SIZES), "custom"].map((s) => <option key={s} value={s}>{s === "custom" ? "Custom" : s}</option>)}</select></label>
           {paper === "custom" && <>
             <label>Width (pt)<input type="number" min="3" max="14400" step="any" value={width} onChange={(e) => setWidth(e.target.value)} required /></label>
@@ -149,6 +160,7 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
       </fieldset>
+      {id === "resize" && <p className="crop-help">The new page is centered on the current visible area. Content keeps its original scale. Smaller pages can hide content, and larger pages can reveal previously cropped content.</p>}
       {id === "crop" && <CropOptions margins={margins} onMargins={setMargins} preview={preview} busy={busy} />}
       {!showThumbnails && <div className="form-actions"><button className="primary" type="submit" disabled={busy || !action}>{submit}<Icon name="arrow" size={16} /></button>
         {id === "reorder" && <button className="secondary" type="button" disabled={busy} onClick={() => setShowThumbnails(true)}>Show thumbnails</button>}

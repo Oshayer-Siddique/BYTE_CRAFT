@@ -85,3 +85,71 @@ fn crops_selected_rotated_pages_without_changing_content() -> Result<(), Box<dyn
     assert!(!invalid.exists());
     Ok(())
 }
+
+#[test]
+#[ignore = "run with BYTECRAFT_QPDF set to a real QPDF executable"]
+fn resizes_a_rotated_cropped_page_around_the_visible_center()
+-> Result<(), Box<dyn std::error::Error>> {
+    let executable = PathBuf::from(std::env::var_os("BYTECRAFT_QPDF").expect("set BYTECRAFT_QPDF"));
+    let engine = Qpdf::new(&executable, Duration::from_secs(30))?;
+    let work = tempfile::tempdir()?;
+    let source = work.path().join("source.pdf");
+    common::write_pdf(&source, "Content stays the same size")?;
+    let cropped = work.path().join("cropped.pdf");
+    let margins = CropMargins {
+        left: 20.0,
+        top: 10.0,
+        right: 0.0,
+        bottom: 0.0,
+    };
+    engine.crop_pages(&source, margins, None, &cropped, || false)?;
+    let rotated = work.path().join("rotated.pdf");
+    engine.rotate_pages(&cropped, ClockwiseRotation::Quarter, None, &rotated, || {
+        false
+    })?;
+    let original = fs::read(&rotated)?;
+    let resized = work.path().join("resized.pdf");
+    let result = engine.resize_pages(&rotated, 300.25, 150.5, None, &resized, || false)?;
+    assert_eq!(result.pages, 1);
+    assert_eq!(fs::read(&rotated)?, original);
+
+    let data = Command::new(&executable)
+        .args([
+            "--json=2",
+            "--json-key=pages",
+            "--json-key=qpdf",
+            "--json-stream-data=inline",
+            "--decode-level=generalized",
+        ])
+        .arg(&resized)
+        .output()?;
+    assert!(
+        data.status.success(),
+        "{}",
+        String::from_utf8_lossy(&data.stderr)
+    );
+    let data: Value = serde_json::from_slice(&data.stdout)?;
+    let id = data["pages"][0]["object"].as_str().unwrap();
+    let page = &data["qpdf"][1][format!("obj:{id}")]["value"];
+    let bounds = json!([34.75, -55.125, 185.25, 245.125]);
+    assert_eq!(page["/Rotate"], 90);
+    assert_eq!(page["/MediaBox"], bounds);
+    assert_eq!(page["/CropBox"], bounds);
+    let inspect = Command::new(&executable)
+        .args(["--qdf", "--stream-data=uncompress"])
+        .arg(&resized)
+        .arg("-")
+        .output()?;
+    assert!(inspect.status.success());
+    assert!(
+        String::from_utf8_lossy(&inspect.stdout)
+            .contains("BT /F1 16 Tf 40 140 Td (Content stays the same size) Tj ET")
+    );
+    let invalid = work.path().join("invalid.pdf");
+    assert!(matches!(
+        engine.resize_pages(&rotated, 0.0, 100.0, None, &invalid, || false),
+        Err(PdfError::InvalidInput(_))
+    ));
+    assert!(!invalid.exists());
+    Ok(())
+}

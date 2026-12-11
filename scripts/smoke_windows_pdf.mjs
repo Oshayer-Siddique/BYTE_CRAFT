@@ -360,6 +360,15 @@ try {
     assert(crop.every((edge, i) => Math.abs(edge - [153, 198, 459, 594][i]) < 3), `Unexpected crop box ${crop}`);
   }
 
+  await switchTool("Resize PDF Pages");
+  const resized = join(directory, "resized.pdf");
+  await save("Resize pages", resized, 2);
+  const resizeData = JSON.parse((await execute(qpdf, ["--json=2", "--json-key=pages", "--json-key=qpdf", resized])).stdout);
+  for (const page of resizeData.pages) {
+    const box = resizeData.qpdf[1][`obj:${page.object}`].value["/MediaBox"];
+    assert(box.every((edge, i) => Math.abs(edge - [8.36, -24.945, 603.64, 816.945][i]) < 0.001), `Unexpected page size ${box}`);
+  }
+
   await switchTool("Duplicate pages");
   await fill("1, 3-5", "2");
   await save("Duplicate selected pages", join(directory, "duplicated.pdf"), 3);
