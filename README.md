@@ -70,3 +70,9 @@ A job accepts up to 128 images, with limits of 64 MiB per image, 16 megapixels a
 Open **Convert → HTML, Markdown & Text to PDF**, choose one UTF-8 document, select A4 or US Letter, and click **Export PDF**. Wide tables and charts can use landscape or larger pages within the same PDF. Long tables continue vertically with repeated header rows. Markdown supports fenced Mermaid diagrams, and HTML supports static SVG and images. Export runs locally with QPDF and an installed Chromium, Chrome, or Edge browser. Set `BYTECRAFT_CHROMIUM` to the absolute executable path for a custom browser installation.
 
 Place linked images beside the source document or in one of its subfolders. Remote assets and browser scripts in the source are blocked. Export script-driven charts as SVG or PNG first. If a table or chart still exceeds the maximum page area after layout, ByteCraft reports an error before saving the PDF.
+
+## Add text, images, and visible signatures
+
+In PDF Studio, open **Edit pages → Add Text to PDF** or **Add Image to PDF**. Choose a PDF and the page to edit. Enter your text, upload a PNG, JPEG, or WebP, or choose **Draw signature** and select **Use signature**. Click or drag to place the item on the preview. Use the position and rotation fields for finer adjustments, and **Undo position** to restore an earlier placement. Click **Save PDF copy** to save the edit. To place another item, select **Use saved PDF** and open the appropriate tool again.
+
+A drawn signature is placed as a transparent image. Placement runs locally with QPDF and Chromium, Chrome, or Edge. These tools add new content in front of the page and preserve the source PDF.

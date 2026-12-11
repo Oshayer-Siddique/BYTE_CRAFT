@@ -7,6 +7,7 @@ edition.workspace = true
 tauri-build = "2"
 
 [dependencies]
+base64 = "=0.22.1"
 bytecraft-core = { path = "../../../crates/bytecraft-core" }
 serde = { version = "1.0.230", features = ["derive"] }
 tauri = "2"

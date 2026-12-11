@@ -1,11 +1,12 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use bytecraft_core::{
     format::{FileFormat, PDF_IMAGE_FORMATS, detect},
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
     pdf::{
         BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
-        CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImagePageOptions,
-        MAX_IMAGES_PER_PDF, OptimizeOptions, OverlayFont, OverlayPosition, PagePlacement, PdfError,
-        PdfResult, Qpdf, SplitMode, TextOverlay, is_document_path,
+        CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImageOverlay, ImagePageOptions,
+        MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES, OptimizeOptions, OverlayFont, OverlayPosition,
+        PagePlacement, PdfError, PdfResult, Qpdf, SplitMode, TextOverlay, is_document_path,
     },
     tools,
 };
@@ -138,6 +139,11 @@ impl From<FontRequest> for OverlayFont {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    AddImage {
+        position: PlacementRequest,
+        base64: String,
+        width_fraction: f64,
+    },
     AddText {
         position: PlacementRequest,
         text: String,
@@ -223,6 +229,12 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    AddImage {
+        position: OverlayPosition,
+        bytes: Vec<u8>,
+        width_fraction: f64,
+        browser: PathBuf,
+    },
     AddText {
         position: OverlayPosition,
         text: String,
@@ -605,6 +617,33 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::AddImage {
+                position,
+                base64,
+                width_fraction,
+            } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to place an image.".into());
+                }
+                if base64.len() > MAX_OVERLAY_IMAGE_BYTES.div_ceil(3) * 4 {
+                    return Err("Choose an image up to 8 MiB.".into());
+                }
+                let bytes = STANDARD
+                    .decode(base64)
+                    .map_err(|_| "Invalid image data.".to_owned())?;
+                (
+                    "pdf.add-image-to",
+                    selection,
+                    Operation::AddImage {
+                        position: position.into(),
+                        bytes,
+                        width_fraction,
+                        browser: find_document_browser()?,
+                    },
+                    "with-image.pdf",
+                )
+            }
+
             PdfAction::AddText {
                 position,
                 text,
@@ -999,6 +1038,25 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         };
         let cancelled = || started.cancellation.is_requested();
         let result = match operation {
+            Operation::AddImage {
+                position,
+                bytes,
+                width_fraction,
+                browser,
+            } => engine
+                .add_image(
+                    &started.request.inputs[0],
+                    position,
+                    ImageOverlay {
+                        bytes: &bytes,
+                        width_fraction,
+                    },
+                    &browser,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+
             Operation::AddText {
                 position,
                 text,

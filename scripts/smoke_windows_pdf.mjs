@@ -520,6 +520,58 @@ try {
   await click("Preview PDF");
   await poll(() => evaluate('Boolean(document.querySelector(".reader-area canvas:not([hidden])"))'), "The exported document did not render in the reader.");
   assert.equal(await readFile(markdown, "utf8"), markdownSource);
+  await key("Escape", "Escape", 27);
+  await openTool("Add Text to PDF");
+  await poll(() => evaluate('Boolean(document.querySelector(".placement-paper canvas:not([hidden])"))'), "Text placement preview did not render.");
+  await evaluate('document.querySelector(".placement-text textarea").focus()');
+  await command("Input.insertText", { text: "Placed from the desktop" });
+  await evaluate('document.querySelector(".crop-surface").scrollIntoView({ block: "center" })');
+  const textTarget = await evaluate(`(() => {
+    const box = document.querySelector(".crop-surface").getBoundingClientRect();
+    return { x: box.x + box.width * 0.43, y: box.y + box.height * 0.64 };
+  })()`);
+  await command("Input.dispatchMouseEvent", { type: "mousePressed", ...textTarget, button: "left", clickCount: 1 });
+  await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...textTarget, button: "left", clickCount: 1 });
+  await poll(() => evaluate('Math.abs(parseFloat(document.querySelector(".placed-item").style.left) - 43) < 1'), "Clicking the preview did not move the text.");
+  await click("Undo position");
+  assert.equal(await evaluate('document.querySelector(".placed-item").style.left'), "50%");
+  await save("Save PDF copy", join(directory, "placed-text.pdf"), 1);
+  await click("Use saved PDF");
+  await openTool("Add Image to PDF");
+  const photo = join(directory, "photo.png");
+  const photoData = await evaluate(`(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 60; canvas.height = 30;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#e91a28"; context.fillRect(0, 0, 60, 30);
+    return canvas.toDataURL().split(",")[1];
+  })()`);
+  await writeFile(photo, Buffer.from(photoData, "base64"));
+  const { root } = await command("DOM.getDocument");
+  const { nodeId } = await command("DOM.querySelector", { nodeId: root.nodeId, selector: 'input[type="file"]' });
+  assert(nodeId, "The image input must be available");
+  await command("DOM.setFileInputFiles", { nodeId, files: [photo] });
+  await save("Save PDF copy", join(directory, "placed-photo.pdf"), 1);
+  await click("Use saved PDF");
+  await openTool("Add Image to PDF");
+  await selectOption(".editor-fields select", "signature");
+  await evaluate('document.querySelector(".signature-pad canvas").scrollIntoView({ block: "center" })');
+  const ink = await evaluate(`(() => {
+    const box = document.querySelector(".signature-pad canvas").getBoundingClientRect();
+    return [[0.15,0.65],[0.35,0.25],[0.47,0.7],[0.70,0.32]].map(
+      ([x,y]) => ({ x: box.x + box.width * x, y: box.y + box.height * y }));
+  })()`);
+  await command("Input.dispatchMouseEvent", { type: "mousePressed", ...ink[0], button: "left", clickCount: 1 });
+  for (const point of ink.slice(1)) {
+    await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, button: "left", buttons: 1 });
+  }
+  await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...ink.at(-1), button: "left", clickCount: 1 });
+  await click("Use signature");
+  await save("Save PDF copy", join(directory, "placed-signature.pdf"), 1);
+  await click("Use saved PDF");
+  await click("Preview PDF");
+  await poll(() => evaluate('Boolean(document.querySelector(".reader-area canvas:not([hidden])"))'), "The signed copy did not render in the reader.");
+
 
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readFile(second), secondOriginal);

@@ -22,6 +22,7 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
 export type PdfAction =
+  | { kind: "add_image"; position: Position; base64: string; width_fraction: number }
   | { kind: "add_text"; position: Position; text: string; font: PlacementFont; size_points: number; color: [number, number, number] }
   | { kind: "document"; paper: "a4" | "letter" }
   | { kind: "images"; order: number[]; width_points: number; height_points: number; margin_points: number; fill: boolean }

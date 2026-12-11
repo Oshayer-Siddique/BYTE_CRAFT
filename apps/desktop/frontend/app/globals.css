@@ -300,3 +300,6 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 .placement-fields { margin-block: .9rem .6rem; }
 .placement-text { grid-column: 1 / -1; }
 .placement-text textarea { font: inherit; color: inherit; background: var(--well); border: 1px solid var(--line); border-radius: .45rem; padding: .6rem; width: 100%; resize: vertical; }
+.placed-photo { display: block; background: center / contain no-repeat; }
+.signature-pad { margin: .9rem 0; max-width: 34rem; }
+.signature-pad canvas { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: .45rem; background: #fff; touch-action: none; cursor: crosshair; }

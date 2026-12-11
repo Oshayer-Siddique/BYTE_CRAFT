@@ -866,6 +866,7 @@ This means **overlay new text**, not edit existing PDF text.
 -   scale
 -   position
 -   page selection
+-   import a signature image or draw a visible signature on the placement preview
 
 ## 29. Protect PDF
 

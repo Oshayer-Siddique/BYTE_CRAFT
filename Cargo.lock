@@ -224,6 +224,7 @@ dependencies = [
 name = "bytecraft-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytecraft-core",
  "serde",
  "tauri",

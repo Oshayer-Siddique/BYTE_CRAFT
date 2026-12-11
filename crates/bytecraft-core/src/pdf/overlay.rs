@@ -4,7 +4,11 @@ use super::{
     geometry::{overlay_page, patch_trim_box},
     qpdf_path,
 };
-use std::{ffi::OsStr, num::NonZeroU32, path::Path};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use image::{ImageFormat, ImageReader};
+use std::{ffi::OsStr, io::Cursor, num::NonZeroU32, path::Path};
+
+pub const MAX_OVERLAY_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub struct OverlayPosition {
@@ -37,6 +41,12 @@ pub struct TextOverlay<'a> {
     pub font: OverlayFont,
     pub size_points: f64,
     pub color: [u8; 3],
+}
+
+pub struct ImageOverlay<'a> {
+    pub bytes: &'a [u8],
+    /// Relative to the visible page width before rotation.
+    pub width_fraction: f64,
 }
 
 impl Qpdf {
@@ -72,7 +82,66 @@ impl Qpdf {
                 .replace('>', "&gt;"),
         );
         let operation = self.operation(&cancelled)?;
-        apply_overlay(&operation, input, position, &fragment, browser, destination)
+        apply_overlay(
+            &operation,
+            input,
+            position,
+            |_| fragment,
+            browser,
+            destination,
+        )
+    }
+
+    pub fn add_image(
+        &self,
+        input: &Path,
+        position: OverlayPosition,
+        image: ImageOverlay<'_>,
+        browser: &Path,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PdfResult, PdfError> {
+        let operation = self.operation(&cancelled)?;
+        operation.check_active()?;
+        if image.bytes.len() > MAX_OVERLAY_IMAGE_BYTES
+            || !(0.01..=1.0).contains(&image.width_fraction)
+        {
+            return Err(PdfError::InvalidInput(
+                "Choose an image up to 8 MiB and a width between 1% and 100%",
+            ));
+        }
+        let (format, mime) = match image::guess_format(image.bytes) {
+            Ok(ImageFormat::Png) => (ImageFormat::Png, "image/png"),
+            Ok(ImageFormat::Jpeg) => (ImageFormat::Jpeg, "image/jpeg"),
+            Ok(ImageFormat::WebP) => (ImageFormat::WebP, "image/webp"),
+            _ => return Err(PdfError::InvalidInput("Choose a PNG, JPEG, or WebP image")),
+        };
+        let (width, height) = ImageReader::with_format(Cursor::new(image.bytes), format)
+            .into_dimensions()
+            .map_err(|_| PdfError::InvalidInput("The image could not be read"))?;
+        if width == 0
+            || height == 0
+            || width.max(height) > 16_384
+            || u64::from(width) * u64::from(height) > 16_000_000
+        {
+            return Err(PdfError::InvalidInput(
+                "Images must fit within 16 megapixels and 16,384 pixels per side",
+            ));
+        }
+        apply_overlay(
+            &operation,
+            input,
+            position,
+            |page_width| {
+                let width = page_width * image.width_fraction;
+                let data = STANDARD.encode(image.bytes);
+                format!(
+                    r#"<img id="placement" style="width:{width:.6}pt;height:auto" src="data:{mime};base64,{data}" alt="">"#
+                )
+            },
+            browser,
+            destination,
+        )
     }
 }
 
@@ -80,7 +149,7 @@ fn apply_overlay(
     operation: &Operation<'_>,
     input: &Path,
     position: OverlayPosition,
-    fragment: &str,
+    fragment: impl FnOnce(f64) -> String,
     browser: &Path,
     destination: &Path,
 ) -> Result<PdfResult, PdfError> {
@@ -112,6 +181,7 @@ fn apply_overlay(
         ));
     }
     let [left, top, visible_width, visible_height] = page.visible;
+    let fragment = fragment(visible_width);
     let x = left + visible_width * position.x;
     let y = top + visible_height * position.y;
     let degrees = position.degrees;
@@ -129,7 +199,10 @@ fn apply_overlay(
         r#"(async () => {{
           const element = document.getElementById('placement');
           await document.fonts.ready;
-          if (element instanceof HTMLImageElement) await element.decode();
+          if (element instanceof HTMLImageElement) {{
+            try {{ await element.decode(); }}
+            catch {{ throw new Error('The image could not be decoded. Choose a valid PNG, JPEG, or WebP file.'); }}
+          }}
           const scale = 4 / 3;
           const box = element.getBoundingClientRect();
           if (box.left < {left} * scale - 0.05 || box.top < {top} * scale - 0.05 ||

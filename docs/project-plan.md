@@ -35,7 +35,7 @@ The owner prioritized HTML, Markdown, and TXT export with readable wide tables a
 
 ## PDF page placement
 
-The owner approved placing new text, photos, and visible signatures through the page preview. BYCR-41 adds selectable text with font, size, color, and rotation controls. Add Image to PDF will share its page placement controls and accept a signature drawn in the app or loaded as an image. Placement saves a PDF copy and uses the existing PDF tool IDs. Certificate signing and direct editing of existing text are outside the v0.1 scope.
+The owner approved placing new text, photos, and visible signatures through the page preview. BYCR-41 adds selectable text with font, size, color, and rotation controls. BYCR-42 uses the same placement controls for PNG, JPEG, and WebP images and for visible signatures drawn in the app or loaded from an image file. Placement saves a PDF copy and uses the existing PDF tool IDs. Certificate signing and direct editing of existing text are outside the v0.1 scope.
 
 ## Delivery milestones
 
