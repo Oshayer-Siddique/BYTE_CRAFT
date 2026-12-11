@@ -624,6 +624,58 @@ try {
 
 
 
+  if (await evaluate('Boolean(document.querySelector(".reader[open]"))')) {
+    await key("Escape", "Escape", 27);
+  }
+  async function replaceField(selector, value) {
+    await poll(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`), "The requested field did not render.");
+    await evaluate(`(() => {
+      const input = document.querySelector(${JSON.stringify(selector)});
+      input.focus();
+      input.select();
+    })()`);
+    await command("Input.insertText", { text: value });
+  }
+
+  await openTool("Add Text Watermark");
+  await replaceField(".editor-panel textarea", "Desktop text watermark");
+  await save("Save PDF copy", join(directory, "text-watermark.pdf"), 1);
+  await switchTool("Add Image Watermark");
+  const watermarkRoot = (await command("DOM.getDocument")).root;
+  const watermarkId = (await command("DOM.querySelector", { nodeId: watermarkRoot.nodeId, selector: 'input[type="file"]' })).nodeId;
+  assert(watermarkId, "The image watermark file field was unavailable");
+  await command("DOM.setFileInputFiles", { nodeId: watermarkId, files: [photo] });
+  await save("Save PDF copy", join(directory, "image-watermark.pdf"), 1);
+  await switchTool("Add Page Numbers");
+  await save("Save PDF copy", join(directory, "page-number.pdf"), 1);
+  await switchTool("Header & Footer");
+  await replaceField(".editor-panel textarea", "Desktop header");
+  await replaceField(".editor-panel label:nth-of-type(3) textarea", "Desktop footer {page}/{pages}");
+  await save("Save PDF copy", join(directory, "header-footer.pdf"), 1);
+  await switchTool("PDF Metadata Manager");
+  await replaceField(".editor-panel fieldset label:first-child input", "Desktop Metadata Title");
+  const savedMetadata = join(directory, "metadata-updated.pdf");
+  await save("Save PDF copy", savedMetadata, 1);
+  const metadata = await execute(qpdf, ["--json=2", "--json-key=qpdf", savedMetadata]);
+  assert.match(metadata.stdout, /Desktop Metadata Title/);
+
+  await switchTool("Protect PDF");
+  await replaceField('.editor-panel input[autocomplete="new-password"]', "desktop opening password");
+  await replaceField('.editor-panel label:nth-of-type(2) input', "desktop owner password");
+  const secured = join(directory, "secured.pdf");
+  await click("Save protected copy");
+  await nativeDialog(app.pid, secured);
+  await waitForResult("Protect PDF");
+  assert(!await evaluate('Boolean([...document.querySelectorAll("button")].find(button => button.textContent === "Use saved PDF"))'));
+  await execute(qpdf, ["--requires-password", secured]);
+  await click("Clear");
+  await click("Back to tools");
+  await openTool("Unlock PDF");
+  await click("Choose PDFs");
+  await nativeDialog(app.pid, secured);
+  await replaceField('.editor-panel input[autocomplete="current-password"]', "desktop opening password");
+  await save("Save unlocked copy", join(directory, "unlocked.pdf"), 1);
+
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readFile(second), secondOriginal);
   console.log(`Desktop native dialogs, PDF jobs and thumbnail drag-and-drop passed (${original.length} → ${output.length} bytes).`);

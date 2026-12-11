@@ -25,6 +25,7 @@ const paths = {
   "add-image": "M3 5h13v14H3z M5 16l3-4 3 3 2-2 3 3 M7 8h1 M17 10h5 M19.5 7.5v5",
   unlock: "M6 10V7a6 6 0 0 1 12 0 M5 10h14v11H5z M12 14v3",
   protect: "M6 10V7a6 6 0 0 1 12 0v3 M5 10h14v11H5z M12 14v3",
+  metadata: "M5 3h14v18H5z M12 10v6 M12 7h.01",
   "header-footer": "M5 3h14v18H5z M8 7h8 M8 17h8",
   "page-numbers": "M5 3h14v18H5z M9 11h6 M9 14h6 M11 9l-1 7 M14 9l-1 7",
   "image-watermark": rasterIcon,

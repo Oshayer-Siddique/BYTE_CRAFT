@@ -4,6 +4,7 @@ mod finish;
 mod geometry;
 mod image_export;
 mod images;
+mod metadata;
 mod office;
 mod optimize;
 mod overlay;
@@ -18,6 +19,7 @@ pub use finish::{
 };
 pub use geometry::CropMargins;
 pub use images::{ImageLayout, ImagePageOptions, MAX_IMAGES_PER_PDF};
+pub use metadata::{MetadataChange, MetadataField, PdfMetadata};
 pub use office::{OFFICE_EXTENSIONS, is_office_path};
 pub use optimize::OptimizeOptions;
 pub use overlay::{

@@ -5,11 +5,11 @@ use bytecraft_core::{
     pdf::{
         BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
         CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImageOverlay, ImagePageOptions,
-        MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES, OFFICE_EXTENSIONS, OptimizeOptions,
-        OverlayFont, OverlayPosition, PageAlignment, PageEdge, PageFinishing, PageNumberFormat,
-        PagePlacement, PageTextStyle, PdfError, PdfPrinting, PdfProtection, PdfResult, Qpdf,
-        RasterExport, RasterFormat, SplitMode, TextOverlay, WatermarkPlacement, is_document_path,
-        is_office_path,
+        MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES, MetadataChange, MetadataField,
+        OFFICE_EXTENSIONS, OptimizeOptions, OverlayFont, OverlayPosition, PageAlignment, PageEdge,
+        PageFinishing, PageNumberFormat, PagePlacement, PageTextStyle, PdfError, PdfPrinting,
+        PdfProtection, PdfResult, Qpdf, RasterExport, RasterFormat, SplitMode, TextOverlay,
+        WatermarkPlacement, is_document_path, is_office_path,
     },
     tools,
 };
@@ -287,9 +287,52 @@ pub struct ProtectRequest {
     allow_copy: bool,
     allow_changes: bool,
 }
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetadataKey {
+    Title,
+    Author,
+    Subject,
+    Keywords,
+    Creator,
+    Producer,
+    Created,
+    Modified,
+}
+
+impl From<MetadataKey> for MetadataField {
+    fn from(key: MetadataKey) -> Self {
+        match key {
+            MetadataKey::Title => Self::Title,
+            MetadataKey::Author => Self::Author,
+            MetadataKey::Subject => Self::Subject,
+            MetadataKey::Keywords => Self::Keywords,
+            MetadataKey::Creator => Self::Creator,
+            MetadataKey::Producer => Self::Producer,
+            MetadataKey::Created => Self::Created,
+            MetadataKey::Modified => Self::Modified,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct MetadataRequest {
+    field: MetadataKey,
+    value: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct MetadataSummary {
+    fields: [Option<String>; 8],
+    has_xmp: bool,
+}
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    EditMetadata {
+        changes: Vec<MetadataRequest>,
+        remove_xmp: bool,
+    },
     Unlock {
         password: String,
     },
@@ -400,6 +443,7 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    EditMetadata(Vec<MetadataRequest>, bool),
     Unlock(String),
     Protect(ProtectRequest),
     Finish {
@@ -900,6 +944,44 @@ pub async fn preview_pdf(app: AppHandle) -> Result<tauri::ipc::Response, String>
     }).await.map_err(|error| error.to_string())?
 }
 
+fn configured_qpdf() -> Result<Qpdf, String> {
+    let executable = std::env::var_os("BYTECRAFT_QPDF")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| {
+            "Set BYTECRAFT_QPDF to the absolute path of your QPDF executable.".to_owned()
+        })?;
+    Qpdf::new(&executable, Duration::from_secs(120))
+        .map_err(|error| format!("Could not open QPDF: {error}"))
+}
+
+#[tauri::command]
+pub async fn read_pdf_metadata(app: AppHandle) -> Result<MetadataSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let path = {
+            let selection = jobs.selection.lock().map_err(lock_error)?;
+            let [path] = selection.paths.as_slice() else {
+                return Err("Select one PDF to inspect.".into());
+            };
+            if selection.kind != Some(SourceKind::Pdf) {
+                return Err("Select one PDF to inspect.".into());
+            }
+            path.clone()
+        };
+        let metadata = configured_qpdf()?
+            .read_metadata(&path, || false)
+            .map_err(|error| error.to_string())?;
+        Ok(MetadataSummary {
+            fields: metadata.fields,
+            has_xmp: metadata.has_xmp,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultSummary>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -923,6 +1005,21 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::EditMetadata {
+                changes,
+                remove_xmp,
+            } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to update its metadata.".into());
+                }
+                (
+                    "pdf.metadata-manager",
+                    selection,
+                    Operation::EditMetadata(changes, remove_xmp),
+                    "metadata-updated.pdf",
+                )
+            }
+
             PdfAction::Unlock { password } => {
                 if selection.len() != 1 {
                     return Err("Select one protected PDF to unlock.".into());
@@ -1396,14 +1493,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 )
             }
         };
-        let executable = std::env::var_os("BYTECRAFT_QPDF")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .ok_or_else(|| {
-                "Set BYTECRAFT_QPDF to the absolute path of your QPDF executable.".to_owned()
-            })?;
-        let engine = Qpdf::new(&executable, Duration::from_secs(120))
-            .map_err(|error| format!("Could not open QPDF: {error}"))?;
+        let engine = configured_qpdf()?;
         let dialog = app.dialog().file();
         let folder_output = match operation {
             Operation::SplitEvery(_) | Operation::SplitRanges(_) => {
@@ -1477,6 +1567,25 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         let cancelled = || started.cancellation.is_requested();
         let encrypted_output = matches!(operation, Operation::Protect(_));
         let result = match operation {
+            Operation::EditMetadata(changes, remove_xmp) => {
+                let changes: Vec<_> = changes
+                    .iter()
+                    .map(|change| MetadataChange {
+                        field: change.field.into(),
+                        value: change.value.as_deref(),
+                    })
+                    .collect();
+                engine
+                    .edit_metadata(
+                        &started.request.inputs[0],
+                        &changes,
+                        remove_xmp,
+                        &started.request.output,
+                        cancelled,
+                    )
+                    .map(|pdf| ResultSummary::saved(pdf, None))
+            }
+
             Operation::Unlock(password) => engine
                 .unlock(
                     &started.request.inputs[0],

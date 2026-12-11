@@ -109,7 +109,7 @@ impl Qpdf {
     }
 }
 
-fn metadata_locations(document: &Value) -> Result<(&Value, String, &Value), PdfError> {
+pub(super) fn metadata_locations(document: &Value) -> Result<(&Value, String, &Value), PdfError> {
     let objects = &document["qpdf"][1];
     let trailer = &objects["trailer"]["value"];
     let root = trailer["/Root"].as_str().ok_or(INVALID_METADATA)?;

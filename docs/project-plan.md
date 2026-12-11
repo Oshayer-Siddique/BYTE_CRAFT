@@ -41,6 +41,10 @@ The owner approved placing new text, photos, and visible signatures through the 
 
 PDF Studio's conversion group reads files locally. Page raster export uses the installed Poppler Cairo renderer with configurable DPI and page selection. QPDF validates the input and Rust verifies each generated image before the app publishes the full output folder. Poppler also extracts UTF-8 text and embedded raster images. Office conversion uses the installed LibreOffice with a private profile, macros and linked updates disabled, and a verified PDF output.
 
+## PDF finishing, security, and metadata
+
+The owner approved delivery of the remaining seven PDF Studio tools in BYCR-49 through BYCR-55. Watermarks, page numbering, and headers and footers share the Chromium placement engine and target selected pages. QPDF protects copies with AES-256, unlocks with the supplied opening or owner password, and receives credentials through a pipe. The metadata editor reads and updates the PDF information dictionary and can remove the separate XMP record. Each operation validates a new copy before saving.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

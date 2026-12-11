@@ -23,6 +23,7 @@ fn main() {
             pdf_jobs::select_saved_pdf,
             pdf_jobs::preview_pdf,
             pdf_jobs::run_pdf,
+            pdf_jobs::read_pdf_metadata,
             pdf_jobs::cancel_pdf,
             pdf_jobs::pdf_is_running,
         ])

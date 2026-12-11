@@ -90,3 +90,11 @@ These tools use Poppler. On Linux, install `poppler-utils` and `webp`. On Window
 Choose **Convert → Office to PDF** and open a DOC, DOCX, XLS, XLSX, PPT, PPTX, ODT, ODS, or ODP file. ByteCraft uses installed LibreOffice to export the document’s print layout in a separate profile. Macros and automatic link updates are disabled. Available fonts, spreadsheet print areas, and Office compatibility affect the result.
 
 For a custom LibreOffice installation, set `BYTECRAFT_SOFFICE` to the absolute path of `soffice` on Linux or `soffice.com` on Windows. Set `BYTECRAFT_QPDF` to validate the output. To run the Office conversion integration tests, also set `BYTECRAFT_POPPLER` to the folder containing `pdftotext`, then run `cargo test --locked -p bytecraft-core --test pdf_office -- --ignored`.
+
+## Finish and secure a PDF
+
+In **Edit pages**, use **Add Text Watermark**, **Add Image Watermark**, **Add Page Numbers**, or **Header & Footer**. Leave the page list blank to apply the settings to every page. In headers and footers, `{page}` inserts the current physical page number and `{pages}` inserts the document page count.
+
+In **Security**, **Protect PDF** saves an AES-256 copy with separate opening and owner passwords. Printing, copying, and editing restrictions depend on the PDF reader. **Unlock PDF** saves an unencrypted copy after checking the supplied opening or owner password. Protection requires QPDF 11.7 or newer.
+
+In **Optimize → PDF Metadata Manager**, review and edit the document title, author, subject, keywords, creator, producer, and dates. Clear a field to remove its value. Choose **Remove embedded XMP metadata** to remove the separate embedded record as well.

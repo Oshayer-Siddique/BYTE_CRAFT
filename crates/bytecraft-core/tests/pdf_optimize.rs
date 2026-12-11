@@ -116,3 +116,90 @@ fn write_metadata_pdf(path: &Path) -> std::io::Result<()> {
     )?;
     fs::write(path, pdf)
 }
+
+#[test]
+#[ignore = "requires a real QPDF executable"]
+fn reads_updates_and_removes_metadata_without_changing_the_input()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::pdf::{MetadataChange, MetadataField};
+    let executable = PathBuf::from(std::env::var_os("BYTECRAFT_QPDF").expect("BYTECRAFT_QPDF"));
+    let qpdf = Qpdf::new(&executable, Duration::from_secs(20))?;
+    let work = tempfile::tempdir()?;
+    let source = work.path().join("metadata.pdf");
+    write_metadata_pdf(&source)?;
+    let original = fs::read(&source)?;
+    let info = qpdf.read_metadata(&source, || false)?;
+    assert_eq!(info.fields[1].as_deref(), Some("Document property marker"));
+    assert!(info.has_xmp);
+    let updated = work.path().join("updated.pdf");
+    qpdf.edit_metadata(
+        &source,
+        &[
+            MetadataChange {
+                field: MetadataField::Title,
+                value: Some("Résumé & review"),
+            },
+            MetadataChange {
+                field: MetadataField::Modified,
+                value: Some("2024-02-29T13:14:15Z"),
+            },
+        ],
+        false,
+        &updated,
+        || false,
+    )?;
+    let info = qpdf.read_metadata(&updated, || false)?;
+    assert_eq!(info.fields[0].as_deref(), Some("Résumé & review"));
+    assert_eq!(info.fields[1].as_deref(), Some("Document property marker"));
+    assert_eq!(info.fields[7].as_deref(), Some("D:20240229131415Z"));
+    assert!(info.has_xmp);
+    let cleaned = work.path().join("cleaned.pdf");
+    qpdf.edit_metadata(
+        &updated,
+        &[MetadataChange {
+            field: MetadataField::Author,
+            value: None,
+        }],
+        true,
+        &cleaned,
+        || false,
+    )?;
+    let info = qpdf.read_metadata(&cleaned, || false)?;
+    assert_eq!(info.fields[1], None);
+    assert!(!info.has_xmp);
+    assert_eq!(fs::read(&source)?, original);
+
+    let plain = work.path().join("plain.pdf");
+    common::write_pdf(&plain, "plain")?;
+    let fresh = work.path().join("new-info.pdf");
+    qpdf.edit_metadata(
+        &plain,
+        &[MetadataChange {
+            field: MetadataField::Producer,
+            value: Some("New producer"),
+        }],
+        false,
+        &fresh,
+        || false,
+    )?;
+    assert_eq!(
+        qpdf.read_metadata(&fresh, || false)?.fields[5].as_deref(),
+        Some("New producer")
+    );
+    let rejected = work.path().join("rejected.pdf");
+    assert!(
+        qpdf.edit_metadata(
+            &plain,
+            &[MetadataChange {
+                field: MetadataField::Created,
+                value: Some("2023-02-29")
+            }],
+            false,
+            &rejected,
+            || false
+        )
+        .is_err()
+    );
+    assert!(!rejected.exists());
+    Ok(())
+}
