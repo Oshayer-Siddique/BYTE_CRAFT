@@ -2,6 +2,7 @@ use super::{Operation, PdfError, PdfResult, Qpdf, StagedOutput, qpdf_path};
 use std::{
     ffi::{OsStr, OsString},
     fs,
+    num::NonZeroU64,
     path::Path,
 };
 
@@ -41,6 +42,12 @@ pub enum CompressionResult {
         input_bytes: u64,
         candidate_bytes: u64,
     },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CompressionTarget {
+    pub bytes: NonZeroU64,
+    pub minimum_jpeg_quality: Option<u8>,
 }
 
 impl Qpdf {
@@ -88,13 +95,94 @@ impl Qpdf {
         } else {
             (output, lossless_size, None)
         };
+        operation.finish_compression(output, input_bytes, candidate_bytes, pages, jpeg_quality)
+    }
+
+    /// Try lossless first, then at most six JPEG qualities above the chosen floor.
+    pub fn compress_to_target(
+        &self,
+        input: &Path,
+        target: CompressionTarget,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<CompressionResult, PdfError> {
+        if let Some(minimum) = target.minimum_jpeg_quality {
+            CompressionMode::Custom {
+                jpeg_quality: minimum,
+            }
+            .jpeg_quality()?;
+        }
+
+        let operation = self.operation(&cancelled)?;
+        let lossless = StagedOutput::new(destination)?;
+        let (snapshot, input_bytes) = operation.snapshot_input(input, lossless.path())?;
+        let (source, pages) = operation.inspect_input(&snapshot, 1)?;
+        let target_bytes = target.bytes.get();
+        if input_bytes <= target_bytes {
+            return Ok(CompressionResult::NoSavings {
+                input_bytes,
+                candidate_bytes: input_bytes,
+            });
+        }
+        operation.reject_signatures(&source)?;
+        let mut best_bytes =
+            operation.write_compression_candidate(&source, None, lossless.path(), pages)?;
+        let mut best_quality = None;
+        let mut best_jpeg = None;
+        if let Some(minimum) = target.minimum_jpeg_quality
+            && best_bytes > target_bytes
+        {
+            operation.require_jpeg_quality()?;
+            let high = 95.max(minimum);
+            let span = u16::from(high - minimum);
+            let mut qualities: Vec<_> =
+                (0..=5).map(|step| high - (span * step / 5) as u8).collect();
+            qualities.dedup();
+            for quality in qualities {
+                let candidate = StagedOutput::new(destination)?;
+                let bytes = operation.write_compression_candidate(
+                    &source,
+                    Some(quality),
+                    candidate.path(),
+                    pages,
+                )?;
+                if bytes < best_bytes {
+                    best_jpeg = Some(candidate);
+                    best_bytes = bytes;
+                    best_quality = Some(quality);
+                }
+                if best_bytes <= target_bytes {
+                    break;
+                }
+            }
+        }
+        operation.finish_compression(
+            best_jpeg.unwrap_or(lossless),
+            input_bytes,
+            best_bytes,
+            pages,
+            best_quality,
+        )
+    }
+}
+
+impl Operation<'_> {
+    fn finish_compression(
+        &self,
+        output: StagedOutput,
+        input_bytes: u64,
+        candidate_bytes: u64,
+        pages: u32,
+        jpeg_quality: Option<u8>,
+    ) -> Result<CompressionResult, PdfError> {
+        self.check_active()?;
         if candidate_bytes >= input_bytes {
             return Ok(CompressionResult::NoSavings {
                 input_bytes,
                 candidate_bytes,
             });
         }
-        let (path, ()) = output.validate_and_publish(|_| operation.check_active())?;
+        let (path, ()) = output.validate_and_publish(|_| self.check_active())?;
         Ok(CompressionResult::Compressed {
             pdf: PdfResult {
                 path,
@@ -106,14 +194,12 @@ impl Qpdf {
             jpeg_quality,
         })
     }
-}
 
-impl Operation<'_> {
     fn require_jpeg_quality(&self) -> Result<(), PdfError> {
         let (status, _) = self.run([OsStr::new("--help=--jpeg-quality")])?;
         if !status.success() {
             return Err(PdfError::InvalidInput(
-                "Image compression requires QPDF 12.1 or later. Choose Lossless with this QPDF installation.",
+                "Image compression requires QPDF 12.1 or later. Choose lossless settings with this QPDF installation.",
             ));
         }
         Ok(())

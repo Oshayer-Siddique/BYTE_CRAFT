@@ -2,8 +2,8 @@ use bytecraft_core::{
     format::{FileFormat, detect},
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
     pdf::{
-        BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CropMargins,
-        OptimizeOptions, PagePlacement, PdfError, PdfResult, Qpdf, SplitMode,
+        BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
+        CropMargins, OptimizeOptions, PagePlacement, PdfError, PdfResult, Qpdf, SplitMode,
     },
     tools,
 };
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::Read,
-    num::{NonZeroU16, NonZeroU32, NonZeroUsize},
+    num::{NonZeroU16, NonZeroU32, NonZeroU64, NonZeroUsize},
     ops::RangeInclusive,
     path::PathBuf,
     sync::{
@@ -142,6 +142,10 @@ pub enum PdfAction {
         fast_web_view: bool,
         remove_metadata: bool,
     },
+    TargetCompression {
+        target_bytes: NonZeroU64,
+        minimum_jpeg_quality: Option<u8>,
+    },
     Compress {
         #[serde(default)]
         mode: CompressionPreset,
@@ -163,6 +167,7 @@ enum Operation {
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
     Optimize(OptimizeOptions),
+    TargetCompression(CompressionTarget),
     Compress(CompressionMode),
 }
 
@@ -181,9 +186,11 @@ pub enum ResultSummary {
         output_bytes: u64,
         compressed_from: Option<u64>,
         jpeg_quality: Option<u8>,
+        target_bytes: Option<u64>,
     },
     NoSavings {
         input_bytes: u64,
+        target_bytes: Option<u64>,
     },
     Split {
         path: String,
@@ -194,13 +201,14 @@ pub enum ResultSummary {
 
 impl ResultSummary {
     fn saved(result: PdfResult, compressed_from: Option<u64>) -> Self {
-        Self::saved_with_quality(result, compressed_from, None)
+        Self::saved_with_quality(result, compressed_from, None, None)
     }
 
     fn saved_with_quality(
         result: PdfResult,
         compressed_from: Option<u64>,
         jpeg_quality: Option<u8>,
+        target_bytes: Option<u64>,
     ) -> Self {
         Self::Saved {
             path: result.path.to_string_lossy().into_owned(),
@@ -208,9 +216,26 @@ impl ResultSummary {
             output_bytes: result.output_bytes,
             compressed_from,
             jpeg_quality,
+            target_bytes,
+        }
+    }
+
+    fn compression(result: CompressionResult, target_bytes: Option<u64>) -> Self {
+        match result {
+            CompressionResult::Compressed {
+                pdf,
+                input_bytes,
+                jpeg_quality,
+                ..
+            } => Self::saved_with_quality(pdf, Some(input_bytes), jpeg_quality, target_bytes),
+            CompressionResult::NoSavings { input_bytes, .. } => Self::NoSavings {
+                input_bytes,
+                target_bytes,
+            },
         }
     }
 }
+
 #[tauri::command]
 pub async fn pick_pdfs(app: AppHandle) -> Result<Option<Vec<SourceFile>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -589,6 +614,24 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     "optimized.pdf",
                 )
             }
+            PdfAction::TargetCompression {
+                target_bytes,
+                minimum_jpeg_quality,
+            } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to compress to a target size.".to_owned());
+                }
+                let target = CompressionTarget {
+                    bytes: target_bytes,
+                    minimum_jpeg_quality,
+                };
+                (
+                    "pdf.target-size-pdf-compression",
+                    selection,
+                    Operation::TargetCompression(target),
+                    "target-size.pdf",
+                )
+            }
             PdfAction::Compress { mode } => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to compress.".to_owned());
@@ -804,17 +847,15 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     &started.request.output,
                     cancelled,
                 )
-                .map(|result| match result {
-                    CompressionResult::Compressed {
-                        pdf,
-                        input_bytes,
-                        jpeg_quality,
-                        ..
-                    } => ResultSummary::saved_with_quality(pdf, Some(input_bytes), jpeg_quality),
-                    CompressionResult::NoSavings { input_bytes, .. } => {
-                        ResultSummary::NoSavings { input_bytes }
-                    }
-                }),
+                .map(|result| ResultSummary::compression(result, None)),
+            Operation::TargetCompression(target) => engine
+                .compress_to_target(
+                    &started.request.inputs[0],
+                    target,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|result| ResultSummary::compression(result, Some(target.bytes.get()))),
         };
         let outcome = match &result {
             Ok(_) => JobOutcome::Succeeded,

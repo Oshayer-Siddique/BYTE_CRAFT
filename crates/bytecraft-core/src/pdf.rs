@@ -2,7 +2,7 @@ mod compression;
 mod geometry;
 mod optimize;
 
-pub use compression::{CompressionMode, CompressionResult};
+pub use compression::{CompressionMode, CompressionResult, CompressionTarget};
 pub use geometry::CropMargins;
 pub use optimize::OptimizeOptions;
 

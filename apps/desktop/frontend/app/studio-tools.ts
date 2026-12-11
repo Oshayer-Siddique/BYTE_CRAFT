@@ -3,6 +3,7 @@ export type Group = typeof groups[number];
 
 export const tools = [
   { id: "compress", name: "Compress PDF", description: "Reduce file size while preserving image quality.", group: "Optimize" },
+  { id: "target", name: "Target-Size PDF Compression", description: "Fit a PDF to a size limit.", group: "Optimize" },
   { id: "optimize", name: "Optimize PDF", description: "Clean up structure and prepare PDFs for the web.", group: "Optimize" },
   { id: "merge", name: "Merge PDFs", description: "Combine documents in the order you choose.", group: "Organize" },
   { id: "split", name: "Split PDF", description: "Divide a document into separate files.", group: "Organize" },

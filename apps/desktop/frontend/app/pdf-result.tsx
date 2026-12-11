@@ -3,9 +3,9 @@ import { Icon } from "./studio-icon";
 
 export type SourceFile = { name: string; bytes: number };
 export type PdfResult =
-  | { kind: "saved"; path: string; pages: number; output_bytes: number; compressed_from: number | null; jpeg_quality: number | null }
+  | { kind: "saved"; path: string; pages: number; output_bytes: number; compressed_from: number | null; jpeg_quality: number | null; target_bytes: number | null }
   | { kind: "split"; path: string; parts: number; output_bytes: number }
-  | { kind: "no_savings"; input_bytes: number };
+  | { kind: "no_savings"; input_bytes: number; target_bytes: number | null };
 
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes.toLocaleString()} B`;
@@ -25,6 +25,8 @@ export default function ResultPanel({ result, selectedBytes, busy, onUse }: { re
   useEffect(() => { panel.current?.scrollIntoView({ block: "nearest" }); }, [result]);
   const compressed = result.kind === "saved" && result.compressed_from !== null;
   const inputBytes = result.kind === "no_savings" ? result.input_bytes : result.kind === "saved" ? result.compressed_from ?? selectedBytes : selectedBytes;
+  const target = result.kind === "split" ? null : result.target_bytes;
+  const achieved = result.kind === "saved" ? result.output_bytes : inputBytes;
   const savings = compressed ? inputBytes - result.output_bytes : 0;
   const percentage = savings > 0 ? (savings / inputBytes) * 100 : 0;
   const percentLabel = percentage > 0 && percentage < 0.1 ? "<0.1" : percentage.toLocaleString(undefined, { maximumFractionDigits: 1 });
@@ -36,8 +38,12 @@ export default function ResultPanel({ result, selectedBytes, busy, onUse }: { re
     <dl className="result-measures">
       <Measurement label={compressed || result.kind === "no_savings" ? "Original size" : "Input at selection"} bytes={inputBytes} />
       {result.kind !== "no_savings" && <Measurement label={result.kind === "split" ? "Combined output" : "Output size"} bytes={result.output_bytes} />}
+      {target !== null && <Measurement label="Target size" bytes={target} />}
       {compressed && <div className="savings"><dt>Space saved</dt><dd title={`${savings.toLocaleString()} bytes`}>{percentLabel}% <small>({formatBytes(savings)})</small></dd></div>}
     </dl>
+    {target !== null && <p className="crop-help">{achieved <= target
+      ? result.kind === "no_savings" ? "The original already meets the target." : "Target met."
+      : `The ${result.kind === "no_savings" ? "original" : "saved file"} is ${formatBytes(achieved - target)} above the target with these settings.`}</p>}
     {result.kind === "saved" && compressed && <p className="crop-help">{result.jpeg_quality === null
       ? "Lossless compression"
       : `JPEG quality ${result.jpeg_quality} for eligible images`}</p>}

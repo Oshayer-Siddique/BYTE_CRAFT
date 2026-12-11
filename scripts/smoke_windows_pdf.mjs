@@ -231,6 +231,7 @@ try {
   await click("Choose PDFs");
   await nativeDialog(app.pid, input);
   async function selectOption(selector, value) {
+    await poll(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`), "The settings field did not render.");
     await evaluate(`(() => {
       const select = document.querySelector(${JSON.stringify(selector)});
       select.value = ${JSON.stringify(value)};
@@ -241,6 +242,13 @@ try {
   await save("Compress PDF", join(directory, "compression-strong.pdf"), 1);
   assert.equal(await evaluate('document.querySelector(".result-panel .crop-help").textContent'), "Lossless compression");
   await selectOption(".editor-fields select", "lossless");
+  await switchTool("Target-Size PDF Compression");
+  await selectOption(".editor-fields select", "KB");
+  await evaluate('document.querySelector(".editor-fields input").focus(); document.querySelector(".editor-fields input").select()');
+  await command("Input.insertText", { text: "1" });
+  await save("Compress to target", join(directory, "target-size.pdf"), 1);
+  assert(await evaluate('document.querySelector(".result-panel").textContent.includes("Target met.")'));
+  await switchTool("Compress PDF");
   await save("Compress losslessly", compressed, 1);
   const output = await readFile(compressed);
   assert(output.length < original.length);

@@ -173,3 +173,82 @@ fn write_image_pdf(path: &std::path::Path) -> std::io::Result<()> {
     )?;
     fs::write(path, pdf)
 }
+
+#[test]
+#[ignore = "requires BYTECRAFT_QPDF to point to a real QPDF executable"]
+fn target_compression_respects_the_size_and_quality_limits()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::pdf::CompressionTarget;
+    use std::num::NonZeroU64;
+
+    let executable = PathBuf::from(std::env::var_os("BYTECRAFT_QPDF").expect("set BYTECRAFT_QPDF"));
+    let qpdf = Qpdf::new(&executable, Duration::from_secs(20))?;
+    let workspace = tempfile::tempdir()?;
+    let text = workspace.path().join("text.pdf");
+    common::write_pdf(&text, &"Selectable PDF text ".repeat(400))?;
+    let image = workspace.path().join("image.pdf");
+    write_image_pdf(&image)?;
+    let output = workspace.path().join("target.pdf");
+    let target = |size, minimum_jpeg_quality| CompressionTarget {
+        bytes: NonZeroU64::new(size).unwrap(),
+        minimum_jpeg_quality,
+    };
+    let CompressionResult::Compressed {
+        output_bytes,
+        jpeg_quality: None,
+        ..
+    } = qpdf.compress_to_target(&text, target(1_000, Some(55)), &output, || false)?
+    else {
+        panic!("expected the lossless candidate to satisfy the target");
+    };
+    assert!(output_bytes <= 1_000);
+    let retained = workspace.path().join("already-fits.pdf");
+    let result = qpdf.compress_to_target(&output, target(1_000, None), &retained, || false)?;
+    assert_eq!(
+        result,
+        CompressionResult::NoSavings {
+            input_bytes: output_bytes,
+            candidate_bytes: output_bytes
+        }
+    );
+    assert!(!retained.exists());
+
+    if Command::new(&executable)
+        .arg("--help=--jpeg-quality")
+        .output()?
+        .status
+        .success()
+    {
+        let within = workspace.path().join("within-target.pdf");
+        let CompressionResult::Compressed {
+            output_bytes,
+            jpeg_quality: Some(quality),
+            ..
+        } = qpdf.compress_to_target(&image, target(40_000, Some(40)), &within, || false)?
+        else {
+            panic!("expected to fit the target with an eligible image");
+        };
+        assert!(output_bytes <= 40_000);
+        assert!((40..=95).contains(&quality));
+
+        let missed = workspace.path().join("missed-target.pdf");
+        let CompressionResult::Compressed {
+            output_bytes,
+            jpeg_quality: Some(quality),
+            ..
+        } = qpdf.compress_to_target(&image, target(1_000, Some(60)), &missed, || false)?
+        else {
+            panic!("expected a smaller copy even though the target is infeasible");
+        };
+        assert!(output_bytes > 1_000);
+        assert!(output_bytes < fs::metadata(&image)?.len());
+        assert!(quality >= 60);
+    }
+    let cancelled = workspace.path().join("cancelled.pdf");
+    assert!(matches!(
+        qpdf.compress_to_target(&image, target(1_000, None), &cancelled, || true),
+        Err(PdfError::Cancelled)
+    ));
+    assert!(!cancelled.exists());
+    Ok(())
+}

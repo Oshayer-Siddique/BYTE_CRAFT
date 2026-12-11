@@ -34,6 +34,7 @@ export type PdfAction =
   | { kind: "split_ranges"; ranges: string }
   | ({ kind: "crop"; ranges: string | null } & Margins<number>)
   | { kind: "resize"; ranges: string | null; width_points: number; height_points: number }
+  | { kind: "target_compression"; target_bytes: number; minimum_jpeg_quality: number | null }
   | { kind: "optimize"; fast_web_view: boolean; remove_metadata: boolean }
   | { kind: "compress"; mode: CompressionPreset };
 
@@ -61,6 +62,9 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
   const [anchor, setAnchor] = useState("1");
   const [compressMode, setCompressMode] = useState<CompressMode>("lossless");
   const [jpegQuality, setJpegQuality] = useState("75");
+  const [targetSize, setTargetSize] = useState("10");
+  const [targetUnit, setTargetUnit] = useState<"KB" | "MB">("MB");
+  const [allowJpeg, setAllowJpeg] = useState(false);
   const [fastWebView, setFastWebView] = useState(false);
   const [removeMetadata, setRemoveMetadata] = useState(false);
   const [before, setBefore] = useState(true);
@@ -84,6 +88,14 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
       submit = "Save optimized PDF";
       action = { kind: "optimize", fast_web_view: fastWebView, remove_metadata: removeMetadata };
       break;
+    case "target": {
+      submit = "Compress to target";
+      const targetBytes = Math.round(Number(targetSize) * (targetUnit === "MB" ? 1_000_000 : 1_000));
+      if (Number.isSafeInteger(targetBytes) && targetBytes >= 1000 && (!allowJpeg || isInteger(jpegQuality, 1, 100))) {
+        action = { kind: "target_compression", target_bytes: targetBytes, minimum_jpeg_quality: allowJpeg ? Number(jpegQuality) : null };
+      }
+      break;
+    }
     case "compress":
       submit = compressMode === "lossless" ? "Compress losslessly" : "Compress PDF";
       if (compressMode !== "custom") {
@@ -162,6 +174,24 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
             <input type="number" min="1" max="100" step="1" required value={jpegQuality} onChange={(event) => setJpegQuality(event.target.value)} />
           </label>}
         </>}
+        {id === "target" && <>
+          <label>Target size
+            <input type="number" min={targetUnit === "KB" ? "1" : "0.001"} step="any" required value={targetSize} onChange={(event) => setTargetSize(event.target.value)} />
+          </label>
+          <label>Unit
+            <select value={targetUnit} onChange={(event) => setTargetUnit(event.target.value as "KB" | "MB")}>
+              <option value="KB">KB</option><option value="MB">MB</option>
+            </select>
+          </label>
+          <div className="option-list">
+            <label className="check-option"><input type="checkbox" checked={allowJpeg} onChange={(event) => setAllowJpeg(event.target.checked)} />
+              <span>Allow JPEG image compression<small>May reduce image quality. Requires QPDF 12.1 or later.</small></span>
+            </label>
+            {allowJpeg && <label>Minimum JPEG quality
+              <input type="number" min="1" max="100" step="1" required value={jpegQuality} onChange={(event) => setJpegQuality(event.target.value)} />
+            </label>}
+          </div>
+        </>}
         {id === "optimize" && <div className="option-list">
           <p>Recompress streams and remove unreferenced objects while keeping page content at its original quality.</p>
           <label className="check-option"><input type="checkbox" checked={fastWebView} onChange={(event) => setFastWebView(event.target.checked)} />
@@ -200,6 +230,7 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
       </fieldset>
+      {id === "target" && <p className="crop-help">ByteCraft tries lossless compression first. If it misses the target, the results show the smallest file found under your settings.</p>}
       {id === "compress" && <p className="crop-help">{compressMode === "lossless"
         ? "Keep text, vectors and image quality. ByteCraft saves a copy only if it is smaller."
         : "Recompress eligible images as JPEG while keeping their resolution. This can reduce image quality. Requires QPDF 12.1 or later."}</p>}

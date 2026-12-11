@@ -58,3 +58,5 @@ In **Crop PDF**, draw a rectangle on the page preview or enter margins in points
 In **Resize PDF Pages**, choose A3, A4, A5, Letter, Legal, or custom dimensions in points. Apply them to all pages or a range. ByteCraft centers the new page on the old visible area and keeps the original content scale. A smaller page can hide content. A larger page can reveal previously cropped content.
 
 In **Optimize PDF**, rewrite the PDF structure without changing image quality. **Fast Web View** enables progressive loading in compatible viewers and can increase file size. **Remove document metadata** clears the document information dictionary and the catalog-level XMP metadata. ByteCraft saves a verified copy and preserves the original.
+
+In **Target-Size PDF Compression**, enter a size in KB or MB. ByteCraft tries lossless first. If you allow JPEG compression, it tries up to six settings from the original and uses the highest tested quality that fits. If none fit, it saves the smallest tested copy if that copy improves on the original, and reports the shortfall.
