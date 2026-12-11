@@ -28,7 +28,7 @@ def wait_for(read, message, timeout=15):
         if value:
             return value
         time.sleep(0.04)
-    raise RuntimeError(message)
+    raise RuntimeError(f"{message} Visible UI: {document_text()[:28]}")
 
 
 def document_text():
@@ -109,4 +109,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(f"::error::{error}", flush=True)
+        raise
