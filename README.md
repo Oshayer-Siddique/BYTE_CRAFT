@@ -33,7 +33,7 @@ To try merge and extraction in the desktop workspace, set `BYTECRAFT_QPDF` to th
 
 After a job, the results panel shows the local output path and file size. Compression also reports the original size and percentage saved. Choose **Use saved PDF** to run another operation on that output.
 
-The desktop workspace also supports lossless structural PDF compression. It preserves image quality, rejects encrypted PDFs and PDFs with signature markers, and saves a new file only when the result is smaller.
+**Compress PDF** defaults to Lossless. Balanced and Strong try JPEG quality 85 and 55, and Custom accepts 1–100. The JPEG modes require QPDF 12.1 or later, preserve image dimensions, and can reduce image quality. ByteCraft compares the JPEG candidate with the lossless result and saves the smaller output only when it beats the original. Compression rejects encrypted PDFs and PDFs with signature markers.
 
 ## Verify the Windows PDF workspace
 

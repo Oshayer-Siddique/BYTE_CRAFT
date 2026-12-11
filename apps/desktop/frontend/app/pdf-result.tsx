@@ -3,7 +3,7 @@ import { Icon } from "./studio-icon";
 
 export type SourceFile = { name: string; bytes: number };
 export type PdfResult =
-  | { kind: "saved"; path: string; pages: number; output_bytes: number; compressed_from: number | null }
+  | { kind: "saved"; path: string; pages: number; output_bytes: number; compressed_from: number | null; jpeg_quality: number | null }
   | { kind: "split"; path: string; parts: number; output_bytes: number }
   | { kind: "no_savings"; input_bytes: number };
 
@@ -38,6 +38,9 @@ export default function ResultPanel({ result, selectedBytes, busy, onUse }: { re
       {result.kind !== "no_savings" && <Measurement label={result.kind === "split" ? "Combined output" : "Output size"} bytes={result.output_bytes} />}
       {compressed && <div className="savings"><dt>Space saved</dt><dd title={`${savings.toLocaleString()} bytes`}>{percentLabel}% <small>({formatBytes(savings)})</small></dd></div>}
     </dl>
+    {result.kind === "saved" && compressed && <p className="crop-help">{result.jpeg_quality === null
+      ? "Lossless compression"
+      : `JPEG quality ${result.jpeg_quality} for eligible images`}</p>}
     {result.kind !== "no_savings" && <div className="result-destination"><span>{result.kind === "split" ? "Output folder" : "Saved file"}</span><p>{result.path}</p></div>}
     {result.kind === "saved" && <button className="secondary" disabled={busy} onClick={onUse}>Use saved PDF<Icon name="arrow" size={15} /></button>}
   </section>;

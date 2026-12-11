@@ -15,6 +15,9 @@ const PAPER_SIZES = {
   Legal: [612, 1008],
 } as const;
 
+type CompressMode = "lossless" | "balanced" | "strong" | "custom";
+type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "custom"; jpeg_quality: number };
+
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
 export type PdfAction =
@@ -32,7 +35,7 @@ export type PdfAction =
   | ({ kind: "crop"; ranges: string | null } & Margins<number>)
   | { kind: "resize"; ranges: string | null; width_points: number; height_points: number }
   | { kind: "optimize"; fast_web_view: boolean; remove_metadata: boolean }
-  | { kind: "compress" };
+  | { kind: "compress"; mode: CompressionPreset };
 
 type Props = {
   id: ToolId;
@@ -56,6 +59,8 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
   const [height, setHeight] = useState("");
   const [count, setCount] = useState("1");
   const [anchor, setAnchor] = useState("1");
+  const [compressMode, setCompressMode] = useState<CompressMode>("lossless");
+  const [jpegQuality, setJpegQuality] = useState("75");
   const [fastWebView, setFastWebView] = useState(false);
   const [removeMetadata, setRemoveMetadata] = useState(false);
   const [before, setBefore] = useState(true);
@@ -79,7 +84,14 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
       submit = "Save optimized PDF";
       action = { kind: "optimize", fast_web_view: fastWebView, remove_metadata: removeMetadata };
       break;
-    case "compress": submit = "Compress losslessly"; action = { kind: "compress" }; break;
+    case "compress":
+      submit = compressMode === "lossless" ? "Compress losslessly" : "Compress PDF";
+      if (compressMode !== "custom") {
+        action = { kind: "compress", mode: { kind: compressMode } };
+      } else if (isInteger(jpegQuality, 1, 100)) {
+        action = { kind: "compress", mode: { kind: "custom", jpeg_quality: Number(jpegQuality) } };
+      }
+      break;
     case "merge": submit = "Merge PDFs"; action = { kind: "merge", order }; break;
     case "extract": case "remove":
       submit = id === "extract" ? "Extract pages" : "Remove pages";
@@ -137,7 +149,19 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
     <h2>{id === "compress" ? "Compression settings" : id === "merge" ? "Merge settings" : "Tool settings"}</h2>
     <form onSubmit={(event) => { event.preventDefault(); if (!busy && action) run(action); }}>
       <fieldset disabled={busy} className="editor-fields">
-        {id === "compress" && <div className="setting-note"><strong>Lossless compression</strong><p>Keep text, vectors and image resolution. ByteCraft saves a copy only if it is smaller.</p></div>}
+        {id === "compress" && <>
+          <label>Compression mode
+            <select value={compressMode} onChange={(event) => setCompressMode(event.target.value as CompressMode)}>
+              <option value="lossless">Lossless</option>
+              <option value="balanced">Balanced (JPEG 85)</option>
+              <option value="strong">Strong (JPEG 55)</option>
+              <option value="custom">Custom JPEG quality</option>
+            </select>
+          </label>
+          {compressMode === "custom" && <label>JPEG quality
+            <input type="number" min="1" max="100" step="1" required value={jpegQuality} onChange={(event) => setJpegQuality(event.target.value)} />
+          </label>}
+        </>}
         {id === "optimize" && <div className="option-list">
           <p>Recompress streams and remove unreferenced objects while keeping page content at its original quality.</p>
           <label className="check-option"><input type="checkbox" checked={fastWebView} onChange={(event) => setFastWebView(event.target.checked)} />
@@ -176,6 +200,9 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
       </fieldset>
+      {id === "compress" && <p className="crop-help">{compressMode === "lossless"
+        ? "Keep text, vectors and image quality. ByteCraft saves a copy only if it is smaller."
+        : "Recompress eligible images as JPEG while keeping their resolution. This can reduce image quality. Requires QPDF 12.1 or later."}</p>}
       {id === "resize" && <p className="crop-help">The new page is centered on the current visible area. Content keeps its original scale. Smaller pages can hide content, and larger pages can reveal previously cropped content.</p>}
       {id === "crop" && <CropOptions margins={margins} onMargins={setMargins} preview={preview} busy={busy} />}
       {!showThumbnails && <div className="form-actions"><button className="primary" type="submit" disabled={busy || !action}>{submit}<Icon name="arrow" size={16} /></button>

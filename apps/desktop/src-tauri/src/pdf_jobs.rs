@@ -2,8 +2,8 @@ use bytecraft_core::{
     format::{FileFormat, detect},
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
     pdf::{
-        BlankPages, ClockwiseRotation, CompressionResult, CropMargins, OptimizeOptions,
-        PagePlacement, PdfError, PdfResult, Qpdf, SplitMode,
+        BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CropMargins,
+        OptimizeOptions, PagePlacement, PdfError, PdfResult, Qpdf, SplitMode,
     },
     tools,
 };
@@ -56,6 +56,29 @@ impl<'a> Interaction<'a> {
 impl Drop for Interaction<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CompressionPreset {
+    #[default]
+    Lossless,
+    Balanced,
+    Strong,
+    Custom {
+        jpeg_quality: u8,
+    },
+}
+
+impl From<CompressionPreset> for CompressionMode {
+    fn from(value: CompressionPreset) -> Self {
+        match value {
+            CompressionPreset::Lossless => Self::Lossless,
+            CompressionPreset::Balanced => Self::Balanced,
+            CompressionPreset::Strong => Self::Strong,
+            CompressionPreset::Custom { jpeg_quality } => Self::Custom { jpeg_quality },
+        }
     }
 }
 
@@ -119,7 +142,10 @@ pub enum PdfAction {
         fast_web_view: bool,
         remove_metadata: bool,
     },
-    Compress,
+    Compress {
+        #[serde(default)]
+        mode: CompressionPreset,
+    },
 }
 
 enum Operation {
@@ -137,7 +163,7 @@ enum Operation {
     SplitEvery(NonZeroU32),
     SplitRanges(Vec<RangeInclusive<u32>>),
     Optimize(OptimizeOptions),
-    Compress,
+    Compress(CompressionMode),
 }
 
 #[derive(Serialize)]
@@ -154,6 +180,7 @@ pub enum ResultSummary {
         pages: u32,
         output_bytes: u64,
         compressed_from: Option<u64>,
+        jpeg_quality: Option<u8>,
     },
     NoSavings {
         input_bytes: u64,
@@ -167,11 +194,20 @@ pub enum ResultSummary {
 
 impl ResultSummary {
     fn saved(result: PdfResult, compressed_from: Option<u64>) -> Self {
+        Self::saved_with_quality(result, compressed_from, None)
+    }
+
+    fn saved_with_quality(
+        result: PdfResult,
+        compressed_from: Option<u64>,
+        jpeg_quality: Option<u8>,
+    ) -> Self {
         Self::Saved {
             path: result.path.to_string_lossy().into_owned(),
             pages: result.pages,
             output_bytes: result.output_bytes,
             compressed_from,
+            jpeg_quality,
         }
     }
 }
@@ -553,14 +589,14 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     "optimized.pdf",
                 )
             }
-            PdfAction::Compress => {
+            PdfAction::Compress { mode } => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to compress.".to_owned());
                 }
                 (
                     "pdf.compress",
                     selection,
-                    Operation::Compress,
+                    Operation::Compress(mode.into()),
                     "compressed.pdf",
                 )
             }
@@ -761,16 +797,20 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     cancelled,
                 )
                 .map(|pdf| ResultSummary::saved(pdf, None)),
-            Operation::Compress => engine
-                .compress_lossless(
+            Operation::Compress(mode) => engine
+                .compress(
                     &started.request.inputs[0],
+                    mode,
                     &started.request.output,
                     cancelled,
                 )
                 .map(|result| match result {
                     CompressionResult::Compressed {
-                        pdf, input_bytes, ..
-                    } => ResultSummary::saved(pdf, Some(input_bytes)),
+                        pdf,
+                        input_bytes,
+                        jpeg_quality,
+                        ..
+                    } => ResultSummary::saved_with_quality(pdf, Some(input_bytes), jpeg_quality),
                     CompressionResult::NoSavings { input_bytes, .. } => {
                         ResultSummary::NoSavings { input_bytes }
                     }

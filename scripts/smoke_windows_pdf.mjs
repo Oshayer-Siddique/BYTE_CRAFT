@@ -230,6 +230,17 @@ try {
   await poll(() => evaluate('document.querySelector("h1").textContent === "Compress PDF"'), "Keyboard search did not open Compress PDF.");
   await click("Choose PDFs");
   await nativeDialog(app.pid, input);
+  async function selectOption(selector, value) {
+    await evaluate(`(() => {
+      const select = document.querySelector(${JSON.stringify(selector)});
+      select.value = ${JSON.stringify(value)};
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+  }
+  await selectOption(".editor-fields select", "strong");
+  await save("Compress PDF", join(directory, "compression-strong.pdf"), 1);
+  assert.equal(await evaluate('document.querySelector(".result-panel .crop-help").textContent'), "Lossless compression");
+  await selectOption(".editor-fields select", "lossless");
   await save("Compress losslessly", compressed, 1);
   const output = await readFile(compressed);
   assert(output.length < original.length);

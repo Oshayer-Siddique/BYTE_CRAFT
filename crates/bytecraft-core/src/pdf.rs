@@ -1,6 +1,8 @@
+mod compression;
 mod geometry;
 mod optimize;
 
+pub use compression::{CompressionMode, CompressionResult};
 pub use geometry::CropMargins;
 pub use optimize::OptimizeOptions;
 
@@ -105,19 +107,6 @@ pub struct SplitResult {
     pub output_bytes: u64,
     pub directory: PathBuf,
     pub parts: usize,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum CompressionResult {
-    Compressed {
-        pdf: PdfResult,
-        input_bytes: u64,
-        output_bytes: u64,
-    },
-    NoSavings {
-        input_bytes: u64,
-        candidate_bytes: u64,
-    },
 }
 
 pub struct Qpdf {
@@ -488,50 +477,6 @@ impl Qpdf {
 
         operation.edit_page_selection(&source, &selection, output.path())?;
         operation.publish(output, pages)
-    }
-
-    /// Recompress PDF structure and compatible lossless streams without
-    /// downsampling or running QPDF's lossy image optimization.
-    pub fn compress_lossless(
-        &self,
-        input: &Path,
-        destination: &Path,
-        cancelled: impl Fn() -> bool,
-    ) -> Result<CompressionResult, PdfError> {
-        let operation = self.operation(&cancelled)?;
-        operation.check_active()?;
-        let output = StagedOutput::new(destination)?;
-        let (source, input_bytes) = operation.snapshot_input(input, output.path())?;
-        let (input, pages) = operation.inspect_input(&source, 1)?;
-        operation.reject_signatures(&input)?;
-        operation.expect_success([
-            OsStr::new("--object-streams=generate"),
-            OsStr::new("--recompress-flate"),
-            OsStr::new("--compression-level=9"),
-            qpdf_path(&input)?,
-            qpdf_path(output.path())?,
-        ])?;
-        operation.validate_pages(output.path(), pages)?;
-
-        let candidate_bytes = fs::metadata(output.path())?.len();
-        operation.check_active()?;
-        if candidate_bytes >= input_bytes {
-            return Ok(CompressionResult::NoSavings {
-                input_bytes,
-                candidate_bytes,
-            });
-        }
-
-        let (path, ()) = output.validate_and_publish(|_| operation.check_active())?;
-        Ok(CompressionResult::Compressed {
-            pdf: PdfResult {
-                path,
-                pages,
-                output_bytes: candidate_bytes,
-            },
-            input_bytes,
-            output_bytes: candidate_bytes,
-        })
     }
 
     fn operation<'a>(&'a self, cancelled: &'a dyn Fn() -> bool) -> Result<Operation<'a>, PdfError> {
