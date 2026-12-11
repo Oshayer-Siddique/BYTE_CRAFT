@@ -82,3 +82,5 @@ A drawn signature is placed as a transparent image. Placement runs locally with 
 In PDF Studio, open **Convert → PDF to JPG**, **PDF to PNG**, or **PDF to WebP**. Enter the pages and resolution, then choose a parent folder. ByteCraft saves one image per selected page in a new folder named after the PDF and format. JPG supports adjustable quality. PNG and WebP let unpainted areas stay transparent. WebP also offers a lossless mode.
 
 These tools use Poppler. On Linux, install `poppler-utils` and `webp`. On Windows, set `BYTECRAFT_POPPLER` to the absolute Poppler bin folder and `BYTECRAFT_CWEBP` to the absolute path of `cwebp.exe`. QPDF is also required.
+
+**PDF to Text** extracts selectable UTF-8 text with optional page breaks. Scanned pages require OCR. **Extract PDF Images** saves embedded pictures at their original pixel dimensions. It keeps original JPEG data when possible and writes other images and separate masks as PNG.

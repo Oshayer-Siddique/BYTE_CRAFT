@@ -197,7 +197,7 @@ impl Qpdf {
     }
 }
 
-fn check_size(width: u32, height: u32) -> Result<(), PdfError> {
+pub(super) fn check_size(width: u32, height: u32) -> Result<(), PdfError> {
     if width == 0
         || height == 0
         || width.max(height) > MAX_SIDE
@@ -210,7 +210,7 @@ fn check_size(width: u32, height: u32) -> Result<(), PdfError> {
     Ok(())
 }
 
-fn validate_image(path: &Path, expected: ImageFormat) -> Result<(), PdfError> {
+pub(super) fn validate_image(path: &Path, expected: ImageFormat) -> Result<(), PdfError> {
     let mut reader = ImageReader::open(path)?.with_guessed_format()?;
     if reader.format() != Some(expected) {
         return Err(PdfError::InvalidOutput(

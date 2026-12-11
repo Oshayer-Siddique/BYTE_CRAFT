@@ -22,6 +22,7 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
 export type PdfAction =
+  | { kind: "extract_images" }
   | { kind: "export_text"; page_breaks: boolean }
   | { kind: "raster"; ranges: string | null; dpi: number; format: { kind: "jpeg"; quality: number } | { kind: "png"; transparent: boolean } | { kind: "webp"; quality: number; lossless: boolean; transparent: boolean } }
   | { kind: "add_image"; position: Position; base64: string; width_fraction: number }
@@ -117,6 +118,10 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
       } else if (isInteger(jpegQuality, 1, 100)) {
         action = { kind: "compress", mode: { kind: "custom", jpeg_quality: Number(jpegQuality) } };
       }
+      break;
+    case "extract-images":
+      submit = "Extract images";
+      action = { kind: "extract_images" };
       break;
     case "pdf-text":
       submit = "Save text file";
@@ -273,6 +278,7 @@ export default function PdfEditor({ id, order, busy, run, preview, showThumbnail
           </>}
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
+        {id === "extract-images" && <p>Embedded photos are saved as JPEG when possible. Other images and separate masks are saved as PNG.</p>}
         {id === "pdf-text" && <div className="option-list">
           <label className="check-option"><input type="checkbox" checked={pageBreaks} onChange={(event) => setPageBreaks(event.target.checked)} />
             <span>Keep page breaks<small>Use form feeds to mark where each PDF page ends.</small></span>

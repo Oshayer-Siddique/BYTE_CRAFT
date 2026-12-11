@@ -209,3 +209,56 @@ fn exports_text_with_optional_page_breaks_and_reports_image_only_input()
     assert!(!blank_output.exists());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires QPDF and Poppler"]
+fn extracts_original_jpeg_bytes_and_png_pixels() -> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::pdf::{ImageLayout, ImagePageOptions};
+    let qpdf = env::var_os("BYTECRAFT_QPDF").expect("set BYTECRAFT_QPDF");
+    let engine = Qpdf::new(Path::new(&qpdf), Duration::from_secs(35))?;
+    let work = tempfile::tempdir()?;
+    let dir = work.path();
+    let jpg = dir.join("photo.jpg");
+    let png = dir.join("picture.png");
+    let pixels =
+        image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([x as u8 * 5, y as u8 * 4, 130]));
+    pixels.save(&jpg)?;
+    pixels.save(&png)?;
+    let encoded = fs::read(&jpg)?;
+    let pdf = dir.join("pictures.pdf");
+    engine.images_to_pdf(
+        &[jpg, png],
+        ImagePageOptions {
+            width_points: 200.,
+            height_points: 200.,
+            margin_points: 0.,
+            layout: ImageLayout::Fit,
+        },
+        &pdf,
+        || false,
+    )?;
+    let original = fs::read(&pdf)?;
+    let output =
+        engine.extract_images(&pdf, &poppler("pdfimages"), &dir.join("extracted"), || {
+            false
+        })?;
+    assert_eq!(output.files, 2);
+    for entry in fs::read_dir(output.directory)? {
+        let file = entry?.path();
+        if file.extension().unwrap() == "jpg" {
+            assert_eq!(fs::read(file)?, encoded);
+        } else {
+            assert_eq!(image::open(file)?.to_rgb8(), pixels);
+        }
+    }
+    assert_eq!(fs::read(&pdf)?, original);
+    let text = dir.join("text.pdf");
+    common::write_pdf(&text, "No image resources")?;
+    let empty = dir.join("empty");
+    let error = engine
+        .extract_images(&text, &poppler("pdfimages"), &empty, || false)
+        .unwrap_err();
+    assert!(error.to_string().contains("no embedded raster images"));
+    assert!(!empty.exists());
+    Ok(())
+}

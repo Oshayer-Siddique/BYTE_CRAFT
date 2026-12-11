@@ -1,6 +1,7 @@
 mod compression;
 mod document;
 mod geometry;
+mod image_export;
 mod images;
 mod optimize;
 mod overlay;

@@ -156,6 +156,7 @@ pub enum RasterRequest {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    ExtractImages,
     ExportText {
         page_breaks: bool,
     },
@@ -254,6 +255,9 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    ExtractImages {
+        extractor: PathBuf,
+    },
     ExportText {
         page_breaks: bool,
         extractor: PathBuf,
@@ -701,6 +705,20 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::ExtractImages => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to extract its images.".into());
+                }
+                (
+                    "pdf.extract-pdf-images",
+                    selection,
+                    Operation::ExtractImages {
+                        extractor: poppler_program("pdfimages")?,
+                    },
+                    "-images",
+                )
+            }
+
             PdfAction::ExportText { page_breaks } => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to extract its text.".into());
@@ -1119,7 +1137,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             Operation::SplitEvery(_) | Operation::SplitRanges(_) => {
                 Some(("-split", "Choose a folder for the split PDFs"))
             }
-            Operation::Raster { .. } => {
+            Operation::Raster { .. } | Operation::ExtractImages { .. } => {
                 Some((output_name, "Choose a folder for the exported images"))
             }
             _ => None,
@@ -1186,6 +1204,19 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         };
         let cancelled = || started.cancellation.is_requested();
         let result = match operation {
+            Operation::ExtractImages { extractor } => engine
+                .extract_images(
+                    &started.request.inputs[0],
+                    &extractor,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|result| ResultSummary::Files {
+                    path: result.directory.to_string_lossy().into_owned(),
+                    files: result.files,
+                    output_bytes: result.output_bytes,
+                }),
+
             Operation::ExportText {
                 page_breaks,
                 extractor,
