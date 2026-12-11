@@ -325,7 +325,7 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
 }
 
 export default function PdfEditor(props: Props) {
-  if (props.id === "protect") return <ProtectionEditor id={props.id} busy={props.busy} run={props.run} />;
+  if (props.id === "protect" || props.id === "unlock") return <ProtectionEditor id={props.id} busy={props.busy} run={props.run} />;
   return props.id === "text-watermark" || props.id === "image-watermark" || props.id === "page-numbers" || props.id === "header-footer"
     ? <FinishEditor id={props.id} busy={props.busy} run={props.run} />
     : <StandardEditor {...props} />;

@@ -290,6 +290,9 @@ pub struct ProtectRequest {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    Unlock {
+        password: String,
+    },
     Protect {
         settings: ProtectRequest,
     },
@@ -397,6 +400,7 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    Unlock(String),
     Protect(ProtectRequest),
     Finish {
         ranges: Option<Vec<RangeInclusive<u32>>>,
@@ -919,6 +923,18 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::Unlock { password } => {
+                if selection.len() != 1 {
+                    return Err("Select one protected PDF to unlock.".into());
+                }
+                (
+                    "pdf.unlock",
+                    selection,
+                    Operation::Unlock(password),
+                    "unlocked.pdf",
+                )
+            }
+
             PdfAction::Protect { settings } => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to protect.".into());
@@ -1461,6 +1477,15 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         let cancelled = || started.cancellation.is_requested();
         let encrypted_output = matches!(operation, Operation::Protect(_));
         let result = match operation {
+            Operation::Unlock(password) => engine
+                .unlock(
+                    &started.request.inputs[0],
+                    &password,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+
             Operation::Protect(settings) => engine
                 .protect(
                     &started.request.inputs[0],

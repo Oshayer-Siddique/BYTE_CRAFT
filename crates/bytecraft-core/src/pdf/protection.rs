@@ -1,4 +1,5 @@
 use super::{CAPTURE_LIMIT, Operation, PdfError, PdfResult, Qpdf, StagedOutput, qpdf_path};
+use super::{DOCUMENT_INSPECTION_LIMIT, MAX_CONVERSION_INPUT, has_signature};
 use serde_json::Value;
 use std::{
     ffi::OsStr,
@@ -134,6 +135,97 @@ impl Qpdf {
             pages,
             output_bytes,
         })
+    }
+}
+
+impl Qpdf {
+    /// Remove encryption only after verifying the supplied opening or owner password.
+    pub fn unlock(
+        &self,
+        input: &Path,
+        password: &str,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PdfResult, PdfError> {
+        validate_password(password, true)?;
+        let operation = self.operation(&cancelled)?;
+        let output = StagedOutput::new(destination)?;
+        let (source, _) =
+            operation.snapshot_with_limit(input, output.path(), MAX_CONVERSION_INPUT)?;
+        let (status, _) =
+            operation.password_qpdf(&source, password, &["--requires-password"], CAPTURE_LIMIT)?;
+        match status.code() {
+            Some(3) => {}
+            Some(0) => {
+                return Err(PdfError::InvalidInput(
+                    "The supplied password did not unlock this PDF",
+                ));
+            }
+            Some(2) => {
+                operation.inspect_input(&source, 1)?;
+                return Err(PdfError::InvalidInput("This PDF is already unencrypted"));
+            }
+            _ => {
+                return Err(PdfError::InvalidInput(
+                    "This PDF could not be opened with the supplied password or uses unsupported encryption",
+                ));
+            }
+        }
+        operation.check_password_pdf(&source, password)?;
+        let (status, metadata) = operation.password_qpdf(
+            &source,
+            password,
+            &["--json=2", "--json-key=qpdf", "--json-stream-data=none"],
+            DOCUMENT_INSPECTION_LIMIT + 1,
+        )?;
+        if !status.success() {
+            return Err(PdfError::EngineFailed(status));
+        }
+        if metadata.len() as u64 > DOCUMENT_INSPECTION_LIMIT {
+            return Err(PdfError::InspectionLimit);
+        }
+        let data: Value = serde_json::from_slice(&metadata).map_err(io::Error::other)?;
+        let objects = data["qpdf"][1].as_object().ok_or(PdfError::InvalidInput(
+            "The protected PDF structure could not be inspected",
+        ))?;
+        if objects.values().any(has_signature) {
+            return Err(PdfError::SignedDocument);
+        }
+
+        let (status, count) =
+            operation.password_qpdf(&source, password, &["--show-npages"], CAPTURE_LIMIT)?;
+        if !status.success() {
+            return Err(PdfError::EngineFailed(status));
+        }
+        let pages = std::str::from_utf8(&count)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+            .filter(|count| *count > 0)
+            .ok_or(PdfError::InvalidInput(
+                "Could not verify the input PDF page count",
+            ))?;
+        let line = format!("{password}\n");
+        let (status, _) = operation.secret_qpdf(
+            [
+                OsStr::new("--password-file=-"),
+                qpdf_path(&source)?,
+                OsStr::new("--decrypt"),
+                qpdf_path(output.path())?,
+            ],
+            line.as_bytes(),
+            CAPTURE_LIMIT,
+        )?;
+        if !status.success() {
+            return Err(PdfError::EngineFailed(status));
+        }
+        let (status, _) =
+            operation.run([OsStr::new("--requires-password"), qpdf_path(output.path())?])?;
+        if status.code() != Some(2) {
+            return Err(PdfError::InvalidOutput(
+                "The exported PDF is still encrypted",
+            ));
+        }
+        operation.publish(output, pages)
     }
 }
 

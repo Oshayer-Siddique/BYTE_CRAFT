@@ -2,6 +2,7 @@ export const groups = ["Organize", "Edit pages", "Optimize", "Convert", "Securit
 export type Group = typeof groups[number];
 
 export const tools = [
+  { id: "unlock", name: "Unlock PDF", description: "Save an unencrypted copy using the current password.", group: "Security" },
   { id: "protect", name: "Protect PDF", description: "Encrypt a PDF and set permissions for readers.", group: "Security" },
   { id: "compress", name: "Compress PDF", description: "Reduce file size while preserving image quality.", group: "Optimize" },
   { id: "target", name: "Target-Size PDF Compression", description: "Fit a PDF to a size limit.", group: "Optimize" },
