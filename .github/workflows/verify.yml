@@ -76,5 +76,5 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- \
-            env GDK_BACKEND=x11 GTK_MODULES=gail:atk-bridge \
+            env GDK_BACKEND=x11 GTK_MODULES=gail:atk-bridge WEBKIT_DISABLE_COMPOSITING_MODE=1 \
             /usr/bin/python3 scripts/smoke_linux_drop.py ./target/debug/bytecraft-desktop
