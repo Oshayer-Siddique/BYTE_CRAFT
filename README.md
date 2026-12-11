@@ -2,6 +2,11 @@
 
 ByteCraft is a local desktop application for converting, compressing, and organizing files on Windows and Linux. The [master specification](ByteCraft_Codex_Master_Spec.md) and [project plan](docs/project-plan.md) describe the v0.1 scope and development status.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/pdf-studio-dark.png">
+  <img src="docs/images/pdf-studio-light.png" alt="ByteCraft PDF Studio with its local document intake and tool library">
+</picture>
+
 ## Desktop development
 
 Install the Node and Rust versions declared in `.nvmrc` and `rust-toolchain.toml`. Install the [Tauri prerequisites for your platform](https://v2.tauri.app/start/prerequisites/).

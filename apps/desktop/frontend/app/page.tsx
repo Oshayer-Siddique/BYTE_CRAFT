@@ -3,6 +3,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import AppearanceControl from "./appearance";
 import PdfReader from "./pdf-reader";
 import { usePdfPreview } from "./pdf-preview";
 import ResultPanel, { formatBytes, type PdfResult, type SourceFile } from "./pdf-result";
@@ -195,7 +196,7 @@ export default function Home() {
         <p className="rail-label collection-label">Tool groups</p>
         {groups.map((item) => <button key={item} aria-current={group === item ? "page" : undefined} disabled={busy} onClick={() => navigate(null, item)}><Icon name={groupIcon[item]} />{item}</button>)}
       </nav>
-      <div className="rail-foot"><Icon name="shield" size={17} /><span>Local processing</span></div>
+      <AppearanceControl />
     </aside>
     <main id="content" className="workspace">
       <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>PDF Studio</b></div><div className="top-actions"><ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} /><span className="local-indicator"><i />On device</span></div></header>

@@ -212,6 +212,14 @@ try {
     await command("Input.dispatchKeyEvent", { type: "keyUp", ...params });
   }
   await poll(() => evaluate('window.isTauri && document.querySelector(".search-launch") && !document.querySelector(".intake-button").disabled'), "Studio did not start.");
+  for (const appearance of ["dark", "light"]) {
+    await evaluate(`(() => {
+      const select = document.querySelector(".appearance-control select");
+      select.value = ${JSON.stringify(appearance)};
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await poll(() => evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(appearance)}`), "Appearance did not change.");
+  }
   await click("Favorite Compress PDF", true);
   await click("Favorites");
   await poll(() => evaluate('document.querySelectorAll(".tool-card").length === 1 && document.querySelector(".tool-card strong").textContent === "Compress PDF"'), "Favorite tool did not reach its collection.");
