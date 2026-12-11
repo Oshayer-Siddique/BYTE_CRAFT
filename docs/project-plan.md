@@ -45,6 +45,18 @@ PDF Studio's conversion group reads files locally. Page raster export uses the i
 
 The owner approved delivery of the remaining seven PDF Studio tools in BYCR-49 through BYCR-55. Watermarks, page numbering, and headers and footers share the Chromium placement engine and target selected pages. QPDF protects copies with AES-256, unlocks with the supplied opening or owner password, and receives credentials through a pipe. The metadata editor reads and updates the PDF information dictionary and can remove the separate XMP record. Each operation validates a new copy before saving.
 
+## PDF Studio expansion
+
+After the 32 v0.1 PDF tools, the owner approved continuous scrolling and six additional capabilities. Keep the existing tool IDs and treat the new tools as a follow-up release.
+
+- Reading view offers single-page and continuous scrolling with synchronized navigation and bounded rendering.
+- Searchable PDF uses local English and Bangla OCR and keeps the existing page appearance when adding the text layer.
+- Fill & Sign edits existing supported form fields and can place a visible signature.
+- Permanent redaction creates a fresh PDF from rendered pages with the selected pixels removed and leaves the original untouched.
+- Compare PDFs opens two versions side by side with changed-page and text comparison.
+- Batch processing reuses the existing compression, watermarking, and export operations across a file selection.
+- Watermark removal works on identifiable, separable watermarks and preserves the page beneath them.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

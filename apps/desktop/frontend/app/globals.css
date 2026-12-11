@@ -303,3 +303,8 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 .placed-photo { display: block; background: center / contain no-repeat; }
 .signature-pad { margin: .9rem 0; max-width: 34rem; }
 .signature-pad canvas { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: .45rem; background: #fff; touch-action: none; cursor: crosshair; }
+
+.reader-scroll { min-width: 100%; width: max-content; }
+.reader-slot { display: grid; place-items: center; padding: 16px; min-width: 100%; }
+.reader-slot canvas { background: #fff; box-shadow: 0 1px 5px #20283833; max-width: none; }
+@media (max-width: 440px) { .reader-tools { flex-wrap: wrap; } }
