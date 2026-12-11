@@ -231,6 +231,7 @@ try {
   await click("Choose PDFs");
   await nativeDialog(app.pid, input);
   async function selectOption(selector, value) {
+    await poll(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`), "The settings field did not render.");
     await evaluate(`(() => {
       const select = document.querySelector(${JSON.stringify(selector)});
       select.value = ${JSON.stringify(value)};
