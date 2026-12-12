@@ -4,6 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import AppearanceControl from "./appearance";
+import ComparePdf from "./compare-pdf";
 import PdfReader from "./pdf-reader";
 import { usePdfPreview } from "./pdf-preview";
 import ResultPanel, { formatBytes, type PdfResult, type SourceFile } from "./pdf-result";
@@ -224,7 +225,8 @@ export default function Home() {
         {running && <button className="secondary" disabled={cancelling} onClick={cancel}>Cancel job</button>}
         {error && <p className="error-box" role="alert">{error}</p>}
         {tool ? files.length > 0 && (acceptsFiles(tool.id, files.length, sourceKind)
-          ? tool.id === "add-text" ? <TextPlacement key={selectionVersion} preview={preview} busy={busy} run={processPdf} />
+          ? tool.id === "compare" ? <ComparePdf key={`${selectionVersion}-${order.join("-")}`} revision={selectionVersion} order={order} names={files.map((file) => file.name)} />
+          : tool.id === "add-text" ? <TextPlacement key={selectionVersion} preview={preview} busy={busy} run={processPdf} />
             : tool.id === "add-image" ? <ImagePlacement key={selectionVersion} preview={preview} busy={busy} run={processPdf} />
             : <PdfEditor key={`${tool.id}-${selectionVersion}`} id={tool.id} order={order} busy={busy} run={processPdf} preview={preview} showThumbnails={thumbnails} setShowThumbnails={setThumbnails} />
           : <p className="setting-note">{selectionHint(tool.id)}</p>)

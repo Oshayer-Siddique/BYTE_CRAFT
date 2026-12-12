@@ -1031,16 +1031,34 @@ pub async fn select_saved_pdf(app: AppHandle) -> Result<Vec<SourceFile>, String>
 
 #[tauri::command]
 pub async fn preview_pdf(app: AppHandle) -> Result<tauri::ipc::Response, String> {
+    preview_source(app, None).await
+}
+
+#[tauri::command]
+pub async fn preview_comparison_pdf(
+    app: AppHandle,
+    index: usize,
+) -> Result<tauri::ipc::Response, String> {
+    preview_source(app, Some(index)).await
+}
+
+async fn preview_source(
+    app: AppHandle,
+    index: Option<usize>,
+) -> Result<tauri::ipc::Response, String> {
     const MAX_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
 
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
-        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let _interaction = index.is_none().then(|| Interaction::acquire(&jobs.interaction)).transpose()?;
         let path = {
             let selection = jobs.selection.lock().map_err(lock_error)?;
-            let [path] = selection.paths.as_slice() else {
-                return Err("Select one PDF to preview.".to_owned());
-            };
+            let path = match (index, selection.paths.as_slice()) {
+                (None, [path]) => Some(path),
+                (Some(index), [_, _]) => selection.paths.get(index),
+                _ => None,
+            }.filter(|_| selection.kind == Some(SourceKind::Pdf))
+                .ok_or_else(|| "Choose the required PDF files to preview.".to_owned())?;
             path.canonicalize().map_err(|error| error.to_string())?
         };
 

@@ -2,6 +2,7 @@ export const groups = ["Organize", "Edit pages", "Optimize", "Convert", "Securit
 export type Group = typeof groups[number];
 
 export const tools = [
+  { id: "compare", name: "Compare PDFs", description: "Review two versions side by side and find changed pages.", group: "Organize" },
   { id: "redact", name: "Permanent Redaction", description: "Remove selected areas and create a fresh PDF from the redacted pages.", group: "Security" },
   { id: "fill-sign", name: "Fill & Sign", description: "Fill PDF form fields and place a visible signature.", group: "Edit pages" },
   { id: "ocr", name: "Searchable PDF (OCR)", description: "Add selectable English or Bangla text to scanned pages.", group: "Convert" },
@@ -48,7 +49,7 @@ export function acceptsFiles(id: ToolId, count: number, kind?: "image" | "pdf" |
   if (id === "office") return kind === "office" && count === 1;
   if (kind && kind !== "pdf") return false;
   if (id === "merge") return count >= 2;
-  if (id === "insert") return count === 2;
+  if (id === "insert" || id === "compare") return count === 2;
   return count === 1;
 }
 
@@ -57,6 +58,7 @@ export function selectionHint(id: ToolId) {
   if (id === "document") return "Choose one HTML, Markdown, or TXT document.";
   if (id === "images") return "Choose JPEG, PNG, WebP, BMP, or TIFF images.";
   if (id === "merge") return "Choose two or more PDFs to combine.";
+  if (id === "compare") return "Choose two PDFs and put the earlier version first.";
   if (id === "insert") return "Choose two PDFs. Place the destination document first.";
   return "Choose one PDF to get started.";
 }

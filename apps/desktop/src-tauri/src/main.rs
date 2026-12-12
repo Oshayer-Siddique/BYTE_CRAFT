@@ -22,6 +22,7 @@ fn main() {
             pdf_jobs::clear_pdf_selection,
             pdf_jobs::select_saved_pdf,
             pdf_jobs::preview_pdf,
+            pdf_jobs::preview_comparison_pdf,
             pdf_jobs::run_pdf,
             pdf_jobs::read_pdf_metadata,
             pdf_jobs::read_pdf_form,

@@ -309,3 +309,13 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 .reader-slot canvas { background: #fff; box-shadow: 0 1px 5px #20283833; max-width: none; }
 @media (max-width: 440px) { .reader-tools { flex-wrap: wrap; } }
 .redaction-mark { position: absolute; background: #000; outline: 1px solid #fff8; pointer-events: none; }
+.compare-pages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-block: .9rem; }
+.compare-pages > div { display: grid; align-content: start; justify-items: center; min-width: 0; padding: .65rem; background: var(--well); border: 1px solid var(--line); border-radius: .5rem; }
+.compare-pages h3 { max-width: 100%; overflow-wrap: anywhere; font-size: .85rem; margin: 0 0 .5rem; }
+.compare-pages canvas { max-width: 100%; height: auto !important; background: #fff; }
+.compare-page-list { display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .6rem; }
+.compare-text { overflow-wrap: anywhere; padding: .55rem; background: var(--well); }
+.compare-text :is(del,ins) { padding: 0 .2em; color: #20232b; border-radius: .2em; }
+.compare-text del { background: #ffc4c4; }
+.compare-text ins { background: #aee8bb; }
+@media (max-width: 42rem) { .compare-pages { grid-template-columns: 1fr; } }
