@@ -1194,14 +1194,22 @@ pub fn open_pdf_output(jobs: State<'_, PdfJobs>, containing_folder: bool) -> Res
         &output.path
     };
     #[cfg(windows)]
-    let program = std::env::var_os("WINDIR")
-        .map(PathBuf::from)
-        .filter(|root| root.is_absolute())
-        .ok_or("Windows File Explorer is unavailable.")?
-        .join("explorer.exe");
+    let mut opener = Command::new(
+        std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .filter(|root| root.is_absolute())
+            .ok_or("Windows File Explorer is unavailable.")?
+            .join("explorer.exe"),
+    );
     #[cfg(not(windows))]
-    let program = PathBuf::from("/usr/bin/xdg-open");
-    let mut child = Command::new(program)
+    let mut opener = if std::path::Path::new("/usr/bin/xdg-open").is_file() {
+        Command::new("/usr/bin/xdg-open")
+    } else {
+        let mut opener = Command::new("/usr/bin/gio");
+        opener.arg("open");
+        opener
+    };
+    let mut child = opener
         .arg(target)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
