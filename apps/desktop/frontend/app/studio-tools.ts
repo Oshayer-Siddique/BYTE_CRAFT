@@ -2,6 +2,7 @@ export const groups = ["Organize", "Edit pages", "Optimize", "Convert", "Securit
 export type Group = typeof groups[number];
 
 export const tools = [
+  { id: "batch", name: "Batch Processing", description: "Compress, watermark, or export several PDFs in one job.", group: "Organize" },
   { id: "compare", name: "Compare PDFs", description: "Review two versions side by side and find changed pages.", group: "Organize" },
   { id: "redact", name: "Permanent Redaction", description: "Remove selected areas and create a fresh PDF from the redacted pages.", group: "Security" },
   { id: "fill-sign", name: "Fill & Sign", description: "Fill PDF form fields and place a visible signature.", group: "Edit pages" },
@@ -48,6 +49,7 @@ export function acceptsFiles(id: ToolId, count: number, kind?: "image" | "pdf" |
   if (id === "document") return kind === "document" && count === 1;
   if (id === "office") return kind === "office" && count === 1;
   if (kind && kind !== "pdf") return false;
+  if (id === "batch") return count >= 2 && count <= 32;
   if (id === "merge") return count >= 2;
   if (id === "insert" || id === "compare") return count === 2;
   return count === 1;
@@ -57,6 +59,7 @@ export function selectionHint(id: ToolId) {
   if (id === "office") return "Choose one Word document, spreadsheet, or presentation.";
   if (id === "document") return "Choose one HTML, Markdown, or TXT document.";
   if (id === "images") return "Choose JPEG, PNG, WebP, BMP, or TIFF images.";
+  if (id === "batch") return "Choose 2 to 32 PDFs.";
   if (id === "merge") return "Choose two or more PDFs to combine.";
   if (id === "compare") return "Choose two PDFs and put the earlier version first.";
   if (id === "insert") return "Choose two PDFs. Place the destination document first.";

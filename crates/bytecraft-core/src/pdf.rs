@@ -1,3 +1,5 @@
+mod batch;
+pub use batch::BatchOperation;
 mod compression;
 mod document;
 mod finish;

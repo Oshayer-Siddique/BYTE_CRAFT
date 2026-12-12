@@ -3,14 +3,14 @@ use bytecraft_core::{
     format::{FileFormat, PDF_IMAGE_FORMATS, detect},
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
     pdf::{
-        BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
-        CropMargins, DocumentPaper, DocumentRenderer, FormEdit, FormSignature, FormValue,
-        ImageLayout, ImageOverlay, ImagePageOptions, MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES,
-        MetadataChange, MetadataField, OFFICE_EXTENSIONS, OcrEngines, OcrLanguage, OcrOptions,
-        OptimizeOptions, OverlayFont, OverlayPosition, PageAlignment, PageEdge, PageFinishing,
-        PageNumberFormat, PagePlacement, PageTextStyle, PdfError, PdfPrinting, PdfProtection,
-        PdfResult, Qpdf, RasterExport, RasterFormat, RedactionArea, SplitMode, TextOverlay,
-        WatermarkPlacement, is_document_path, is_office_path,
+        BatchOperation, BlankPages, ClockwiseRotation, CompressionMode, CompressionResult,
+        CompressionTarget, CropMargins, DocumentPaper, DocumentRenderer, FormEdit, FormSignature,
+        FormValue, ImageLayout, ImageOverlay, ImagePageOptions, MAX_IMAGES_PER_PDF,
+        MAX_OVERLAY_IMAGE_BYTES, MetadataChange, MetadataField, OFFICE_EXTENSIONS, OcrEngines,
+        OcrLanguage, OcrOptions, OptimizeOptions, OverlayFont, OverlayPosition, PageAlignment,
+        PageEdge, PageFinishing, PageNumberFormat, PagePlacement, PageTextStyle, PdfError,
+        PdfPrinting, PdfProtection, PdfResult, Qpdf, RasterExport, RasterFormat, RedactionArea,
+        SplitMode, TextOverlay, WatermarkPlacement, is_document_path, is_office_path,
     },
     tools,
 };
@@ -395,7 +395,18 @@ impl From<RedactionRequest> for RedactionArea {
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BatchRequest {
+    Compress,
+    Watermark { text: String },
+    ExportPng { dpi: u16 },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    Batch {
+        effect: BatchRequest,
+    },
     Redact {
         areas: Vec<RedactionRequest>,
     },
@@ -522,6 +533,10 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    Batch {
+        effect: BatchRequest,
+        program: Option<PathBuf>,
+    },
     Redact(Vec<RedactionArea>, PathBuf),
     FillSign {
         edits: Vec<FormEditRequest>,
@@ -1177,6 +1192,22 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::Batch { effect } => {
+                if !(2..=32).contains(&selection.len()) {
+                    return Err("Choose 2 to 32 PDFs.".into());
+                }
+                let program = match effect {
+                    BatchRequest::Compress => None,
+                    BatchRequest::Watermark { .. } => Some(find_document_browser()?),
+                    BatchRequest::ExportPng { .. } => Some(poppler_program("pdftocairo")?),
+                };
+                (
+                    "pdf.batch",
+                    selection,
+                    Operation::Batch { effect, program },
+                    "-batch",
+                )
+            }
             PdfAction::Redact { areas } => {
                 if selection.len() != 1 {
                     return Err("Select one PDF to redact.".into());
@@ -1732,6 +1763,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         let engine = configured_qpdf()?;
         let dialog = app.dialog().file();
         let folder_output = match operation {
+            Operation::Batch { .. } => Some((output_name, "Choose a folder for the batch results")),
             Operation::SplitEvery(_) | Operation::SplitRanges(_) => {
                 Some(("-split", "Choose a folder for the split PDFs"))
             }
@@ -1741,7 +1773,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             _ => None,
         };
         let output = if let Some((suffix, title)) = folder_output {
-            let [input] = inputs.as_slice() else {
+            let Some(input) = inputs.first() else {
                 return Err("Select one source PDF.".to_owned());
             };
             let Some(parent) = dialog
@@ -1803,6 +1835,31 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         let cancelled = || started.cancellation.is_requested();
         let encrypted_output = matches!(operation, Operation::Protect(_));
         let result = match operation {
+            Operation::Batch { effect, program } => {
+                let effect = match &effect {
+                    BatchRequest::Compress => BatchOperation::Compress,
+                    BatchRequest::Watermark { text } => BatchOperation::Watermark {
+                        text,
+                        browser: program.as_deref().expect("watermark browser resolved"),
+                    },
+                    BatchRequest::ExportPng { dpi } => BatchOperation::ExportPng {
+                        dpi: *dpi,
+                        renderer: program.as_deref().expect("PNG renderer resolved"),
+                    },
+                };
+                engine
+                    .batch(
+                        &started.request.inputs,
+                        effect,
+                        &started.request.output,
+                        cancelled,
+                    )
+                    .map(|result| ResultSummary::Files {
+                        path: result.directory.to_string_lossy().into_owned(),
+                        files: result.files,
+                        output_bytes: result.output_bytes,
+                    })
+            }
             Operation::Redact(areas, renderer) => engine
                 .redact(
                     &started.request.inputs[0],

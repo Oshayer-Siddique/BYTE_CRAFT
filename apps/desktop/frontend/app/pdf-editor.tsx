@@ -26,9 +26,11 @@ type CompressionPreset = { kind: Exclude<CompressMode, "custom"> } | { kind: "cu
 
 type PaperSize = keyof typeof PAPER_SIZES | "custom";
 
+type BatchEffect = { kind: "compress" } | { kind: "watermark"; text: string } | { kind: "export_png"; dpi: number };
 type OcrLanguage = "english" | "bangla" | "english_bangla";
 
 export type PdfAction =
+  | { kind: "batch"; effect: BatchEffect }
   | RedactionAction
   | FillAction
   | { kind: "ocr"; ranges: string | null; dpi: number; language: OcrLanguage }
@@ -74,6 +76,8 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
   const [pageBreaks, setPageBreaks] = useState(true);
   const [webpLossless, setWebpLossless] = useState(false);
   const [transparent, setTransparent] = useState(false);
+  const [batchKind, setBatchKind] = useState<BatchEffect["kind"]>("compress");
+  const [batchWatermark, setBatchWatermark] = useState("");
   const [ocrLanguage, setOcrLanguage] = useState<OcrLanguage>("english");
   const [ocrDpi, setOcrDpi] = useState("300");
   const [dpi, setDpi] = useState("150");
@@ -138,6 +142,12 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
     case "extract-images":
       submit = "Extract images";
       action = { kind: "extract_images" };
+      break;
+    case "batch":
+      submit = "Run batch";
+      if (batchKind === "compress") action = { kind: "batch", effect: { kind: batchKind } };
+      if (batchKind === "watermark" && batchWatermark.trim()) action = { kind: "batch", effect: { kind: batchKind, text: batchWatermark.trim() } };
+      if (batchKind === "export_png" && isInteger(dpi, 36, 600)) action = { kind: "batch", effect: { kind: batchKind, dpi: Number(dpi) } };
       break;
     case "ocr":
       submit = "Save searchable PDF";
@@ -303,6 +313,14 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
         {id === "extract-images" && <p>Embedded photos are saved as JPEG when possible. Other images and separate masks are saved as PNG.</p>}
+        {id === "batch" && <>
+          <label>Operation<select value={batchKind} onChange={(event) => setBatchKind(event.target.value as BatchEffect["kind"])}>
+            <option value="compress">Lossless compression</option><option value="watermark">Add text watermark</option><option value="export_png">Export PNG pages</option>
+          </select></label>
+          {batchKind === "watermark" && <label>Watermark text<input value={batchWatermark} maxLength={200} required onChange={(event) => setBatchWatermark(event.target.value)} /><small>Centered diagonally on every page.</small></label>}
+          {batchKind === "export_png" && <label>Resolution (DPI)<input type="number" min="36" max="600" value={dpi} onChange={(event) => setDpi(event.target.value)} required /></label>}
+          <p className="crop-help">Each PDF gets its own folder. The batch can contain up to 200 pages in total.{batchKind === "compress" ? " Files that cannot be made smaller are copied as-is." : ""}</p>
+        </>}
         {id === "ocr" && <>
           <label>Recognition language<select value={ocrLanguage} onChange={(event) => setOcrLanguage(event.target.value as OcrLanguage)}>
             <option value="english">English</option><option value="bangla">Bangla</option><option value="english_bangla">English and Bangla</option>
