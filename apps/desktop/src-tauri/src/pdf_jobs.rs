@@ -4,12 +4,13 @@ use bytecraft_core::{
     jobs::{JobId, JobOutcome, JobQueue, JobRequest, JobStage, Progress},
     pdf::{
         BlankPages, ClockwiseRotation, CompressionMode, CompressionResult, CompressionTarget,
-        CropMargins, DocumentPaper, DocumentRenderer, ImageLayout, ImageOverlay, ImagePageOptions,
-        MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES, MetadataChange, MetadataField,
-        OFFICE_EXTENSIONS, OcrEngines, OcrLanguage, OcrOptions, OptimizeOptions, OverlayFont,
-        OverlayPosition, PageAlignment, PageEdge, PageFinishing, PageNumberFormat, PagePlacement,
-        PageTextStyle, PdfError, PdfPrinting, PdfProtection, PdfResult, Qpdf, RasterExport,
-        RasterFormat, SplitMode, TextOverlay, WatermarkPlacement, is_document_path, is_office_path,
+        CropMargins, DocumentPaper, DocumentRenderer, FormEdit, FormSignature, FormValue,
+        ImageLayout, ImageOverlay, ImagePageOptions, MAX_IMAGES_PER_PDF, MAX_OVERLAY_IMAGE_BYTES,
+        MetadataChange, MetadataField, OFFICE_EXTENSIONS, OcrEngines, OcrLanguage, OcrOptions,
+        OptimizeOptions, OverlayFont, OverlayPosition, PageAlignment, PageEdge, PageFinishing,
+        PageNumberFormat, PagePlacement, PageTextStyle, PdfError, PdfPrinting, PdfProtection,
+        PdfResult, Qpdf, RasterExport, RasterFormat, SplitMode, TextOverlay, WatermarkPlacement,
+        is_document_path, is_office_path,
     },
     tools,
 };
@@ -344,9 +345,41 @@ impl From<OcrRequest> for OcrLanguage {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum FormValueRequest {
+    Text(String),
+    Checked(bool),
+}
+
+#[derive(Deserialize)]
+pub struct FormEditRequest {
+    id: String,
+    value: FormValueRequest,
+}
+
+#[derive(Deserialize)]
+pub struct SignatureRequest {
+    position: PlacementRequest,
+    base64: String,
+    width_fraction: f64,
+}
+
+#[derive(Serialize)]
+pub struct FormFieldSummary {
+    id: String,
+    name: String,
+    page: u32,
+    value: FormValueRequest,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    FillSign {
+        edits: Vec<FormEditRequest>,
+        signature: Option<SignatureRequest>,
+    },
     Ocr {
         ranges: Option<String>,
         dpi: u16,
@@ -466,6 +499,11 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    FillSign {
+        edits: Vec<FormEditRequest>,
+        signature: Option<(OverlayPosition, Vec<u8>, f64, PathBuf)>,
+    },
+
     Ocr {
         ranges: Option<Vec<RangeInclusive<u32>>>,
         dpi: u16,
@@ -1016,6 +1054,38 @@ fn configured_qpdf() -> Result<Qpdf, String> {
 }
 
 #[tauri::command]
+pub async fn read_pdf_form(app: AppHandle) -> Result<Vec<FormFieldSummary>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let path = {
+            let selection = jobs.selection.lock().map_err(lock_error)?;
+            match selection.paths.as_slice() {
+                [path] if selection.kind == Some(SourceKind::Pdf) => path.clone(),
+                _ => return Err("Select one PDF form.".into()),
+            }
+        };
+        let fields = configured_qpdf()?
+            .form_fields(&path, || false)
+            .map_err(|error| error.to_string())?;
+        Ok(fields
+            .into_iter()
+            .map(|field| FormFieldSummary {
+                id: field.id,
+                name: field.name,
+                page: field.page,
+                value: match field.value {
+                    FormValue::Text(value) => FormValueRequest::Text(value),
+                    FormValue::Checked(value) => FormValueRequest::Checked(value),
+                },
+            })
+            .collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn read_pdf_metadata(app: AppHandle) -> Result<MetadataSummary, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
@@ -1065,6 +1135,34 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::FillSign { edits, signature } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF form.".into());
+                }
+                let signature = signature
+                    .map(|signature| {
+                        if signature.base64.len() > MAX_OVERLAY_IMAGE_BYTES.div_ceil(3) * 4 {
+                            return Err("Choose a signature image up to 8 MiB.".to_owned());
+                        }
+                        let bytes = STANDARD
+                            .decode(signature.base64)
+                            .map_err(|_| "Invalid signature image.".to_owned())?;
+                        Ok((
+                            signature.position.into(),
+                            bytes,
+                            signature.width_fraction,
+                            find_document_browser()?,
+                        ))
+                    })
+                    .transpose()?;
+                (
+                    "pdf.fill-sign",
+                    selection,
+                    Operation::FillSign { edits, signature },
+                    "filled-and-signed.pdf",
+                )
+            }
+
             PdfAction::Ocr {
                 ranges,
                 dpi,
@@ -1650,6 +1748,39 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         let cancelled = || started.cancellation.is_requested();
         let encrypted_output = matches!(operation, Operation::Protect(_));
         let result = match operation {
+            Operation::FillSign { edits, signature } => {
+                let edits: Vec<_> = edits
+                    .into_iter()
+                    .map(|edit| FormEdit {
+                        id: edit.id,
+                        value: match edit.value {
+                            FormValueRequest::Text(value) => FormValue::Text(value),
+                            FormValueRequest::Checked(value) => FormValue::Checked(value),
+                        },
+                    })
+                    .collect();
+                let signature =
+                    signature
+                        .as_ref()
+                        .map(|(position, bytes, width_fraction, browser)| FormSignature {
+                            position: *position,
+                            image: ImageOverlay {
+                                bytes,
+                                width_fraction: *width_fraction,
+                            },
+                            browser,
+                        });
+                engine
+                    .fill_and_sign(
+                        &started.request.inputs[0],
+                        &edits,
+                        signature,
+                        &started.request.output,
+                        cancelled,
+                    )
+                    .map(|pdf| ResultSummary::saved(pdf, None))
+            }
+
             Operation::Ocr {
                 ranges,
                 dpi,

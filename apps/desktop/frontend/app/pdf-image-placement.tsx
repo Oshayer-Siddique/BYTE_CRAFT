@@ -102,9 +102,9 @@ function SignaturePad({ onUse, busy }: { onUse: (graphic: Graphic) => void; busy
   </div>;
 }
 
-export default function ImagePlacement({ preview, busy, run }: { preview: Preview; busy: boolean; run: (action: PdfAction) => void }) {
+export default function ImagePlacement({ preview, busy, run, signatureOnly = false }: { preview: Preview; busy: boolean; run: (action: PdfAction) => void; signatureOnly?: boolean }) {
   const placement = usePlacement();
-  const [mode, setMode] = useState<"image" | "signature">("image");
+  const [mode, setMode] = useState<"image" | "signature">(signatureOnly ? "signature" : "image");
   const [graphic, setGraphic] = useState<Graphic | null>(null);
   const [size, setSize] = useState("30");
   const [loading, setLoading] = useState(false);
@@ -124,7 +124,7 @@ export default function ImagePlacement({ preview, busy, run }: { preview: Previe
   }
 
   return <section className="editor-panel" aria-label="Image placement">
-    <h2>Image placement</h2>
+    <h2>{signatureOnly ? "Signature placement" : "Image placement"}</h2>
     <form onSubmit={(event) => {
       event.preventDefault();
       if (busy || loading || !graphic) return;
@@ -150,7 +150,7 @@ export default function ImagePlacement({ preview, busy, run }: { preview: Previe
           backgroundImage: `url("${graphic.url}")`,
         }} />
       )}</PlacementEditor>
-      <div className="form-actions"><button className="primary" type="submit" disabled={busy || loading || !graphic}>Save PDF copy<Icon name="arrow" size={16} /></button></div>
+      <div className="form-actions"><button className="primary" type="submit" disabled={busy || loading || !graphic}>{signatureOnly ? "Save filled and signed copy" : "Save PDF copy"}<Icon name="arrow" size={16} /></button></div>
     </form>
   </section>;
 }

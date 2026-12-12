@@ -1,6 +1,7 @@
 mod compression;
 mod document;
 mod finish;
+mod forms;
 mod geometry;
 mod image_export;
 mod images;
@@ -18,6 +19,7 @@ pub use document::{DocumentPaper, DocumentRenderer, is_document_path};
 pub use finish::{
     PageAlignment, PageEdge, PageFinishing, PageNumberFormat, PageTextStyle, WatermarkPlacement,
 };
+pub use forms::{FormEdit, FormField, FormSignature, FormValue};
 pub use geometry::CropMargins;
 pub use images::{ImageLayout, ImagePageOptions, MAX_IMAGES_PER_PDF};
 pub use metadata::{MetadataChange, MetadataField, PdfMetadata};

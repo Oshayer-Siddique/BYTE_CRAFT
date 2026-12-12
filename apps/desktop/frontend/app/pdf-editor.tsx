@@ -5,6 +5,7 @@ import type { ToolId } from "./studio-tools";
 import { Icon } from "./studio-icon";
 import type { Preview } from "./pdf-preview";
 import type { Position, PlacementFont } from "./pdf-placement";
+import FormEditor, { type FillAction } from "./form-editor";
 import MetadataEditor, { type MetadataAction } from "./metadata-editor";
 import ProtectionEditor, { type ProtectionAction } from "./protection-editor";
 import FinishEditor, { type FinishAction } from "./finish-editor";
@@ -27,6 +28,7 @@ type PaperSize = keyof typeof PAPER_SIZES | "custom";
 type OcrLanguage = "english" | "bangla" | "english_bangla";
 
 export type PdfAction =
+  | FillAction
   | { kind: "ocr"; ranges: string | null; dpi: number; language: OcrLanguage }
   | MetadataAction
   | ProtectionAction
@@ -344,6 +346,7 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
 }
 
 export default function PdfEditor(props: Props) {
+  if (props.id === "fill-sign") return <FormEditor busy={props.busy} preview={props.preview} run={props.run} />;
   if (props.id === "metadata") return <MetadataEditor busy={props.busy} run={props.run} />;
   if (props.id === "protect" || props.id === "unlock") return <ProtectionEditor id={props.id} busy={props.busy} run={props.run} />;
   return props.id === "text-watermark" || props.id === "image-watermark" || props.id === "page-numbers" || props.id === "header-footer"

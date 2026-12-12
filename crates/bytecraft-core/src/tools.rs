@@ -406,12 +406,10 @@ pub const CATALOG: &[Tool] = &[
     ),
 ];
 
-pub const PDF_EXTENSIONS: &[Tool] = &[Tool::new(
-    "pdf.ocr",
-    "Searchable PDF (OCR)",
-    Category::Pdf,
-    PDF,
-)];
+pub const PDF_EXTENSIONS: &[Tool] = &[
+    Tool::new("pdf.ocr", "Searchable PDF (OCR)", Category::Pdf, PDF),
+    Tool::new("pdf.fill-sign", "Fill & Sign", Category::Pdf, PDF),
+];
 
 pub fn find(id: &str) -> Option<&'static Tool> {
     CATALOG

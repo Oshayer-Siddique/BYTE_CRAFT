@@ -66,7 +66,10 @@ fn adds_searchable_text_without_replacing_the_scan() -> Result<(), Box<dyn std::
     let text = work.path().join("recognized.txt");
     engine.export_text(&result, false, &extractor, &text, || false)?;
     let recognized = fs::read_to_string(text)?;
-    assert!(recognized.contains("SCAN SAMPLE"), "{recognized:?}");
+    assert!(
+        recognized.split_whitespace().collect::<Vec<_>>() == ["SCAN", "SAMPLE"],
+        "{recognized:?}"
+    );
     assert_eq!(fs::read(&scan)?, bytes);
     let render = |path: &Path, name: &str| {
         engine.render_pages(

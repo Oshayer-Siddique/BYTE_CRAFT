@@ -24,6 +24,7 @@ fn main() {
             pdf_jobs::preview_pdf,
             pdf_jobs::run_pdf,
             pdf_jobs::read_pdf_metadata,
+            pdf_jobs::read_pdf_form,
             pdf_jobs::cancel_pdf,
             pdf_jobs::pdf_is_running,
         ])
