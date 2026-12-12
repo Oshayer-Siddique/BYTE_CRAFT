@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { ToolId } from "./studio-tools";
 import { AffectedPages, DocumentLayoutPreview } from "./page-review";
 import { Icon } from "./studio-icon";
@@ -75,6 +75,7 @@ type Props = {
 };
 
 function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShowThumbnails }: Props) {
+  const formId = useId();
   const [pageBreaks, setPageBreaks] = useState(true);
   const [webpLossless, setWebpLossless] = useState(false);
   const [transparent, setTransparent] = useState(false);
@@ -248,7 +249,7 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
 
   return <section className="editor-panel" aria-label="Tool settings">
     <h2>{id === "compress" ? "Compression settings" : id === "merge" ? "Merge settings" : "Tool settings"}</h2>
-    <form onSubmit={(event) => { event.preventDefault(); if (!busy && action) run(action); }}>
+    <form id={formId} onSubmit={(event) => { event.preventDefault(); if (!busy && action) run(action); }}>
       <fieldset disabled={busy} className="editor-fields">
         {id === "compress" && <>
           <label>Compression mode
@@ -367,11 +368,11 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
         : "Recompress eligible images as JPEG while keeping their resolution. This can reduce image quality. Requires QPDF 12.1 or later."}</p>}
       {id === "resize" && <p className="crop-help">The new page is centered on the current visible area. Content keeps its original scale. Smaller pages can hide content, and larger pages can reveal previously cropped content.</p>}
       {id === "crop" && <CropOptions margins={margins} onMargins={setMargins} preview={preview} busy={busy} />}
-      {!showThumbnails && <div className="form-actions"><button className="primary" type="submit" disabled={busy || !action}>{submit}<Icon name="arrow" size={16} /></button>
+    </form>
+      {!showThumbnails && <div className="form-actions"><button className="primary" type="submit" form={formId} disabled={busy || !action}>{submit}<Icon name="arrow" size={16} /></button>
         {id === "document" && <DocumentLayoutPreview paper={paper === "Letter" ? "letter" : "a4"} disabled={busy} />}
         {id === "reorder" && <button className="secondary" type="button" disabled={busy} onClick={() => setShowThumbnails(true)}>Show thumbnails</button>}
       </div>}
-    </form>
     {id === "reorder" && showThumbnails && <PdfThumbnails preview={preview} busy={busy} onClose={() => setShowThumbnails(false)} onSave={(pages) => run({ kind: "reorder", order: pages.join(", ") })} />}
   </section>;
 }
