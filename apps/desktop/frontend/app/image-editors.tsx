@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { acceptedTypes, readGraphic } from "./pdf-image-placement";
 import { formats, type Format, type ImageRequest, type Preview } from "./image-types";
@@ -13,6 +13,23 @@ export function OutputFormat({ format, setFormat }: { format: Format; setFormat:
   return <label>Output format<select value={format} onChange={(event) => setFormat(event.target.value as Format)}>
     {formats.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
   </select></label>;
+}
+
+function ComparePreview({ preview, children }: { preview: Preview; children: ReactNode }) {
+  const [original, setOriginal] = useState(false);
+  return <div className="compare-image-canvas">
+    <div className="compare-image-controls" role="group" aria-label="Preview comparison">
+      <button type="button" aria-pressed={!original} onClick={() => setOriginal(false)}>Edit preview</button>
+      <button type="button" aria-pressed={original} onClick={() => setOriginal(true)}>Original</button>
+    </div>
+    <figure className="image-preview" style={{ "--image-ratio": preview.width / preview.height } as CSSProperties}>
+      {original ? <>
+        {/* eslint-disable-next-line @next/next/no-img-element -- bounded local source preview */}
+        <img src={`data:image/png;base64,${preview.png}`} alt="Original image before edits" />
+        <figcaption>{preview.width} × {preview.height} px · Original</figcaption>
+      </> : children}
+    </figure>
+  </div>;
 }
 
 export function CropEditor({ preview, busy, run }: EditorProps) {
@@ -46,7 +63,7 @@ export function CropEditor({ preview, busy, run }: EditorProps) {
     event.preventDefault();
     if (valid && !busy) run({ kind: "crop", format, ...rect });
   }}>
-    <figure className="image-preview">
+    <ComparePreview preview={preview}>
       <div className="image-interactive">
         {/* eslint-disable-next-line @next/next/no-img-element -- bounded local source preview */}
         <img src={`data:image/png;base64,${preview.png}`} alt="Image to crop" draggable={false} />
@@ -81,7 +98,7 @@ export function CropEditor({ preview, busy, run }: EditorProps) {
         </div>
       </div>
       <figcaption>Drag to select. Use the arrow keys to move the box.</figcaption>
-    </figure>
+    </ComparePreview>
     <div className="workspace-settings image-settings">
       <fieldset className="editor-fields image-coordinate-fields" disabled={busy}>
         <label>Aspect ratio<select value={ratio} onChange={(event) => preset(event.target.value)}>
@@ -114,7 +131,7 @@ export function RotateEditor({ preview, busy, run }: EditorProps) {
     event.preventDefault();
     if (!busy) run({ kind: "rotate", format, degrees, horizontal, vertical });
   }}>
-    <figure className="image-preview">
+    <ComparePreview preview={preview}>
       <div className="image-rotate-stage">
         {/* eslint-disable-next-line @next/next/no-img-element -- bounded local source preview */}
         <img src={`data:image/png;base64,${preview.png}`} alt="Rotation and flip preview" style={{
@@ -122,7 +139,7 @@ export function RotateEditor({ preview, busy, run }: EditorProps) {
         }} />
       </div>
       <figcaption>Output {width} × {height} px</figcaption>
-    </figure>
+    </ComparePreview>
     <div className="workspace-settings image-settings">
       <fieldset className="editor-fields" disabled={busy}>
         <label>Rotate clockwise<select value={degrees} onChange={(event) => setDegrees(Number(event.target.value))}>
@@ -182,7 +199,7 @@ export function WatermarkEditor({ preview, busy, run }: EditorProps) {
       : { kind: "logo" as const, base64: logo!.url.split(",")[1] };
     run({ kind: "watermark", format, content, x_percent: position.x, y_percent: position.y, width_percent: Number(width), opacity: Number(opacity) });
   }}>
-    <figure className="image-preview">
+    <ComparePreview preview={preview}>
       <div className="image-interactive">
         {/* eslint-disable-next-line @next/next/no-img-element -- bounded local source preview */}
         <img src={`data:image/png;base64,${preview.png}`} alt="Watermark placement preview" draggable={false} />
@@ -213,7 +230,7 @@ export function WatermarkEditor({ preview, busy, run }: EditorProps) {
         </div>
       </div>
       <figcaption>Drag to position the mark. Arrow keys move it by 1%.</figcaption>
-    </figure>
+    </ComparePreview>
     <div className="workspace-settings image-settings">
       <fieldset className="editor-fields image-coordinate-fields" disabled={locked}>
         <label>Watermark type<select value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}><option value="text">Text</option><option value="logo">Image or logo</option></select></label>

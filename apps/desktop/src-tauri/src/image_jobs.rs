@@ -212,19 +212,45 @@ fn selected_image(jobs: &PdfJobs) -> Result<PathBuf, String> {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImagePickerMode {
+    Still,
+    Svg,
+    Gif,
+}
+
 #[tauri::command]
-pub async fn pick_studio_image(app: AppHandle) -> Result<Option<Vec<SourceFile>>, String> {
+pub async fn pick_studio_image(
+    app: AppHandle,
+    mode: Option<ImagePickerMode>,
+) -> Result<Option<Vec<SourceFile>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&jobs.interaction)?;
-        let mut extensions = IMAGE_EXTENSIONS.to_vec();
-        extensions.push("svg");
-        let Some(files) = app
-            .dialog()
-            .file()
-            .add_filter("Images", &extensions)
-            .blocking_pick_files()
-        else {
+        let dialog = app.dialog().file();
+        let files = match mode {
+            Some(ImagePickerMode::Svg) => dialog
+                .add_filter("SVG artwork", &["svg"])
+                .blocking_pick_file()
+                .map(|file| vec![file]),
+            Some(ImagePickerMode::Still) => dialog
+                .add_filter("Images", IMAGE_EXTENSIONS)
+                .blocking_pick_file()
+                .map(|file| vec![file]),
+            Some(ImagePickerMode::Gif) => dialog
+                .set_title("Choose a GIF or select animation frames")
+                .add_filter("Images", IMAGE_EXTENSIONS)
+                .blocking_pick_files(),
+            None => {
+                let mut extensions = IMAGE_EXTENSIONS.to_vec();
+                extensions.push("svg");
+                dialog
+                    .add_filter("Images", &extensions)
+                    .blocking_pick_files()
+            }
+        };
+        let Some(files) = files else {
             return Ok(None);
         };
         let paths = files

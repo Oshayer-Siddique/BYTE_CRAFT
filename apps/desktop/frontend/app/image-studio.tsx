@@ -1,23 +1,23 @@
 "use client";
 
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatBytes, type SourceFile } from "./pdf-result";
 import { CropEditor, RotateEditor, WatermarkEditor, ImageMetadataEditor, SvgEditor, GifEditor } from "./image-editors";
+import type { ImageTool } from "./image-tools";
 import { Icon } from "./studio-icon";
 
 import { formats, compressionFormats, type CompressionFormat, type Format, type ImageRequest, type ImageSummary, type Preview, type ResizeMode, type Size } from "./image-types";
 export type { ImageRequest, ImageSummary } from "./image-types";
 
 type Props = {
-  files: SourceFile[]; order: number[]; busy: boolean; run: (request: ImageRequest) => void;
+  tool: ImageTool; files: SourceFile[]; order: number[]; busy: boolean; run: (request: ImageRequest) => void;
   result: ImageSummary | null; onUse: () => void; onOpen: (folder: boolean) => void;
 };
 
-export default function ImageStudio({ files, order, busy, run, result, onUse, onOpen }: Props) {
+export default function ImageStudio({ tool, files, order, busy, run, result, onUse, onOpen }: Props) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
-  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target" | "crop" | "rotate" | "watermark" | "metadata" | "svg" | "gif">(files[0]?.kind === "svg" ? "svg" : files[0]?.kind === "gif" || files.length > 1 ? "gif" : "convert");
   const [format, setFormat] = useState<Format>("png");
   const [compression, setCompression] = useState<CompressionFormat>("png");
   const [compressionQuality, setCompressionQuality] = useState("82");
@@ -66,9 +66,17 @@ export default function ImageStudio({ files, order, busy, run, result, onUse, on
   }
   const sizeAllowed = !resizing || Boolean(outputSize && outputSize.every((dimension) => dimension <= 16384)
     && outputSize[0] * outputSize[1] <= 16_000_000);
+  const resultPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (result) {
+      resultPanel.current?.focus({ preventScroll: true });
+      resultPanel.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [result]);
   const saved = result?.kind === "saved" ? result : null;
   const savings = saved ? saved.input_bytes - saved.output_bytes : 0;
   return <>
+    {result && <div ref={resultPanel} tabIndex={-1} role="region" aria-label="Image processing result">
     {result?.kind === "no_savings" && <section className="result-panel" aria-label="Image result">
       <div className="result-heading"><h2>Original retained</h2></div>
       <p className="crop-help">The candidate was {formatBytes(result.candidate_bytes)}. The original is {formatBytes(result.input_bytes)}.</p>
@@ -103,21 +111,10 @@ export default function ImageStudio({ files, order, busy, run, result, onUse, on
         <button className="secondary" disabled={busy} onClick={onUse}>Use saved image</button>
       </div>
     </section>}
+    </div>}
     <section className="editor-panel" aria-label="Image tools">
-      <div className="image-tool-list" role="group" aria-label="Image Studio tools">
-        <button type="button" className="secondary" aria-pressed={tool === "convert"} disabled={busy || isSvg} onClick={() => setTool("convert")}>Convert</button>
-        <button type="button" className="secondary" aria-pressed={compressionMode} disabled={busy || isSvg} onClick={() => setTool("compress")}>Compress</button>
-        <button type="button" className="secondary" aria-pressed={targetMode} disabled={busy || isSvg} onClick={() => setTool("target")}>Target size</button>
-        <button type="button" className="secondary" aria-pressed={resizing} disabled={busy || isSvg} onClick={() => setTool("resize")}>Resize</button>
-        <button type="button" className="secondary" aria-pressed={tool === "crop"} disabled={busy || isSvg} onClick={() => setTool("crop")}>Crop</button>
-        <button type="button" className="secondary" aria-pressed={tool === "rotate"} disabled={busy || isSvg} onClick={() => setTool("rotate")}>Rotate & flip</button>
-        <button type="button" className="secondary" aria-pressed={tool === "watermark"} disabled={busy || isSvg} onClick={() => setTool("watermark")}>Watermark</button>
-        <button type="button" className="secondary" aria-pressed={tool === "metadata"} disabled={busy || isSvg} onClick={() => setTool("metadata")}>Metadata</button>
-        <button type="button" className="secondary" aria-pressed={tool === "svg"} disabled={busy} onClick={() => setTool("svg")}>SVG Converter</button>
-        <button type="button" className="secondary" aria-pressed={tool === "gif"} disabled={busy || isSvg} onClick={() => setTool("gif")}>GIF Tools</button>
-      </div>
       <h2>{tool === "gif" ? "GIF Tools" : tool === "svg" ? "SVG Converter" : tool === "metadata" ? "Image Metadata Cleaner" : tool === "watermark" ? "Image Watermark" : tool === "rotate" ? "Rotate & Flip Image" : tool === "crop" ? "Crop Image" : targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
-      {tool === "gif" ? <GifEditor preview={preview} count={files.length} isGif={isGif} order={order} busy={busy} run={run} />
+      {error ? <p className="error-box" role="alert">{error}</p> : ready && !preview ? <p role="status">Loading image preview…</p> : tool === "gif" ? <GifEditor preview={preview} count={files.length} isGif={isGif} order={order} busy={busy} run={run} />
         : tool === "svg" && !isSvg ? <p className="crop-help">Choose an SVG file to render it as PNG, JPEG, or WebP.</p>
         : tool === "svg" ? preview ? <SvgEditor preview={preview} busy={busy} run={run} />
           : error ? <p className="error-box" role="alert">{error}</p> : <p role="status">Rendering SVG preview…</p>

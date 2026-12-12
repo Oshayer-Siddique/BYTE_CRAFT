@@ -78,3 +78,5 @@ The owner approved completing the seven remaining Image Studio tools. Use separa
 | Beta | All 70 tools meet the spec definition of done and native packages install and run on both platforms |
 
 See the [28-day roadmap](roadmap.md), [tool catalog](tool-catalog.md), [security plan](security.md), and [testing plan](testing.md). If schedule pressure grows, reduce optional format breadth before reducing data safety or verification.
+
+The owner requested a usability redesign after the ten tools shipped. BYCR-79 provides file-first and tool-first entry, a compatible tool list alongside the image, and a compact tool selector on small screens. The desktop bundles the Namib Dune photograph for offline use. [Image credit: NASA/JPL-Caltech/MSSS](https://science.nasa.gov/photojournal/two-sizes-of-ripples-on-surface-of-martian-sand-dune/)
