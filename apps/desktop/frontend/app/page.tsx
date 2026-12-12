@@ -9,6 +9,7 @@ import PdfReader from "./pdf-reader";
 import { usePdfPreview } from "./pdf-preview";
 import ResultPanel, { formatBytes, type PdfResult, type SourceFile } from "./pdf-result";
 import ToolSearch from "./tool-search";
+import ImageStudio, { type ImageRequest, type ImageSummary } from "./image-studio";
 import ImagePlacement from "./pdf-image-placement";
 import { TextPlacement } from "./pdf-placement";
 import PdfEditor, { type PdfAction } from "./pdf-editor";
@@ -41,6 +42,8 @@ function PaperStack() {
 }
 
 export default function Home() {
+  const [studio, setStudio] = useState<"pdf" | "image">("pdf");
+  const [imageResult, setImageResult] = useState<ImageSummary | null>(null);
   const [desktop, setDesktop] = useState(false);
   const [activity, setActivity] = useState<"idle" | "selecting" | "processing">("idle");
   const [batchProgress, setBatchProgress] = useState<BatchProgress | null>(null);
@@ -73,13 +76,13 @@ export default function Home() {
     if (activity !== "processing") return;
     let active = true;
     const interval = window.setInterval(() => {
-      void invoke<boolean>("pdf_is_running").then(
+      void invoke<boolean>(studio === "image" ? "image_is_running" : "pdf_is_running").then(
         (value) => { if (active) setRunning(value); },
         () => { if (active) setRunning(false); },
       );
     }, 250);
     return () => { active = false; window.clearInterval(interval); };
-  }, [activity]);
+  }, [activity, studio]);
 
   useEffect(() => {
     void Promise.resolve().then(() => {
@@ -110,7 +113,7 @@ export default function Home() {
     });
   }
 
-  async function selectFiles(source: "pick_images" | "pick_office" | "pick_document" | "pick_pdfs" | "take_pdf_drop" | "clear_pdf_selection" | "select_saved_pdf") {
+  async function selectFiles(source: "pick_studio_image" | "select_saved_image" | "pick_images" | "pick_office" | "pick_document" | "pick_pdfs" | "take_pdf_drop" | "clear_pdf_selection" | "select_saved_pdf") {
     if (interaction.current) return;
     interaction.current = true;
     setActivity("selecting");
@@ -126,6 +129,11 @@ export default function Home() {
         setOrder(selection.map((_, index) => index));
         setSelectionVersion((version) => version + 1);
         setResult(null);
+        setImageResult(null);
+        if (studio === "image" && selection.length && selection[0].kind !== "image") {
+          setStudio("pdf");
+          navigate(null, null);
+        }
         if (source === "select_saved_pdf") navigate(null, null);
         else if (selection.length && tool && !acceptsFiles(tool.id, selection.length, selection[0].kind)
           && (tool.group === "Convert" || selection[0].kind !== "pdf")) navigate(null, null);
@@ -190,8 +198,27 @@ export default function Home() {
     finally { activeBatch.current = false; setBatchProgress(null); interaction.current = false; setRunning(false); setCancelling(false); setActivity("idle"); }
   }
 
+  async function processImage(request: ImageRequest) {
+    if (interaction.current) return;
+    interaction.current = true;
+    setActivity("processing");
+    setImageResult(null);
+    setError("");
+    try { setImageResult(await invoke<ImageSummary | null>("run_studio_image", { request })); }
+    catch (error) { setError(String(error)); }
+    finally { interaction.current = false; setRunning(false); setCancelling(false); setActivity("idle"); }
+  }
+
+  function switchStudio(next: "pdf" | "image") {
+    if (next === studio) { navigate(null, null); return; }
+    setStudio(next);
+    setImageResult(null);
+    navigate(null, null);
+    if (next === "image" && files.length && sourceKind !== "image") void selectFiles("clear_pdf_selection");
+  }
+
   async function cancel() {
-    try { setCancelling(await invoke<boolean>("cancel_pdf")); }
+    try { setCancelling(await invoke<boolean>(studio === "image" ? "cancel_studio_image" : "cancel_pdf")); }
     catch (error) { setError(String(error)); }
   }
 
@@ -202,14 +229,16 @@ export default function Home() {
   }
 
   const status = activity === "selecting" ? "Choose source files."
-    : activity === "processing" ? cancelling ? "Cancelling PDF job…" : batchProgress ? batchProgress.file ? `Processing ${batchProgress.file} · ${batchProgress.completed} of ${batchProgress.total} files complete` : `Saving results · ${batchProgress.completed} of ${batchProgress.total} files complete` : running ? "Processing PDF…" : "Choose an output location."
+    : activity === "processing" ? cancelling ? "Cancelling job…" : batchProgress ? batchProgress.file ? `Processing ${batchProgress.file} · ${batchProgress.completed} of ${batchProgress.total} files complete` : `Saving results · ${batchProgress.completed} of ${batchProgress.total} files complete` : running ? studio === "image" ? "Processing image…" : "Processing PDF…" : "Choose an output location."
+    : imageResult ? "Saved the image copy."
     : result?.kind === "no_savings" ? result.target_bytes !== null && result.input_bytes <= result.target_bytes ? "The original already meets the target size." : "Compression could not produce a smaller copy."
     : result?.kind === "protected" ? "Saved the protected PDF."
     : result?.kind === "text" ? "Saved the text file."
     : result?.kind === "files" ? `Saved ${result.files} ${result.files === 1 ? "file" : "files"}.`
     : result?.kind === "split" ? `Saved ${result.parts} PDF ${result.parts === 1 ? "file" : "files"}.`
     : result?.kind === "saved" ? `Saved ${result.pages} ${result.pages === 1 ? "page" : "pages"}.` : "";
-  const picker = (tool ? tool.id === "images" : sourceKind === "image")
+  const picker = studio === "image" ? { command: "pick_studio_image", label: "Choose image", drop: "Drop your image here" } as const
+    : (tool ? tool.id === "images" : sourceKind === "image")
     ? { command: "pick_images", label: "Choose images", drop: "Drop your images here" } as const
     : (tool ? tool.id === "document" : sourceKind === "document")
       ? { command: "pick_document", label: "Choose document", drop: "Drop your document here" } as const
@@ -218,7 +247,7 @@ export default function Home() {
         : { command: "pick_pdfs", label: "Choose PDFs", drop: "Drop your PDFs here" } as const;
   const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles(picker.command)}><Icon name="folder" size={17} />{files.length ? (sourceKind === "document" || sourceKind === "office") ? "Change document" : "Change files" : picker.label}</button>;
   const intake = !files.length ? <section className="intake" aria-label="Open files">
-    <div className="intake-copy"><h2>{picker.drop}</h2><p>{tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
+    <div className="intake-copy"><h2>{picker.drop}</h2><p>{studio === "image" ? "JPEG, PNG, WebP, BMP, and TIFF" : tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
       {select}{!desktop && <small>File access requires the desktop app.</small>}
     </div><PaperStack />
   </section> : <section className="source-panel" aria-label={sourceKind === "image" ? "Selected images" : (sourceKind === "document" || sourceKind === "office") ? "Selected document" : "Selected PDFs"}>
@@ -238,25 +267,30 @@ export default function Home() {
       <div className="brand-line"><Brand /><button className="menu-toggle icon-button" aria-expanded={menu} aria-controls="studio-nav" aria-label="Workspace navigation" onClick={() => setMenu(!menu)}><Icon name={menu ? "close" : "menu"} /></button></div>
       <nav id="studio-nav" aria-label="Workspace">
         <p className="rail-label">Workspace</p>
-        <button aria-current={!group ? "page" : undefined} disabled={busy} onClick={() => navigate(null, null)}><Icon name="studio" />PDF Studio</button>
+        <button aria-current={studio === "pdf" && !group ? "page" : undefined} disabled={busy} onClick={() => switchStudio("pdf")}><Icon name="studio" />PDF Studio</button>
+        <button aria-current={studio === "image" ? "page" : undefined} disabled={busy} onClick={() => switchStudio("image")}><Icon name="images" />Image Studio</button>
+        {studio === "pdf" && <>
         <button aria-current={group === "Favorites" ? "page" : undefined} disabled={busy} onClick={() => navigate(null, "Favorites")}><Icon name="star" />Favorites</button>
         <p className="rail-label collection-label">Tool groups</p>
         {groups.map((item) => <button key={item} aria-current={group === item ? "page" : undefined} disabled={busy} onClick={() => navigate(null, item)}><Icon name={groupIcon[item]} />{item}</button>)}
+        </>}
       </nav>
       <AppearanceControl />
     </aside>
     <main id="content" className="workspace">
-      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>PDF Studio</b></div><div className="top-actions"><ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} /><span className="local-indicator"><i />On device</span></div></header>
+      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>{studio === "image" ? "Image Studio" : "PDF Studio"}</b></div><div className="top-actions">{studio === "pdf" && <ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} />}<span className="local-indicator"><i />On device</span></div></header>
       <div className="desk">
         {tool && <button className="back" disabled={busy} onClick={() => navigate(null)}><Icon name="back" size={16} />Back to tools</button>}
-        <header className="page-heading"><div className="title-line"><h1 tabIndex={-1} ref={title}>{tool?.name ?? group ?? "PDF Studio"}</h1>{tool && <FavoriteButton item={tool} saved={favorites.includes(tool.id)} toggle={() => toggleFavorite(tool.id)} />}</div><p>{tool?.description ?? (group === "Favorites" ? "Your saved tools, ready to use." : group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>
+        <header className="page-heading"><div className="title-line"><h1 tabIndex={-1} ref={title}>{studio === "image" ? "Image Studio" : tool?.name ?? group ?? "PDF Studio"}</h1>{tool && <FavoriteButton item={tool} saved={favorites.includes(tool.id)} toggle={() => toggleFavorite(tool.id)} />}</div><p>{studio === "image" ? "Convert images locally and save a copy." : tool?.description ?? (group === "Favorites" ? "Your saved tools, ready to use." : group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>
         {(tool || !group || files.length > 0) && intake}
-        <div className="feedback" role="status" aria-live="polite">{status && <div className={result ? "completion-status" : "progress-box"}>{status}</div>}</div>
+        <div className="feedback" role="status" aria-live="polite">{status && <div className={result || imageResult ? "completion-status" : "progress-box"}>{status}</div>}</div>
         {batchProgress && <progress className="batch-progress" aria-label="Batch files complete" value={batchProgress.completed} max={batchProgress.total} />}
         {result && <ResultPanel result={result} selectedBytes={files.reduce((total, file) => total + file.bytes, 0)} busy={busy} onUse={() => selectFiles("select_saved_pdf")} onOpen={openOutput} />}
         {running && <button className="secondary" disabled={cancelling} onClick={cancel}>Cancel job</button>}
         {error && <p className="error-box" role="alert">{error}</p>}
-        {tool ? files.length > 0 && (acceptsFiles(tool.id, files.length, sourceKind)
+        {studio === "image" ? <ImageStudio key={selectionVersion} files={files} busy={busy} run={processImage}
+          result={imageResult} onUse={() => selectFiles("select_saved_image")} onOpen={openOutput} />
+          : tool ? files.length > 0 && (acceptsFiles(tool.id, files.length, sourceKind)
           ? tool.id === "compare" ? <ComparePdf key={`${selectionVersion}-${order.join("-")}`} revision={selectionVersion} order={order} names={files.map((file) => file.name)} />
           : tool.id === "add-text" ? <TextPlacement key={selectionVersion} preview={preview} busy={busy} run={processPdf} />
             : tool.id === "add-image" ? <ImagePlacement key={selectionVersion} preview={preview} busy={busy} run={processPdf} />

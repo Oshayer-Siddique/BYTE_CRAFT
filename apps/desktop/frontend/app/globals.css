@@ -366,3 +366,11 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 .precise-redaction { display: grid; gap: .55rem; }
 .precise-redaction legend { font-size: .82rem; font-weight: 600; padding-bottom: .35rem; }
 .precise-redaction > button { justify-self: start; }
+
+.image-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem); gap: 1rem; align-items: start; }
+.image-preview { display: grid; place-items: center; gap: .65rem; min-height: 15rem; padding: .8rem; background: var(--well); border: 1px solid var(--line); border-radius: .5rem; }
+.image-preview img { max-width: 100%; max-height: 33rem; object-fit: contain; border-radius: .25rem; background: repeating-conic-gradient(#d7d9e0 0 25%, #f6f6f9 0 50%) 0 / 16px 16px; }
+.image-preview figcaption { color: var(--subtle); font-size: .82rem; }
+.image-settings .editor-fields { grid-template-columns: minmax(0, 1fr); }
+.image-settings .crop-help { margin: 0; }
+@media (max-width: 680px) { .image-workspace { grid-template-columns: minmax(0, 1fr); } }

@@ -14,6 +14,12 @@ fn main() {
         .on_window_event(pdf_jobs::file_drop)
         .invoke_handler(tauri::generate_handler![
             app_version,
+            pdf_jobs::image_jobs::pick_studio_image,
+            pdf_jobs::image_jobs::preview_studio_image,
+            pdf_jobs::image_jobs::run_studio_image,
+            pdf_jobs::image_jobs::cancel_studio_image,
+            pdf_jobs::image_jobs::image_is_running,
+            pdf_jobs::image_jobs::select_saved_image,
             pdf_jobs::pick_pdfs,
             pdf_jobs::pick_images,
             pdf_jobs::pick_document,

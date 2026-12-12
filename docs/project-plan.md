@@ -61,6 +61,10 @@ After the 32 v0.1 PDF tools, the owner approved continuous scrolling and six add
 
 The owner approved five improvements for the existing tools. BYCR-64 extends the PDF.js reader with Fit Width, local text search, and a stored page per PDF. BYCR-65 shares the thumbnail, preview, and settings layout for placement tools. BYCR-66 adds affected-page and redaction review plus a disposable preview produced by the document export pipeline. BYCR-67 reports batch progress and exposes actions on verified outputs. BYCR-68 improves keyboard access and precise input. The update uses the existing desktop architecture and dependencies.
 
+## Image Studio
+
+The owner approved starting Image Studio after PDF Studio. The first milestone is conversion, compression, and resize through a shared preview and settings panel. Reuse the existing Tauri file dialogs, local job state, atomic output publication, and pinned Rust image codecs. Start with JPEG, PNG, WebP, BMP, and TIFF. Verify animation, icon, and AVIF routes separately before exposing them.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

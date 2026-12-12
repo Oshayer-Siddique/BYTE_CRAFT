@@ -1,0 +1,193 @@
+use super::{
+    Interaction, PdfJobs, SavedOutput, SourceFile, SourceKind, lock_error, pick_conversion_source,
+    replace_selection,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use bytecraft_core::raster_image::{self, IMAGE_EXTENSIONS, RasterImageFormat};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Format {
+    Jpeg,
+    Png,
+    Webp,
+    Bmp,
+    Tiff,
+}
+
+impl From<Format> for RasterImageFormat {
+    fn from(value: Format) -> Self {
+        match value {
+            Format::Jpeg => Self::Jpeg,
+            Format::Png => Self::Png,
+            Format::Webp => Self::WebP,
+            Format::Bmp => Self::Bmp,
+            Format::Tiff => Self::Tiff,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ImageRequest {
+    format: Format,
+    quality: u8,
+}
+
+#[derive(Serialize)]
+pub struct PreviewResult {
+    format: &'static str,
+    width: u32,
+    height: u32,
+    png: String,
+}
+
+#[derive(Serialize)]
+pub struct ImageSummary {
+    path: String,
+    format: &'static str,
+    width: u32,
+    height: u32,
+    input_bytes: u64,
+    output_bytes: u64,
+}
+
+fn selected_image(jobs: &PdfJobs) -> Result<PathBuf, String> {
+    let selection = jobs.selection.lock().map_err(lock_error)?;
+    match selection.paths.as_slice() {
+        [source] if selection.kind == Some(SourceKind::Image) => Ok(source.clone()),
+        _ => Err("Choose one image to open in Image Studio.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn pick_studio_image(app: AppHandle) -> Result<Option<Vec<SourceFile>>, String> {
+    pick_conversion_source(app, SourceKind::Image, "Images", IMAGE_EXTENSIONS).await
+}
+
+#[tauri::command]
+pub async fn preview_studio_image(app: AppHandle) -> Result<PreviewResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _preview = Interaction::acquire(&jobs.image_preview)?;
+        let image = raster_image::preview(&selected_image(&jobs)?, || false)
+            .map_err(|error| error.to_string())?;
+        Ok(PreviewResult {
+            format: image.format.extension(),
+            width: image.width,
+            height: image.height,
+            png: STANDARD.encode(image.png),
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn run_studio_image(
+    app: AppHandle,
+    request: ImageRequest,
+) -> Result<Option<ImageSummary>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let source = selected_image(&jobs)?;
+        *jobs.last_output.lock().map_err(lock_error)? = None;
+        *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
+        let format = RasterImageFormat::from(request.format);
+        let extension = format.extension();
+        let stem = source
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("image");
+        let Some(target) = app
+            .dialog()
+            .file()
+            .set_title("Save image copy")
+            .set_file_name(format!("{stem}-converted.{extension}"))
+            .add_filter("Image", format.file_extensions())
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let target = target.into_path().map_err(|error| error.to_string())?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        *jobs.image_cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
+        let image = raster_image::convert(&source, &target, format, request.quality, || {
+            cancel.load(Ordering::Acquire)
+        });
+        *jobs.image_cancel.lock().map_err(lock_error)? = None;
+        let image = image.map_err(|error| error.to_string())?;
+        let actual_extension = format
+            .file_extensions()
+            .iter()
+            .copied()
+            .find(|extension| {
+                image
+                    .path
+                    .extension()
+                    .and_then(|suffix| suffix.to_str())
+                    .is_some_and(|suffix| suffix.eq_ignore_ascii_case(extension))
+            })
+            .unwrap_or(extension);
+        *jobs.last_output.lock().map_err(lock_error)? = Some(SavedOutput {
+            path: image.path.clone(),
+            extension: Some(actual_extension),
+        });
+        Ok(Some(ImageSummary {
+            path: image.path.to_string_lossy().into_owned(),
+            format: extension,
+            width: image.width,
+            height: image.height,
+            input_bytes: image.input_bytes,
+            output_bytes: image.output_bytes,
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn cancel_studio_image(jobs: State<'_, PdfJobs>) -> Result<bool, String> {
+    let state = jobs.image_cancel.lock().map_err(lock_error)?;
+    let Some(cancel) = state.as_ref() else {
+        return Ok(false);
+    };
+    cancel.store(true, Ordering::Release);
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn image_is_running(jobs: State<'_, PdfJobs>) -> Result<bool, String> {
+    Ok(jobs.image_cancel.lock().map_err(lock_error)?.is_some())
+}
+
+#[tauri::command]
+pub async fn select_saved_image(app: AppHandle) -> Result<Vec<SourceFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let output = jobs
+            .last_output
+            .lock()
+            .map_err(lock_error)?
+            .clone()
+            .filter(|item| {
+                item.extension
+                    .is_some_and(|extension| IMAGE_EXTENSIONS.contains(&extension))
+            })
+            .ok_or("There is no saved image to use.")?;
+        replace_selection(&jobs, vec![output.path], Some(SourceKind::Image))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}

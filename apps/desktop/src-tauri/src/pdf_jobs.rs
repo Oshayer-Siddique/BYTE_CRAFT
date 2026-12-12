@@ -1,3 +1,6 @@
+#[path = "image_jobs.rs"]
+pub mod image_jobs;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytecraft_core::{
     format::{FileFormat, PDF_IMAGE_FORMATS, detect},
@@ -51,6 +54,8 @@ pub struct PdfJobs {
     selection: Mutex<Selection>,
     last_saved_pdf: Mutex<Option<PathBuf>>,
     last_output: Mutex<Option<SavedOutput>>,
+    image_preview: AtomicBool,
+    image_cancel: Mutex<Option<Arc<AtomicBool>>>,
     document_preview: Mutex<Option<Arc<AtomicBool>>>,
     dropped: Mutex<Option<Result<Vec<PathBuf>, String>>>,
     queue: Mutex<(JobQueue, Option<JobId>)>,
@@ -64,6 +69,8 @@ impl Default for PdfJobs {
             dropped: Mutex::default(),
             last_saved_pdf: Mutex::default(),
             last_output: Mutex::default(),
+            image_preview: AtomicBool::new(false),
+            image_cancel: Mutex::default(),
             document_preview: Mutex::default(),
             queue: Mutex::new((JobQueue::new(NonZeroUsize::MIN, NonZeroUsize::MIN), None)),
             interaction: AtomicBool::new(false),
