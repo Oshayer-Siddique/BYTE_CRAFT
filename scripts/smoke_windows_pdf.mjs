@@ -557,6 +557,7 @@ try {
   await nativeDialog(app.pid, markdown);
   await click("Preview layout");
   await poll(() => evaluate('Boolean(document.querySelector(".reader-area canvas:not([hidden])"))'), "The document layout preview did not render.", 35_000);
+  assert(await evaluate('!document.querySelector(".reader[open]").closest("form")'), "Preview controls shared the export form.");
   await key("Escape", "Escape", 27);
   await poll(() => evaluate('!document.querySelector(".reader[open]")'), "The export preview did not close.");
   const documentPdf = join(directory, "document.pdf");
@@ -572,6 +573,8 @@ try {
   await evaluate(`document.querySelector('[aria-label="Placement preview"]').focus()`);
   await key("ArrowRight", "ArrowRight", 39);
   await poll(() => evaluate('[...document.querySelectorAll(".placement-fields label")].find(label => label.textContent.includes("From left")).querySelector("input").value === "51"'), "Arrow keys did not move the placement.");
+  await click("Undo position");
+  await poll(() => evaluate('[...document.querySelectorAll(".placement-fields label")].find(label => label.textContent.includes("From left")).querySelector("input").value === "50"'), "Undo did not restore the keyboard move.");
   await evaluate('document.querySelector(".placement-text textarea").focus()');
   await command("Input.insertText", { text: "Placed from the desktop" });
   await evaluate('document.querySelector(".crop-surface").scrollIntoView({ block: "center" })');
