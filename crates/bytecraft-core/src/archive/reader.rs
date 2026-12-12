@@ -60,7 +60,7 @@ impl Codec {
     }
 }
 
-fn checked_path(path: &str, directory: bool) -> io::Result<String> {
+pub(super) fn checked_path(path: &str, directory: bool) -> io::Result<String> {
     let path = path.strip_prefix("./").unwrap_or(path);
     let path = if directory {
         path.strip_suffix('/').unwrap_or(path)
@@ -541,33 +541,6 @@ pub fn inspect_archive(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::checked_path;
-
-    #[test]
-    fn archive_paths_must_be_portable_relative_paths() {
-        for path in [
-            "",
-            ".",
-            "..",
-            "/absolute",
-            "C:/absolute",
-            "one/../two",
-            "one//two",
-            "COM1.txt",
-            "one/trailing.",
-        ] {
-            assert!(checked_path(path, false).is_err(), "{path}");
-        }
-        assert_eq!(
-            checked_path("./folder/বাংলা.txt", false).unwrap(),
-            "folder/বাংলা.txt"
-        );
-        assert_eq!(checked_path("empty/", true).unwrap(), "empty");
-    }
-}
-
 pub enum EntryPreview {
     Text(String),
     Image(crate::raster_image::ImagePreview),
@@ -633,4 +606,31 @@ pub fn preview_entry(
     crate::raster_image::preview(temporary.path(), cancelled)
         .map(EntryPreview::Image)
         .map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_path;
+
+    #[test]
+    fn archive_paths_must_be_portable_relative_paths() {
+        for path in [
+            "",
+            ".",
+            "..",
+            "/absolute",
+            "C:/absolute",
+            "one/../two",
+            "one//two",
+            "COM1.txt",
+            "one/trailing.",
+        ] {
+            assert!(checked_path(path, false).is_err(), "{path}");
+        }
+        assert_eq!(
+            checked_path("./folder/বাংলা.txt", false).unwrap(),
+            "folder/বাংলা.txt"
+        );
+        assert_eq!(checked_path("empty/", true).unwrap(), "empty");
+    }
 }

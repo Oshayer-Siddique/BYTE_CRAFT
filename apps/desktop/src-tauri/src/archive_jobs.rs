@@ -16,6 +16,7 @@ pub struct ArchiveJobs {
     contents: Mutex<Vec<PathBuf>>,
     archive: Mutex<Vec<PathBuf>>,
     batch: Mutex<Vec<PathBuf>>,
+    edit_additions: Mutex<Vec<PathBuf>>,
     saved_archive: Mutex<Option<PathBuf>>,
     cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
@@ -590,6 +591,131 @@ pub async fn run_archive_batch(
                     },
                 })
                 .collect(),
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ArchiveEdit {
+    Remove { path: String },
+    Rename { path: String, name: String },
+}
+
+#[tauri::command]
+pub async fn select_zip_additions(app: AppHandle) -> Result<Option<Vec<ArchiveSource>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&workspace.interaction)?;
+        let Some(files) = app
+            .dialog()
+            .file()
+            .set_title("Add files to ZIP")
+            .blocking_pick_files()
+        else {
+            return Ok(None);
+        };
+        let jobs = app.state::<ArchiveJobs>();
+        let mut selected = jobs.edit_additions.lock().map_err(lock_error)?;
+        let mut next = selected.clone();
+        for file in files {
+            let path = file.into_path().map_err(|error| error.to_string())?;
+            if !next.contains(&path) {
+                if next.len() == MAX_ARCHIVE_ENTRIES {
+                    return Err("Choose up to 4,096 files.".into());
+                }
+                next.push(path);
+            }
+        }
+        let entries = sources(&next)?;
+        *selected = next;
+        Ok(Some(entries))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn remove_zip_additions(
+    workspace: State<'_, PdfJobs>,
+    jobs: State<'_, ArchiveJobs>,
+    index: Option<usize>,
+) -> Result<Vec<ArchiveSource>, String> {
+    let _interaction = Interaction::acquire(&workspace.interaction)?;
+    let mut selected = jobs.edit_additions.lock().map_err(lock_error)?;
+    let mut next = selected.clone();
+    if let Some(index) = index {
+        if index >= next.len() {
+            return Err("That file is no longer selected.".into());
+        }
+        next.remove(index);
+    } else {
+        next.clear();
+    }
+    let entries = sources(&next)?;
+    *selected = next;
+    Ok(entries)
+}
+
+#[tauri::command]
+pub async fn run_zip_edit(
+    app: AppHandle,
+    changes: Vec<ArchiveEdit>,
+) -> Result<Option<ArchiveResult>, String> {
+    use bytecraft_core::archive::{ZipChange, edit_zip};
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&workspace.interaction)?;
+        let jobs = app.state::<ArchiveJobs>();
+        let paths = jobs.archive.lock().map_err(lock_error)?.clone();
+        let [archive] = paths.as_slice() else {
+            return Err("Choose one ZIP file.".into());
+        };
+        let additions = jobs.edit_additions.lock().map_err(lock_error)?.clone();
+        if changes.is_empty() && additions.is_empty() {
+            return Err("Add at least one change.".into());
+        }
+        let changes = changes
+            .into_iter()
+            .map(|change| match change {
+                ArchiveEdit::Remove { path } => ZipChange::Remove { path },
+                ArchiveEdit::Rename { path, name } => ZipChange::Rename { path, name },
+            })
+            .collect::<Vec<_>>();
+        let stem = archive.file_stem().unwrap_or_default().to_string_lossy();
+        let Some(target) = app
+            .dialog()
+            .file()
+            .set_title("Save updated ZIP")
+            .set_file_name(format!("{stem}-edited.zip"))
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let mut target = target.into_path().map_err(|error| error.to_string())?;
+        if target.extension().is_none() {
+            target.set_extension("zip");
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *jobs.cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
+        let edited = edit_zip(archive, &target, &additions, &changes, || {
+            cancel.load(Ordering::Acquire)
+        });
+        *jobs.cancel.lock().map_err(lock_error)? = None;
+        let edited = edited.map_err(|error| error.to_string())?;
+        *jobs.edit_additions.lock().map_err(lock_error)? = Vec::new();
+        *jobs.saved_archive.lock().map_err(lock_error)? = Some(edited.path.clone());
+        *workspace.last_output.lock().map_err(lock_error)? = Some(SavedOutput {
+            path: edited.path.clone(),
+            extension: Some("zip"),
+        });
+        Ok(Some(ArchiveResult {
+            path: edited.path.to_string_lossy().into_owned(),
+            entries: edited.entries,
+            input_bytes: edited.input_bytes,
+            output_bytes: edited.output_bytes,
         }))
     })
     .await

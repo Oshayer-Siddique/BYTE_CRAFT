@@ -1,3 +1,5 @@
+mod edit;
+pub use edit::{ZipChange, edit_zip};
 mod batch;
 pub use batch::{BatchItem, MAX_BATCH_ARCHIVES, extract_batch};
 mod reader;

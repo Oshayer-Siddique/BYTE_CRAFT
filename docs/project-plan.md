@@ -73,6 +73,8 @@ The owner approved starting Archive Studio. BYCR-80 adds Create Archive for ZIP,
 
 BYCR-85 organizes Archive Studio around the five tasks. File selections for packing and for opening an archive remain available when switching tasks. Users can remove an individual input, send a saved archive into Inspector, and filter the entry list by path.
 
+The owner approved previews for supported text and image entries, batch extraction, and ZIP editing. BYCR-86 previews entries from Inspector. BYCR-87 extracts up to 32 archives with per-file results. BYCR-88 lets users add, remove, and rename entries in unencrypted ZIP archives by saving a new copy. These extend the existing Archive Studio tools.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

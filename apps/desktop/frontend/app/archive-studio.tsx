@@ -11,6 +11,8 @@ type Format = "zip" | "tar" | "tar_gz" | "tar_bz2" | "tar_xz" | "tar_zst" | "sev
 type Source = { name: string; directory: boolean; bytes: number | null };
 type Result = { path: string; entries: number; input_bytes: number; output_bytes: number };
 
+type ZipChange = { kind: "remove"; path: string } | { kind: "rename"; path: string; name: string };
+
 type BatchResult = { destination: string; total: number; items: { name: string; path: string | null; error: string | null }[] };
 type BatchProgress = { completed: number; total: number; name: string };
 
@@ -87,6 +89,10 @@ export default function ArchiveStudio({ desktop, onBusy }: {
   const [preview, setPreview] = useState<{ path: string; value: Preview } | null>(null);
   const previewTrigger = useRef<HTMLButtonElement>(null);
   const [inspection, setInspection] = useState<Inspection | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [changes, setChanges] = useState<ZipChange[]>([]);
+  const [additions, setAdditions] = useState<Source[]>([]);
+  const [rename, setRename] = useState<{ path: string; name: string } | null>(null);
   const [entryQuery, setEntryQuery] = useState("");
   const [integrity, setIntegrity] = useState(false);
   const [batch, setBatch] = useState(false);
@@ -127,6 +133,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       const next = await invoke<Source[] | null>("select_archive_sources", { selection, singleArchive, batch });
       if (next) {
         setFiles(next);
+        setEditing(false);
         setBatchResult(null);
         setResult(null);
         setInspection(null);
@@ -177,6 +184,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       try {
         if (tool === "inspect") {
           setInspection(null);
+          setEditing(false);
           setEntryQuery("");
           setInspection(await invoke<Inspection>("run_archive_inspect", { password: password || null, integrity }));
           return;
@@ -217,7 +225,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
   }
 
   function switchTool(next: Tool, loadSaved = false) {
-    if (next === tool) return;
+    if (next === tool && !loadSaved) return;
     void run(async () => {
       const nextSingle = usesArchive(next);
       if (loadSaved) {
@@ -234,6 +242,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       setIntegrity(false);
       setBatch(false);
       setBatchResult(null);
+      setEditing(false);
       setTool(next);
     });
   }
@@ -252,6 +261,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
   function remove(index: number | null) {
     void run(async () => {
       setFiles(await invoke<Source[]>("remove_archive_sources", { singleArchive, index, batch }));
+      setEditing(false);
       setBatchResult(null);
       setResult(null);
       setInspection(null);
@@ -259,8 +269,52 @@ export default function ArchiveStudio({ desktop, onBusy }: {
     });
   }
 
+  function startEdit() {
+    void run(async () => {
+      await invoke("remove_zip_additions", { index: null });
+      setChanges([]);
+      setAdditions([]);
+      setRename(null);
+      setResult(null);
+      setEditing(true);
+    });
+  }
+
+  function addZipFiles() {
+    void run(async () => {
+      const selected = await invoke<Source[] | null>("select_zip_additions");
+      if (selected) setAdditions(selected);
+    });
+  }
+
+  function saveZipEdit() {
+    void run(async () => {
+      setRunning(true);
+      try {
+        const saved = await invoke<Result | null>("run_zip_edit", { changes });
+        if (saved) {
+          setEditing(false);
+          setInspection(null);
+          setResult(saved);
+        }
+      } finally {
+        setRunning(false);
+        setCancelling(false);
+      }
+    });
+  }
+
+  function queueChange(change: ZipChange) {
+    setChanges(previous => [...previous.filter(item => item.path !== change.path), change]);
+    setRename(null);
+  }
+
   const visibleEntries = inspection?.entries.filter(entry => entry.path.toLowerCase().includes(entryQuery.trim().toLowerCase())) ?? [];
   const inspect = tool === "inspect";
+  const editableZip = inspection?.format === "ZIP" && inspection.entries.every(entry => !entry.encrypted);
+  const editNames = new Map(changes.map(change => [change.path, change]));
+  const renameAllowed = rename && rename.name.trim().length > 0 && !/[\\/]/.test(rename.name)
+    && rename.name !== rename.path.split("/").at(-1);
   const extract = tool === "extract";
   const formatInfo = formats.find(item => item.id === format);
   const canChoose = desktop && !working;
@@ -341,7 +395,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
               <p className="archive-option-note">Use at least 8 characters. AES-256 encrypts file contents. File names stay visible.</p>
             </>}
             {inspect && <label className="check-option"><input type="checkbox" checked={integrity}
-              onChange={event => { setIntegrity(event.target.checked); setInspection(null); }} /><span>Test integrity<small>Read entry data and check available checksums.</small></span></label>}
+              onChange={event => { setIntegrity(event.target.checked); setInspection(null); setEditing(false); }} /><span>Test integrity<small>Read entry data and check available checksums.</small></span></label>}
             {extract && <p className="archive-option-note">{batch ? "Choose a shared destination. The optional password applies to all archives." : "Choose a destination next. ByteCraft creates a separate folder for the contents."}</p>}
           </fieldset>
           <div className="archive-submit">
@@ -361,11 +415,14 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       <div className="archive-panel-heading">
         <div><h3>{inspection.entries.length.toLocaleString()} {inspection.entries.length === 1 ? "entry" : "entries"}</h3>
           <p>{inspection.format} · {formatBytes(inspection.input_bytes)}{inspection.checked && " · Integrity check passed"}</p></div>
-        <label className="archive-entry-search"><Icon name="search" size={16} /><input type="search" aria-label="Filter by file name or path" placeholder="Filter by file name or path" value={entryQuery} onChange={event => setEntryQuery(event.target.value)} /></label>
+        <div className="archive-inspector-actions">
+          {editableZip && !editing && <button className="secondary small" disabled={working} onClick={startEdit}><Icon name="edit" size={16} />Edit ZIP</button>}
+          <label className="archive-entry-search"><Icon name="search" size={16} /><input type="search" aria-label="Filter by file name or path" placeholder="Filter by file name or path" value={entryQuery} onChange={event => setEntryQuery(event.target.value)} /></label>
+        </div>
       </div>
       <div className="archive-table" tabIndex={0} role="region" aria-label="Archive entry details">
         <table>
-          <thead><tr><th scope="col">Path</th><th scope="col">Size</th><th scope="col">Compressed</th><th scope="col">Modified</th><th scope="col">Method</th></tr></thead>
+          <thead><tr><th scope="col">Path</th><th scope="col">Size</th><th scope="col">Compressed</th><th scope="col">Modified</th><th scope="col">Method</th>{editing && <th scope="col">Edit</th>}</tr></thead>
           <tbody>{visibleEntries.map(entry => <tr key={entry.path}>
             <td>{!entry.directory && canPreviewEntry(entry.path, entry.bytes)
               ? <button type="button" className="archive-entry-link" disabled={working}
@@ -374,11 +431,42 @@ export default function ArchiveStudio({ desktop, onBusy }: {
             <td>{entry.bytes === null ? "—" : formatBytes(entry.bytes)}</td>
             <td>{entry.compressed_bytes === null ? "—" : formatBytes(entry.compressed_bytes)}</td>
             <td>{modifiedDate(entry.modified)}</td><td>{entry.method}{entry.encrypted && " · Encrypted"}</td>
+            {editing && <td><div className="archive-row-edits">
+              {editNames.has(entry.path) ? <button className="text-button" disabled={working} onClick={() => setChanges(previous => previous.filter(item => item.path !== entry.path))}>Undo</button>
+              : <>
+                <button className="text-button" aria-label={`Rename ${entry.path}`} disabled={working} onClick={() => setRename({ path: entry.path, name: entry.path.split("/").at(-1) ?? "" })}>Rename</button>
+                <button className="text-button" aria-label={`Remove ${entry.path} from ZIP`} disabled={working} onClick={() => queueChange({ kind: "remove", path: entry.path })}>Remove</button>
+              </>}
+            </div></td>}
           </tr>)}
-            {!visibleEntries.length && <tr><td colSpan={5}>{entryQuery.trim() ? "No paths match your search." : "This archive is empty."}</td></tr>}
+            {!visibleEntries.length && <tr><td colSpan={editing ? 6 : 5}>{entryQuery.trim() ? "No paths match your search." : "This archive is empty."}</td></tr>}
           </tbody>
         </table>
       </div>
+      {editing && <div className="archive-zip-editor" aria-label="Review ZIP changes">
+        <div className="archive-panel-heading"><div><h3>ZIP changes</h3>
+          <p>Save an updated copy. Added files go at the archive root.</p></div>
+          <button className="secondary" disabled={working} onClick={addZipFiles}><Icon name="add-image" size={16} />Add files to ZIP</button>
+        </div>
+        {rename && <form className="archive-inline-rename" onSubmit={event => {
+          event.preventDefault();
+          if (renameAllowed) queueChange({ kind: "rename", path: rename.path, name: rename.name });
+        }}>
+          <label>New name for {rename.path}<input value={rename.name} onChange={event => setRename({ ...rename, name: event.target.value })} required maxLength={255} /></label>
+          <button className="secondary" type="submit" disabled={working || !renameAllowed}>Apply name</button>
+          <button className="secondary" type="button" disabled={working} onClick={() => setRename(null)}>Cancel rename</button>
+        </form>}
+        {(changes.length > 0 || additions.length > 0) && <ul className="archive-zip-changes">
+          {changes.map(change => <li key={change.path}>{change.kind === "remove" ? `Remove ${change.path}` : `Rename ${change.path} to ${change.name}`}</li>)}
+          {additions.map((file, index) => <li key={index}><span>Add {file.name}</span>
+            <button type="button" className="icon-button" aria-label={`Undo adding ${file.name}`} disabled={working}
+              onClick={() => run(async () => setAdditions(await invoke<Source[]>("remove_zip_additions", { index })))}><Icon name="close" size={15} /></button></li>)}
+        </ul>}
+        <div className="archive-actions">
+          <button className="primary" disabled={working || !!rename || (!changes.length && !additions.length)} onClick={saveZipEdit}>Save updated ZIP<Icon name="arrow" size={16} /></button>
+          <button className="secondary" disabled={working} onClick={() => setEditing(false)}>Cancel edits</button>
+        </div>
+      </div>}
     </section>}
     {batchResult && <section ref={resultRegion} tabIndex={-1} className="result-panel archive-result" aria-label="Batch extraction result">
       <div className="archive-panel-heading"><div><h3>Batch report</h3>

@@ -647,3 +647,11 @@ html[data-theme=dark] .archive-studio {
 .archive-extract-mode [aria-pressed=true] { color: var(--archive-accent); background: var(--archive-tint); border-color: var(--archive-accent); }
 .archive-batch-report > li { display: grid; gap: 3px; padding: 9px 0; border-top: 1px solid var(--line); font-size: .83rem; overflow-wrap: anywhere; }
 .archive-batch-report > li span { color: var(--muted); }
+.archive-inspector-actions, .archive-row-edits { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.archive-row-edits { flex-wrap: nowrap; }
+.archive-zip-editor { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.archive-inline-rename { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-bottom: 12px; }
+.archive-inline-rename label { display: grid; gap: 4px; overflow-wrap: anywhere; font-size: .8rem; }
+.archive-inline-rename input { border: 1px solid var(--input-line); border-radius: 5px; background: var(--surface); padding: 7px 9px; }
+.archive-zip-changes { display: grid; padding: 0; gap: 4px; margin: 0 0 12px; }
+.archive-zip-changes li { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 4px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; font-size: .8rem; }
