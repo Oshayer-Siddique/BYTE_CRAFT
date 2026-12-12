@@ -54,6 +54,29 @@ pub fn is_document_path(path: &Path) -> bool {
 }
 
 impl Qpdf {
+    pub fn preview_document(
+        &self,
+        source: &Path,
+        paper: DocumentPaper,
+        renderer: DocumentRenderer<'_>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<u8>, PdfError> {
+        let folder = tempfile::Builder::new()
+            .prefix("bytecraft-preview-")
+            .tempdir()?;
+        let preview = folder.path().join("preview.pdf");
+        let result = self.document_to_pdf(source, paper, renderer, &preview, &cancelled)?;
+        if cancelled() {
+            return Err(PdfError::Cancelled);
+        }
+        if result.output_bytes > 32 * 1024 * 1024 {
+            return Err(PdfError::InvalidOutput(
+                "Layout preview supports PDFs up to 32 MiB",
+            ));
+        }
+        Ok(bounded_file(&result.path, 32 * 1024 * 1024)?)
+    }
+
     pub fn document_to_pdf(
         &self,
         source: &Path,

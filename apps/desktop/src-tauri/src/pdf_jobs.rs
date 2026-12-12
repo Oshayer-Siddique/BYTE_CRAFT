@@ -23,7 +23,7 @@ use std::{
     ops::RangeInclusive,
     path::PathBuf,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -49,6 +49,7 @@ struct Selection {
 pub struct PdfJobs {
     selection: Mutex<Selection>,
     last_saved_pdf: Mutex<Option<PathBuf>>,
+    document_preview: Mutex<Option<Arc<AtomicBool>>>,
     dropped: Mutex<Option<Result<Vec<PathBuf>, String>>>,
     queue: Mutex<(JobQueue, Option<JobId>)>,
     interaction: AtomicBool,
@@ -60,6 +61,7 @@ impl Default for PdfJobs {
             selection: Mutex::default(),
             dropped: Mutex::default(),
             last_saved_pdf: Mutex::default(),
+            document_preview: Mutex::default(),
             queue: Mutex::new((JobQueue::new(NonZeroUsize::MIN, NonZeroUsize::MIN), None)),
             interaction: AtomicBool::new(false),
         }
@@ -714,6 +716,82 @@ pub async fn pick_images(app: AppHandle) -> Result<Option<Vec<SourceFile>>, Stri
 pub enum PaperRequest {
     A4,
     Letter,
+}
+
+impl From<PaperRequest> for DocumentPaper {
+    fn from(paper: PaperRequest) -> Self {
+        match paper {
+            PaperRequest::A4 => Self::A4,
+            PaperRequest::Letter => Self::Letter,
+        }
+    }
+}
+
+fn document_bundle(app: &AppHandle) -> Option<String> {
+    let bundle = app
+        .asset_resolver()
+        .get("document-renderer/mermaid.min.js".into())
+        .map(|asset| asset.bytes);
+    #[cfg(debug_assertions)]
+    let bundle = bundle.or_else(|| {
+        fs::read(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../frontend/public/document-renderer/mermaid.min.js"),
+        )
+        .ok()
+    });
+    bundle.and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
+#[tauri::command]
+pub async fn preview_document_pdf(
+    app: AppHandle,
+    paper: PaperRequest,
+) -> Result<tauri::ipc::Response, String> {
+    let jobs = app.state::<PdfJobs>();
+    let cancellation = Arc::new(AtomicBool::new(false));
+    {
+        let mut slot = jobs.document_preview.lock().map_err(lock_error)?;
+        if slot.is_some() {
+            return Err("A layout preview is still running.".into());
+        }
+        *slot = Some(Arc::clone(&cancellation));
+    }
+    let worker_app = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let jobs = worker_app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let source = {
+            let selection = jobs.selection.lock().map_err(lock_error)?;
+            match selection.paths.as_slice() {
+                [file] if selection.kind == Some(SourceKind::Document) => file.clone(),
+                _ => return Err("Choose one HTML, Markdown, or TXT document.".into()),
+            }
+        };
+        configured_qpdf()?
+            .preview_document(
+                &source,
+                paper.into(),
+                DocumentRenderer {
+                    executable: &find_document_browser()?,
+                    mermaid: document_bundle(&worker_app).as_deref(),
+                },
+                || cancellation.load(Ordering::Acquire),
+            )
+            .map(tauri::ipc::Response::new)
+            .map_err(|error| error.to_string())
+    })
+    .await;
+    *jobs.document_preview.lock().map_err(lock_error)? = None;
+    result.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn cancel_document_preview(jobs: State<'_, PdfJobs>) -> Result<(), String> {
+    if let Some(cancel) = jobs.document_preview.lock().map_err(lock_error)?.as_ref() {
+        cancel.store(true, Ordering::Release);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1495,28 +1573,12 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     return Err("Choose one HTML, Markdown, or TXT document.".into());
                 }
                 let browser = find_document_browser()?;
-                let bundle = app
-                    .asset_resolver()
-                    .get("document-renderer/mermaid.min.js".into())
-                    .map(|asset| asset.bytes);
-                #[cfg(debug_assertions)]
-                let bundle = bundle.or_else(|| {
-                    fs::read(
-                        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                            .join("../frontend/public/document-renderer/mermaid.min.js"),
-                    )
-                    .ok()
-                });
-                let mermaid = bundle.and_then(|bytes| String::from_utf8(bytes).ok());
-                let paper = match paper {
-                    PaperRequest::A4 => DocumentPaper::A4,
-                    PaperRequest::Letter => DocumentPaper::Letter,
-                };
+                let mermaid = document_bundle(&app);
                 (
                     "pdf.html-markdown-txt",
                     selection,
                     Operation::Document {
-                        paper,
+                        paper: paper.into(),
                         browser,
                         mermaid,
                     },

@@ -52,7 +52,9 @@ export default function Home() {
   const [reader, setReader] = useState(false);
   const [thumbnails, setThumbnails] = useState(false);
   const sourceKind = files[0]?.kind;
-  const preview = usePdfPreview(reader || thumbnails || ((tool?.id === "crop" || tool?.id === "add-text" || tool?.id === "add-image" || tool?.id === "fill-sign" || tool?.id === "redact" || tool?.id === "text-watermark" || tool?.id === "image-watermark") && sourceKind === "pdf" && files.length === 1), selectionVersion);
+  const preview = usePdfPreview(reader || thumbnails || ((tool?.id === "crop" || tool?.id === "add-text" || tool?.id === "add-image" || tool?.id === "fill-sign" || tool?.id === "redact" || tool?.id === "text-watermark" || tool?.id === "image-watermark" || tool?.id === "rotate" || tool?.id === "resize" || tool?.id === "reverse"
+    || tool?.id === "remove" || tool?.id === "extract" || tool?.id === "duplicate" || tool?.id === "split" || tool?.id === "ocr"
+    || tool?.id === "pdf-jpg" || tool?.id === "pdf-png" || tool?.id === "pdf-webp" || tool?.id === "page-numbers" || tool?.id === "header-footer") && sourceKind === "pdf" && files.length === 1), selectionVersion);
   const title = useRef<HTMLHeadingElement>(null);
   const busy = activity !== "idle";
   const compatible = tools.filter((item) => !files.length || acceptsFiles(item.id, files.length, sourceKind));

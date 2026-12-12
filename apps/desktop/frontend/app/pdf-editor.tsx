@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { ToolId } from "./studio-tools";
+import { AffectedPages, DocumentLayoutPreview } from "./page-review";
 import { Icon } from "./studio-icon";
 import type { Preview } from "./pdf-preview";
 import type { Position, PlacementFont } from "./pdf-placement";
@@ -355,6 +356,9 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
           <label>Placement<select value={fillImage ? "fill" : "fit"} onChange={(e) => setFillImage(e.target.value === "fill")}><option value="fit">Fit whole image</option><option value="fill">Fill page area</option></select></label>
         </>}
       </fieldset>
+      {action && ("ranges" in action || action.kind === "reverse") && id !== "insert" && (
+        <AffectedPages ranges={"ranges" in action ? action.ranges : action.range} total={preview.pdf?.numPages} />
+      )}
       {id === "document" && <p className="crop-help">Wide tables and charts get more page space automatically. Long tables repeat their headers across pages. Markdown supports Mermaid diagrams. Export uses a local Chromium, Chrome, or Edge installation.</p>}
       {id === "images" && <p className="crop-help">One page per file, in the order shown above. Fill can crop image edges. For TIFF files and animated images, only the first frame is used.</p>}
       {id === "target" && <p className="crop-help">ByteCraft tries lossless compression first. If it misses the target, the results show the smallest file found under your settings.</p>}
@@ -364,6 +368,7 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
       {id === "resize" && <p className="crop-help">The new page is centered on the current visible area. Content keeps its original scale. Smaller pages can hide content, and larger pages can reveal previously cropped content.</p>}
       {id === "crop" && <CropOptions margins={margins} onMargins={setMargins} preview={preview} busy={busy} />}
       {!showThumbnails && <div className="form-actions"><button className="primary" type="submit" disabled={busy || !action}>{submit}<Icon name="arrow" size={16} /></button>
+        {id === "document" && <DocumentLayoutPreview paper={paper === "Letter" ? "letter" : "a4"} disabled={busy} />}
         {id === "reorder" && <button className="secondary" type="button" disabled={busy} onClick={() => setShowThumbnails(true)}>Show thumbnails</button>}
       </div>}
     </form>

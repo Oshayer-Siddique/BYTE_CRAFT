@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type PointerEvent } from "react";
+import { PageWorkspace } from "./pdf-workspace";
 import { PageCanvas, type Preview } from "./pdf-preview";
 
 type Point = { x: number; y: number };
@@ -10,6 +11,7 @@ export type RedactionAction = { kind: "redact"; areas: Area[] };
 export default function RedactionEditor({ busy, preview, run }: { busy: boolean; preview: Preview; run: (action: RedactionAction) => void }) {
   const [page, setPage] = useState(1);
   const [areas, setAreas] = useState<Area[]>([]);
+  const [selected, setSelected] = useState<number | null>(null);
   const [draft, setDraft] = useState<Area | null>(null);
   const start = useRef<Point | null>(null);
   const { pdf, error } = preview;
@@ -26,15 +28,33 @@ export default function RedactionEditor({ busy, preview, run }: { busy: boolean;
     return { page, x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
   }
 
+  function removeMark(index: number) {
+    setAreas((previous) => previous.filter((_, position) => position !== index));
+    setSelected(null);
+  }
+
   return <section className="editor-panel" aria-label="Permanent redaction">
     <h2>Mark areas for redaction</h2>
     <p className="crop-help">The saved copy is rebuilt as image-only pages. Selectable text, links, form fields, attachments, and document metadata are removed from the copy.</p>
     {error ? <p className="error-box" role="alert">{error}</p> : !pdf ? <p role="status">Loading page preview…</p> : <>
-      <div className="crop-toolbar">
-        <button type="button" className="secondary small" disabled={busy || page === 1} onClick={() => setPage(page - 1)}>Previous page</button>
-        <span>Page {page} of {pdf.numPages}</span>
-        <button type="button" className="secondary small" disabled={busy || page === pdf.numPages} onClick={() => setPage(page + 1)}>Next page</button>
+      <PageWorkspace pdf={pdf} page={page} onPage={setPage} busy={busy} settings={<>
+        <h3>Redaction marks</h3>
+        {!areas.length && <p className="crop-help">Marks appear here as you draw them.</p>}
+        {areas.length > 0 && <ol className="redaction-list">
+          {areas.map((area, index) => <li key={index}>
+            <button type="button" className="secondary small" aria-pressed={index === selected} disabled={busy} onClick={() => {
+              setPage(area.page);
+              setSelected(index);
+            }}>Page {area.page} · Mark {index + 1}</button>
+            <button type="button" className="icon-button" aria-label={`Remove mark ${index + 1}`} disabled={busy} onClick={() => removeMark(index)}>×</button>
+          </li>)}
+        </ol>}
+      <div className="form-actions">
+        <button type="button" className="primary" disabled={busy || !areas.length} onClick={() => run({ kind: "redact", areas })}>Save redacted copy</button>
+        <button type="button" className="secondary" disabled={busy || !areas.length} onClick={() => removeMark(areas.length - 1)}>Undo last mark</button>
+        <span role="status">{areas.length} {areas.length === 1 ? "area" : "areas"} marked</span>
       </div>
+      </>}>
       <div className="crop-stage">
         <p className="crop-help">Drag a box around each area to remove.</p>
         <div className="crop-paper">
@@ -53,17 +73,13 @@ export default function RedactionEditor({ busy, preview, run }: { busy: boolean;
               setDraft(null);
             }}
             onLostPointerCapture={() => { start.current = null; setDraft(null); }}>
-            {[...areas.filter((area) => area.page === page), ...(draft ? [draft] : [])].map((area, index) =>
-              <span key={index} className="redaction-mark" style={{ left: `${area.x * 100}%`, top: `${area.y * 100}%`,
+            {[...areas, ...(draft ? [draft] : [])].map((area, index) => area.page === page &&
+              <span key={index} className={`redaction-mark${index === selected ? " redaction-selected" : ""}`} style={{ left: `${area.x * 100}%`, top: `${area.y * 100}%`,
                 width: `${area.width * 100}%`, height: `${area.height * 100}%` }} />)}
           </div>
         </div>
       </div>
-      <div className="form-actions">
-        <button type="button" className="primary" disabled={busy || !areas.length} onClick={() => run({ kind: "redact", areas })}>Save redacted copy</button>
-        <button type="button" className="secondary" disabled={busy || !areas.length} onClick={() => setAreas(areas.slice(0, -1))}>Undo last mark</button>
-        <span role="status">{areas.length} {areas.length === 1 ? "area" : "areas"} marked</span>
-      </div>
+      </PageWorkspace>
     </>}
   </section>;
 }

@@ -9,8 +9,8 @@ export type Preview = { pdf: PDFDocumentProxy | null; error: string };
 const loading: Preview = { pdf: null, error: "" };
 
 // Both inspection and thumbnail ordering share the document while either view is open.
-export function usePdfPreview(enabled: boolean, revision: number, comparisonIndex?: number): Preview {
-  const request = useMemo(() => ({ enabled, revision, comparisonIndex }), [enabled, revision, comparisonIndex]);
+export function usePdfPreview(enabled: boolean, revision: number, comparisonIndex?: number, paper?: "a4" | "letter"): Preview {
+  const request = useMemo(() => ({ enabled, revision, comparisonIndex, paper }), [enabled, revision, comparisonIndex, paper]);
   const [loaded, setLoaded] = useState<(Preview & { request: typeof request }) | null>(null);
   useEffect(() => {
     if (!request.enabled) return;
@@ -20,7 +20,8 @@ export function usePdfPreview(enabled: boolean, revision: number, comparisonInde
       if (!live) return;
       const [pdfjs, data] = await Promise.all([
         import("pdfjs-dist/legacy/build/pdf.mjs"),
-        request.comparisonIndex === undefined
+        request.paper ? invoke<ArrayBuffer>("preview_document_pdf", { paper: request.paper })
+          : request.comparisonIndex === undefined
           ? invoke<ArrayBuffer>("preview_pdf")
           : invoke<ArrayBuffer>("preview_comparison_pdf", { index: request.comparisonIndex }),
       ]);

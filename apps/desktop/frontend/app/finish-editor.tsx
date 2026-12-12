@@ -4,6 +4,7 @@ import { useState } from "react";
 import { acceptedTypes, readGraphic } from "./pdf-image-placement";
 import { fonts, PlacementEditor, usePlacement, type PlacementFont } from "./pdf-placement";
 import type { Preview } from "./pdf-preview";
+import { AffectedPages } from "./page-review";
 import { Icon } from "./studio-icon";
 
 type WatermarkPlacement = { x: number; y: number; degrees: number; opacity: number };
@@ -100,6 +101,7 @@ export default function FinishEditor({ id, busy, run, preview }: { id: FinishToo
         </>}
         <label>Pages<input value={ranges} onChange={(event) => setRanges(event.target.value)} placeholder="1, 3-5" /><small>Leave blank to use every page.</small></label>
       </fieldset>
+      <AffectedPages ranges={range || null} total={preview.pdf?.numPages} />
       {error && <p className="error-box" role="alert">{error}</p>}
       <div className="form-actions"><button className="primary" disabled={disabled} type="submit">Save PDF copy<Icon name="arrow" size={16} /></button></div>
   </>;

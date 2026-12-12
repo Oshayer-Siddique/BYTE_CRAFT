@@ -351,3 +351,9 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 @media (max-width: 660px) {
   .pdf-workspace, .pdf-workspace:has(.workspace-filmstrip) { grid-template-columns: minmax(0, 1fr); }
 }
+
+.page-review { padding: .5rem .65rem; border-left: 2px solid var(--blue); color: var(--subtle); background: var(--well); font-size: .8rem; }
+.redaction-list { list-style: none; display: grid; gap: .4rem; padding: 0; max-height: 15rem; overflow-y: auto; }
+.redaction-list li { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
+.redaction-list [aria-pressed=true] { background: var(--active-bg); color: var(--active-ink); }
+.redaction-selected { outline: 2px solid #f9b543; }
