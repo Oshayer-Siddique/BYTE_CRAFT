@@ -13,6 +13,7 @@ export type Size = { kind: "percent"; percent: number } | { kind: "pixels"; widt
 export type ImageRequest = { kind: "convert"; format: Format; quality: number }
   | { kind: "compress"; format: CompressionFormat; quality: number }
   | { kind: "target"; format: "jpeg" | "webp"; bytes: number; minimum_quality: number; allow_resize: boolean }
+  | { kind: "clean_metadata" }
   | { kind: "watermark"; format: Format; content: { kind: "text"; text: string; color: [number, number, number] } | { kind: "logo"; base64: string };
       x_percent: number; y_percent: number; width_percent: number; opacity: number }
   | { kind: "rotate"; format: Format; degrees: number; horizontal: boolean; vertical: boolean }

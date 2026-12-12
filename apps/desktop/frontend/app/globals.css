@@ -393,3 +393,7 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 .image-watermark-surface { container-type: inline-size; }
 .image-watermark-graphic { position: absolute; pointer-events: none; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; font-family: sans-serif; font-weight: 600; }
 .image-watermark-graphic img { width: 100%; border-radius: 0; background: transparent; }
+.image-metadata-list { display: grid; gap: .55rem; font-size: .85rem; }
+.image-metadata-list div { display: grid; gap: .12rem; }
+.image-metadata-list dt { color: var(--subtle); }
+.image-metadata-list dd { font-weight: 600; overflow-wrap: anywhere; }

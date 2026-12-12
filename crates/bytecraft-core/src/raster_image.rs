@@ -1,3 +1,5 @@
+mod metadata;
+pub use metadata::{ImageMetadata, clean_metadata, inspect_metadata};
 mod edit;
 pub use edit::{CropRect, OrientationEdit, Rotation, crop, rotate_flip};
 mod target;

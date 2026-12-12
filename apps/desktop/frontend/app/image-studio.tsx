@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { formatBytes, type SourceFile } from "./pdf-result";
-import { CropEditor, RotateEditor, WatermarkEditor } from "./image-editors";
+import { CropEditor, RotateEditor, WatermarkEditor, ImageMetadataEditor } from "./image-editors";
 import { Icon } from "./studio-icon";
 
 import { formats, compressionFormats, type CompressionFormat, type Format, type ImageRequest, type ImageSummary, type Preview, type ResizeMode, type Size } from "./image-types";
@@ -17,7 +17,7 @@ type Props = {
 export default function ImageStudio({ files, busy, run, result, onUse, onOpen }: Props) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
-  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target" | "crop" | "rotate" | "watermark">("convert");
+  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target" | "crop" | "rotate" | "watermark" | "metadata">("convert");
   const [format, setFormat] = useState<Format>("png");
   const [compression, setCompression] = useState<CompressionFormat>("png");
   const [compressionQuality, setCompressionQuality] = useState("82");
@@ -105,11 +105,13 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
         <button type="button" className="secondary" aria-pressed={tool === "crop"} disabled={busy} onClick={() => setTool("crop")}>Crop</button>
         <button type="button" className="secondary" aria-pressed={tool === "rotate"} disabled={busy} onClick={() => setTool("rotate")}>Rotate & flip</button>
         <button type="button" className="secondary" aria-pressed={tool === "watermark"} disabled={busy} onClick={() => setTool("watermark")}>Watermark</button>
+        <button type="button" className="secondary" aria-pressed={tool === "metadata"} disabled={busy} onClick={() => setTool("metadata")}>Metadata</button>
       </div>
-      <h2>{tool === "watermark" ? "Image Watermark" : tool === "rotate" ? "Rotate & Flip Image" : tool === "crop" ? "Crop Image" : targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
+      <h2>{tool === "metadata" ? "Image Metadata Cleaner" : tool === "watermark" ? "Image Watermark" : tool === "rotate" ? "Rotate & Flip Image" : tool === "crop" ? "Crop Image" : targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
       {!ready ? <p className="crop-help">Choose one JPEG, PNG, WebP, BMP, or TIFF image.</p> : tool === "crop" && preview ? <CropEditor preview={preview} busy={busy} run={run} />
         : tool === "rotate" && preview ? <RotateEditor preview={preview} busy={busy} run={run} />
-        : tool === "watermark" && preview ? <WatermarkEditor preview={preview} busy={busy} run={run} /> :
+        : tool === "watermark" && preview ? <WatermarkEditor preview={preview} busy={busy} run={run} />
+        : tool === "metadata" && preview ? <ImageMetadataEditor preview={preview} busy={busy} run={run} /> :
         <form className="image-workspace" onSubmit={(event) => {
           event.preventDefault();
           if (preview && !busy && sizeAllowed) {

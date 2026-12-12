@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { acceptedTypes, readGraphic } from "./pdf-image-placement";
 import { formats, type Format, type ImageRequest, type Preview } from "./image-types";
 
@@ -230,4 +231,43 @@ export function WatermarkEditor({ preview, busy, run }: EditorProps) {
       <button className="primary" disabled={locked || !available}>Save watermarked image</button>
     </div>
   </form>;
+}
+
+type Metadata = {
+  orientation: number; exif: boolean; gps: boolean; xmp: boolean; iptc: boolean;
+  color_profile: boolean; camera: string | null; captured: string | null;
+};
+
+export function ImageMetadataEditor({ preview, busy, run }: EditorProps) {
+  const [metadata, setMetadata] = useState<Metadata | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    void Promise.resolve().then(async () => {
+      if (!live) return;
+      const value = await invoke<Metadata>("read_image_metadata");
+      if (live) setMetadata(value);
+    }).catch((cause: unknown) => { if (live) setError(String(cause)); });
+    return () => { live = false; };
+  }, []);
+  return <div className="image-workspace">
+    <figure className="image-preview">
+      {/* eslint-disable-next-line @next/next/no-img-element -- bounded local source preview */}
+      <img src={`data:image/png;base64,${preview.png}`} alt="Image before removing metadata" />
+      <figcaption>{preview.width} × {preview.height} px</figcaption>
+    </figure>
+    <div className="workspace-settings image-settings">
+      {error ? <p className="error-box" role="alert">{error}</p> : metadata ? <>
+        <dl className="image-metadata-list">
+          {metadata.camera && <div><dt>Camera</dt><dd>{metadata.camera}</dd></div>}
+          {metadata.captured && <div><dt>Captured</dt><dd>{metadata.captured}</dd></div>}
+          <div><dt>GPS tags</dt><dd>{metadata.gps ? "Present" : "None found"}</dd></div>
+          <div><dt>Orientation tag</dt><dd>{metadata.orientation > 1 ? `Applied in preview (${metadata.orientation})` : "Standard"}</dd></div>
+          <div><dt>Metadata blocks</dt><dd>{[metadata.exif && "EXIF", metadata.iptc && "IPTC", metadata.xmp && "XMP", metadata.color_profile && "ICC color profile"].filter(Boolean).join(", ") || "None detected"}</dd></div>
+        </dl>
+        <p className="crop-help">The cleaned PNG keeps the displayed orientation and omits the source metadata, including embedded color profiles.</p>
+        <button className="primary" disabled={busy} onClick={() => run({ kind: "clean_metadata" })}>Save cleaned PNG</button>
+      </> : <p role="status">Inspecting image metadata…</p>}
+    </div>
+  </div>;
 }

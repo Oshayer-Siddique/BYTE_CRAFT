@@ -409,3 +409,29 @@ fn renders_text_watermark_locally() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(image.get_pixel(0, 0).0, [0, 0, 255, 255]);
     Ok(())
 }
+
+#[test]
+fn strips_exif_from_a_png_copy_with_displayed_orientation() -> Result<(), Box<dyn std::error::Error>>
+{
+    use image::{ImageEncoder, codecs::jpeg::JpegEncoder};
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("oriented.jpg");
+    let mut encoder = JpegEncoder::new_with_quality(fs::File::create(&source)?, 95);
+    encoder.set_exif_metadata(vec![
+        b'I', b'I', 42, 0, 8, 0, 0, 0, 2, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0x25, 0x88,
+        4, 0, 1, 0, 0, 0, 38, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ])?;
+    image::RgbImage::from_pixel(40, 25, image::Rgb([20, 40, 60])).write_with_encoder(encoder)?;
+    let original = fs::read(&source)?;
+    let metadata = raster_image::inspect_metadata(&source, || false)?;
+    assert!(metadata.gps && metadata.exif);
+    assert_eq!(metadata.orientation, 6);
+    let output = dir.path().join("clean.png");
+    let result = raster_image::clean_metadata(&source, &output, || false)?;
+    assert_eq!((result.width, result.height), (25, 40));
+    let metadata = raster_image::inspect_metadata(&output, || false)?;
+    assert!(!metadata.gps && !metadata.exif);
+    assert_eq!(metadata.orientation, 1);
+    assert_eq!(fs::read(source)?, original);
+    Ok(())
+}

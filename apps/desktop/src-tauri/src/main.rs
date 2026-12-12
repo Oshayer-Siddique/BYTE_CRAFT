@@ -16,6 +16,7 @@ fn main() {
             app_version,
             pdf_jobs::image_jobs::pick_studio_image,
             pdf_jobs::image_jobs::preview_studio_image,
+            pdf_jobs::image_jobs::read_image_metadata,
             pdf_jobs::image_jobs::run_studio_image,
             pdf_jobs::image_jobs::cancel_studio_image,
             pdf_jobs::image_jobs::image_is_running,

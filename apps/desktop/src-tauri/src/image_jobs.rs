@@ -109,6 +109,7 @@ pub enum WatermarkRequest {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ImageRequest {
+    CleanMetadata,
     Watermark {
         format: Format,
         content: WatermarkRequest,
@@ -214,6 +215,40 @@ pub async fn preview_studio_image(app: AppHandle) -> Result<PreviewResult, Strin
     .map_err(|error| error.to_string())?
 }
 
+#[derive(Serialize)]
+pub struct MetadataSummary {
+    orientation: u8,
+    exif: bool,
+    gps: bool,
+    xmp: bool,
+    iptc: bool,
+    color_profile: bool,
+    camera: Option<String>,
+    captured: Option<String>,
+}
+
+#[tauri::command]
+pub async fn read_image_metadata(app: AppHandle) -> Result<MetadataSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _preview = Interaction::acquire(&jobs.image_preview)?;
+        let data = raster_image::inspect_metadata(&selected_image(&jobs)?, || false)
+            .map_err(|error| error.to_string())?;
+        Ok(MetadataSummary {
+            orientation: data.orientation,
+            exif: data.exif,
+            gps: data.gps,
+            xmp: data.xmp,
+            iptc: data.iptc,
+            color_profile: data.color_profile,
+            camera: data.camera,
+            captured: data.captured,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn run_studio_image(
     app: AppHandle,
@@ -240,6 +275,7 @@ pub async fn run_studio_image(
             None
         };
         let (format, suffix) = match &request {
+            ImageRequest::CleanMetadata => (RasterImageFormat::Png, "cleaned"),
             ImageRequest::Watermark { format, .. } => ((*format).into(), "watermarked"),
             ImageRequest::Rotate { format, .. } => ((*format).into(), "transformed"),
             ImageRequest::Crop { format, .. } => ((*format).into(), "cropped"),
@@ -293,6 +329,9 @@ pub async fn run_studio_image(
         };
         let result = (|| {
             let image = match request {
+                ImageRequest::CleanMetadata => {
+                    raster_image::clean_metadata(&source, &target, cancelled)?
+                }
                 ImageRequest::Watermark {
                     content,
                     x_percent,
