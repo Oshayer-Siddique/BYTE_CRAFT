@@ -50,3 +50,30 @@ fn converts_without_changing_the_original() {
     );
     assert_eq!(fs::read(&input).unwrap(), original);
 }
+
+#[test]
+fn encrypts_zip_and_7z_with_aes_and_rejects_a_wrong_password() {
+    use bytecraft_core::archive::create_protected_archive;
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("secret.txt");
+    fs::write(&source, b"private file contents").unwrap();
+    for format in [ArchiveFormat::Zip, ArchiveFormat::SevenZip] {
+        let archive = root.path().join(format!("protected.{}", format.suffix()));
+        create_protected_archive(
+            std::slice::from_ref(&source),
+            &archive,
+            format,
+            "a long password",
+            || false,
+        )
+        .unwrap();
+        let output = root.path().join(format!("unpacked-{}", format.suffix()));
+        assert!(extract_archive(&archive, &output, Some("wrong password"), || false).is_err());
+        assert!(!output.exists());
+        extract_archive(&archive, &output, Some("a long password"), || false).unwrap();
+        assert_eq!(
+            fs::read(output.join("secret.txt")).unwrap(),
+            b"private file contents"
+        );
+    }
+}

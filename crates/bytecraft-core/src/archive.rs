@@ -334,7 +334,7 @@ pub fn convert_archive(
         .map(|item| item.map(|entry| entry.path()))
         .collect::<io::Result<_>>()?;
     paths.sort_unstable();
-    let mut result = create_archive_from_paths(&paths, destination, format, &cancelled)?;
+    let mut result = create_archive_from_paths(&paths, destination, format, None, &cancelled)?;
     result.input_bytes = extraction.input_bytes;
     Ok(result)
 }
@@ -348,13 +348,32 @@ pub fn create_archive(
     if paths.is_empty() {
         return Err(invalid("Choose files or folders to archive."));
     }
-    create_archive_from_paths(paths, destination, format, cancelled)
+    create_archive_from_paths(paths, destination, format, None, cancelled)
+}
+
+pub fn create_protected_archive(
+    paths: &[PathBuf],
+    destination: &Path,
+    format: ArchiveFormat,
+    password: &str,
+    cancelled: impl Fn() -> bool,
+) -> io::Result<CreatedArchive> {
+    if paths.is_empty() || !(8..=256).contains(&password.chars().count()) {
+        return Err(invalid(
+            "Choose files and a password containing 8 to 256 characters.",
+        ));
+    }
+    if !matches!(format, ArchiveFormat::Zip | ArchiveFormat::SevenZip) {
+        return Err(invalid("Choose ZIP or 7Z for AES-256 encryption."));
+    }
+    create_archive_from_paths(paths, destination, format, Some(password), cancelled)
 }
 
 fn create_archive_from_paths(
     paths: &[PathBuf],
     destination: &Path,
     format: ArchiveFormat,
+    password: Option<&str>,
     cancelled: impl Fn() -> bool,
 ) -> io::Result<CreatedArchive> {
     let suffix = format!(".{}", format.suffix());
@@ -380,6 +399,12 @@ fn create_archive_from_paths(
                 if source.directory {
                     archive.add_directory(format!("{}/", source.name), options)?;
                 } else {
+                    let options = match password {
+                        Some(password) => {
+                            options.with_aes_encryption(zip::AesMode::Aes256, password)
+                        }
+                        None => options,
+                    };
                     archive.start_file(&source.name, options)?;
                     let mut reader = Cancellable {
                         input: source.reader()?.take(source.size),
@@ -395,6 +420,13 @@ fn create_archive_from_paths(
         ArchiveFormat::SevenZip => {
             use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
             let mut archive = ArchiveWriter::new(output).map_err(io::Error::other)?;
+            if let Some(password) = password {
+                use sevenz_rust2::{EncoderMethod, Password, encoder_options::AesEncoderOptions};
+                archive.set_content_methods(vec![
+                    AesEncoderOptions::new(Password::new(password)).into(),
+                    EncoderMethod::LZMA2.into(),
+                ]);
+            }
             for source in &sources {
                 ensure_running(&cancelled)?;
                 if source.directory {
@@ -458,7 +490,15 @@ fn create_archive_from_paths(
                 }
                 for (index, source) in sources.iter().enumerate() {
                     ensure_running(&cancelled)?;
-                    let entry = archive.by_index(index)?;
+                    let entry = archive.by_index_with_options(
+                        index,
+                        zip::ZipReadOptions::new().password(password.map(str::as_bytes)),
+                    )?;
+                    if !source.directory && entry.encrypted() != password.is_some() {
+                        return Err(invalid(
+                            "The saved ZIP does not match the requested encryption.",
+                        ));
+                    }
                     if entry.name()?.trim_end_matches('/') != source.name
                         || entry.is_dir() != source.directory
                         || entry.size() != source.size
@@ -478,12 +518,17 @@ fn create_archive_from_paths(
                 reader::seven_entries(
                     input,
                     true,
-                    None,
+                    password,
                     &mut |entry, contents| {
                         let source = expected
                             .remove(entry.path.as_str())
                             .ok_or_else(|| invalid("Unexpected 7Z entry."))?;
-                        if entry.bytes != Some(source.size) || entry.directory != source.directory {
+                        if entry.bytes != Some(source.size)
+                            || entry.directory != source.directory
+                            || !source.directory
+                                && source.size > 0
+                                && entry.encrypted != password.is_some()
+                        {
                             return Err(invalid("The 7Z entry does not match its source."));
                         }
                         if let Some(contents) = contents {

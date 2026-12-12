@@ -1,6 +1,7 @@
 use super::{Interaction, PdfJobs, SavedOutput, lock_error};
 use bytecraft_core::archive::{
-    ArchiveFormat, MAX_ARCHIVE_ENTRIES, convert_archive, create_archive, extract_archive,
+    ArchiveFormat, MAX_ARCHIVE_ENTRIES, convert_archive, create_archive, create_protected_archive,
+    extract_archive,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -165,6 +166,7 @@ pub async fn run_archive_create(
     app: AppHandle,
     format: OutputFormat,
     convert_password: Option<String>,
+    protect_password: Option<String>,
 ) -> Result<Option<ArchiveResult>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let workspace = app.state::<PdfJobs>();
@@ -211,6 +213,8 @@ pub async fn run_archive_create(
             } else {
                 Err(std::io::Error::other("Choose one archive to convert."))
             }
+        } else if let Some(password) = protect_password {
+            create_protected_archive(&paths, &target, format, &password, cancelled)
         } else {
             create_archive(&paths, &target, format, cancelled)
         };

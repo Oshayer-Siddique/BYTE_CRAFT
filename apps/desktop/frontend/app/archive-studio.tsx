@@ -14,7 +14,8 @@ type Result = { path: string; entries: number; input_bytes: number; output_bytes
 export default function ArchiveStudio({ desktop, onBusy }: {
   desktop: boolean; onBusy: (value: boolean) => void;
 }) {
-  const [tool, setTool] = useState<"create" | "extract" | "convert">("create");
+  const [tool, setTool] = useState<"create" | "extract" | "convert" | "protect">("create");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [password, setPassword] = useState("");
   const [files, setFiles] = useState<Source[]>([]);
   const [format, setFormat] = useState<Format>("zip");
@@ -25,7 +26,9 @@ export default function ArchiveStudio({ desktop, onBusy }: {
   const [cancelling, setCancelling] = useState(false);
   const [dragging, setDragging] = useState(false);
   const interaction = useRef(false);
-  const singleArchive = tool !== "create";
+  const singleArchive = tool === "extract" || tool === "convert";
+  const protect = tool === "protect";
+  const usablePassword = [...password].length >= 8 && password === confirmPassword;
 
   async function run(action: () => Promise<void>) {
     if (interaction.current) return;
@@ -79,8 +82,11 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       try {
         const saved = tool === "extract"
           ? await invoke<Result | null>("run_archive_extract", { password: password || null })
-          : await invoke<Result | null>("run_archive_create", { format, convertPassword: tool === "convert" ? password : null });
-        if (saved) setResult(saved);
+          : await invoke<Result | null>("run_archive_create", { format, convertPassword: tool === "convert" ? password : null, protectPassword: protect ? password : null });
+        if (saved) {
+          setResult(saved);
+          if (protect) { setPassword(""); setConfirmPassword(""); }
+        }
       } finally {
         setRunning(false);
         setCancelling(false);
@@ -95,6 +101,8 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       setFiles([]);
       setResult(null);
       setPassword("");
+      setConfirmPassword("");
+      if (next === "protect") setFormat("zip");
       setTool(next);
     });
   }
@@ -105,6 +113,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       <button className="secondary" aria-pressed={tool === "create"} disabled={working || !desktop} onClick={() => switchTool("create")}>Create</button>
       <button className="secondary" aria-pressed={tool === "extract"} disabled={working || !desktop} onClick={() => switchTool("extract")}>Extract</button>
       <button className="secondary" aria-pressed={tool === "convert"} disabled={working || !desktop} onClick={() => switchTool("convert")}>Convert</button>
+      <button className="secondary" aria-pressed={protect} disabled={working || !desktop} onClick={() => switchTool("protect")}>Password protect</button>
     </div>
     <div className="archive-layout">
       <section className="archive-input source-panel" aria-labelledby="archive-input-title">
@@ -127,20 +136,24 @@ export default function ArchiveStudio({ desktop, onBusy }: {
           </>}</div>
       </section>
       <form className="archive-settings source-panel" onSubmit={event => { event.preventDefault(); void create(); }}>
-        <div className="section-line"><h2>{tool === "extract" ? "Extract archive" : tool === "convert" ? "Convert archive" : "Create archive"}</h2></div>
+        <div className="section-line"><h2>{tool === "extract" ? "Extract archive" : tool === "convert" ? "Convert archive" : protect ? "Protect archive" : "Create archive"}</h2></div>
         <fieldset className="editor-fields" disabled={working}>
           {singleArchive && <label>Password (if needed)<input type="password" value={password} onChange={event => setPassword(event.target.value)} maxLength={256} /></label>}
+          {protect && <>
+            <label>Password<input type="password" autoComplete="new-password" minLength={8} maxLength={256} required value={password} onChange={event => setPassword(event.target.value)} /></label>
+            <label>Confirm password<input type="password" autoComplete="new-password" maxLength={256} required value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} /></label>
+          </>}
           {tool !== "extract" && <label>Archive format<select value={format} onChange={event => {
             setFormat(event.target.value as Format);
             setResult(null);
           }}>
-            <option value="zip">ZIP</option><option value="seven_zip">7Z</option><option value="tar">TAR</option><option value="tar_gz">TAR.GZ</option>
-            <option value="tar_bz2">TAR.BZ2</option><option value="tar_xz">TAR.XZ</option><option value="tar_zst">TAR.ZST</option>
+            <option value="zip">ZIP</option><option value="seven_zip">7Z</option>{!protect && <><option value="tar">TAR</option><option value="tar_gz">TAR.GZ</option>
+            <option value="tar_bz2">TAR.BZ2</option><option value="tar_xz">TAR.XZ</option><option value="tar_zst">TAR.ZST</option></>}
           </select></label>}
         </fieldset>
-        <p className="crop-help">{tool === "extract" ? "Save the contents to a new folder." : format === "zip" ? "Compressed archive for sharing across platforms." :
+        <p className="crop-help">{tool === "extract" ? "Save the contents to a new folder." : protect ? "AES-256 encrypts file contents. File and folder names remain visible. Use at least 8 characters." : format === "zip" ? "Compressed archive for sharing across platforms." :
           format === "seven_zip" ? "LZMA2-compressed 7Z archive." : format === "tar" ? "Uncompressed archive for Unix and Linux workflows." : "Compressed TAR archive."}</p>
-        <button className="primary" type="submit" disabled={!desktop || !files.length || working}>{tool === "extract" ? "Extract to folder" : "Save archive"} <Icon name="arrow" size={16} /></button>
+        <button className="primary" type="submit" disabled={!desktop || !files.length || working || (protect && !usablePassword)}>{tool === "extract" ? "Extract to folder" : "Save archive"} <Icon name="arrow" size={16} /></button>
         {running && <button type="button" className="secondary" disabled={cancelling} onClick={async () => {
           try { setCancelling(await invoke<boolean>("cancel_archive_create")); }
           catch (cause) { setError(String(cause)); }
