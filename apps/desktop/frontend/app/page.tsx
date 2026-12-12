@@ -4,6 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import ArchiveStudio from "./archive-studio";
+import DataStudio from "./data-studio";
 import AppearanceControl from "./appearance";
 import ComparePdf from "./compare-pdf";
 import PdfReader from "./pdf-reader";
@@ -44,8 +45,8 @@ function PaperStack() {
 }
 
 export default function Home() {
-  const [studio, setStudio] = useState<"pdf" | "image" | "archive">("pdf");
-  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [studio, setStudio] = useState<"pdf" | "image" | "archive" | "data">("pdf");
+  const [utilityBusy, setUtilityBusy] = useState(false);
   const [imageTool, setImageTool] = useState<ImageTool>("convert");
   const [imageResult, setImageResult] = useState<ImageSummary | null>(null);
   const [desktop, setDesktop] = useState(false);
@@ -159,7 +160,7 @@ export default function Home() {
   }
 
   const onFileDrag = useEffectEvent((phase: string) => {
-    if (studio === "archive") return;
+    if (studio === "archive" || studio === "data") return;
     setDragging(phase === "enter" && !interaction.current);
     if (phase === "drop" && !interaction.current) {
       document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
@@ -234,7 +235,7 @@ export default function Home() {
     requestAnimationFrame(() => title.current?.focus());
   }
 
-  function switchStudio(next: "pdf" | "image" | "archive") {
+  function switchStudio(next: "pdf" | "image" | "archive" | "data") {
     if (next === studio) { navigate(null, null); return; }
     setDragging(false);
     setStudio(next);
@@ -297,9 +298,10 @@ export default function Home() {
       <div className="brand-line"><Brand /><button className="menu-toggle icon-button" aria-expanded={menu} aria-controls="studio-nav" aria-label="Workspace navigation" onClick={() => setMenu(!menu)}><Icon name={menu ? "close" : "menu"} /></button></div>
       <nav id="studio-nav" aria-label="Workspace">
         <p className="rail-label">Workspace</p>
-        <button aria-current={studio === "pdf" && !group ? "page" : undefined} disabled={busy || archiveBusy} onClick={() => switchStudio("pdf")}><Icon name="studio" />PDF Studio</button>
-        <button aria-current={studio === "image" ? "page" : undefined} disabled={busy || archiveBusy} onClick={() => switchStudio("image")}><Icon name="images" />Image Studio</button>
-        <button aria-current={studio === "archive" ? "page" : undefined} disabled={busy || archiveBusy} onClick={() => switchStudio("archive")}><Icon name="archive" />Archive Studio</button>
+        <button aria-current={studio === "pdf" && !group ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("pdf")}><Icon name="studio" />PDF Studio</button>
+        <button aria-current={studio === "image" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("image")}><Icon name="images" />Image Studio</button>
+        <button aria-current={studio === "archive" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("archive")}><Icon name="archive" />Archive Studio</button>
+        <button aria-current={studio === "data" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("data")}><Icon name="grid" />Data Studio</button>
         {studio === "image" && files.length > 0 && <ImageTools files={files} active={imageTool} busy={busy} choose={chooseImageTool} />}
         {studio === "pdf" && <>
         <button aria-current={group === "Favorites" ? "page" : undefined} disabled={busy} onClick={() => navigate(null, "Favorites")}><Icon name="star" />Favorites</button>
@@ -310,12 +312,16 @@ export default function Home() {
       <AppearanceControl />
     </aside>
     <main id="content" className="workspace">
-      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>{studio === "archive" ? "Archive Studio" : studio === "image" ? "Image Studio" : "PDF Studio"}</b></div><div className="top-actions">{studio === "pdf" && <ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} />}<span className="local-indicator"><i />On device</span></div></header>
+      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>{studio === "data" ? "Data Studio" : studio === "archive" ? "Archive Studio" : studio === "image" ? "Image Studio" : "PDF Studio"}</b></div><div className="top-actions">{studio === "pdf" && <ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} />}<span className="local-indicator"><i />On device</span></div></header>
       <div className={studio === "image" && files.length ? "desk image-editing" : "desk"}>
-        {studio === "archive" ? <>
+        {studio === "data" ? <>
+          <header className="page-heading"><h1 tabIndex={-1} ref={title}>Data Studio</h1>
+            <p>Work with data files and verify checksums on your device.</p></header>
+          <DataStudio desktop={desktop} onBusy={setUtilityBusy} />
+        </> : studio === "archive" ? <>
           <header className="page-heading"><h1 tabIndex={-1} ref={title}>Archive Studio</h1>
             <p>Create, open, and manage archives on your device.</p></header>
-          <ArchiveStudio desktop={desktop} onBusy={setArchiveBusy} />
+          <ArchiveStudio desktop={desktop} onBusy={setUtilityBusy} />
         </> : <>
         {tool && <button className="back" disabled={busy} onClick={() => navigate(null)}><Icon name="back" size={16} />Back to tools</button>}
         <header className="page-heading"><div className="title-line"><h1 tabIndex={-1} ref={title}>{studio === "image" ? "Image Studio" : tool?.name ?? group ?? "PDF Studio"}</h1>{tool && <FavoriteButton item={tool} saved={favorites.includes(tool.id)} toggle={() => toggleFavorite(tool.id)} />}</div><p>{studio === "image" ? files.length ? "Edits are saved to a new copy." : "Open an image or choose a tool to get started." : tool?.description ?? (group === "Favorites" ? "Your saved tools, ready to use." : group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>

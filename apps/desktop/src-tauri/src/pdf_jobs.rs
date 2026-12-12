@@ -1,5 +1,7 @@
 #[path = "archive_jobs.rs"]
 pub mod archive_jobs;
+#[path = "data_jobs.rs"]
+pub mod data_jobs;
 
 #[path = "image_jobs.rs"]
 pub mod image_jobs;

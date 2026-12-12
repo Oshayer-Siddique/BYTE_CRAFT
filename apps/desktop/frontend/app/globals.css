@@ -655,3 +655,13 @@ html[data-theme=dark] .archive-studio {
 .archive-inline-rename input { border: 1px solid var(--input-line); border-radius: 5px; background: var(--surface); padding: 7px 9px; }
 .archive-zip-changes { display: grid; padding: 0; gap: 4px; margin: 0 0 12px; }
 .archive-zip-changes li { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 4px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; font-size: .8rem; }
+.data-digest {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--input-line);
+  border-radius: 6px;
+  padding: 9px;
+  color: var(--ink);
+  background: var(--surface);
+  font: .85rem ui-monospace, monospace;
+}
