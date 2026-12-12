@@ -110,12 +110,36 @@ pub(crate) fn capture_svg(
         json!({"urls": ["http://*", "https://*", "file://*", "ftp://*"]}),
     )?;
     let encoded = STANDARD.encode(input);
-    cdp.set_document(&format!(
+    cdp.set_document(
         r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
-        <style>html,body{{margin:0;overflow:hidden}}img{{display:block;width:100vw;height:100vh;object-fit:contain}}</style>
-        <img src="data:image/svg+xml;base64,{encoded}" alt="">"#
-    ))?;
-    let natural = cdp.evaluate("(async()=>{const image=document.images[0];await image.decode();return [image.naturalWidth,image.naturalHeight]})()", true)?;
+        <style>html,body{margin:0;overflow:hidden}img{display:block;width:100vw;height:100vh;object-fit:contain}</style><img alt="">"#,
+    )?;
+    let prepare = format!(
+        r##"(async()=>{{
+      const bytes = Uint8Array.from(atob("{encoded}"), c => c.charCodeAt(0));
+      const source = new TextDecoder("utf-8", {{fatal:true}}).decode(bytes);
+      const documentSvg = new DOMParser().parseFromString(source, "image/svg+xml");
+      const root = documentSvg.documentElement;
+      if (root.localName !== "svg" || root.namespaceURI !== "http://www.w3.org/2000/svg" || documentSvg.querySelector("parsererror")) return null;
+      for (const element of [root, ...root.querySelectorAll("*")]) {{
+        if (["script", "foreignobject"].includes(element.localName.toLowerCase())) {{ element.remove(); continue; }}
+        for (const attribute of [...element.attributes]) {{
+          const name = attribute.localName.toLowerCase();
+          const value = attribute.value.trim();
+          if (name.startsWith("on")) element.removeAttributeNode(attribute);
+          else if ((name === "href" || name === "src") && !value.startsWith("#") && !/^data:image\/(png|jpeg|gif|webp);base64,/i.test(value)) {{
+            if (element.localName === "image") element.remove();
+            else element.removeAttributeNode(attribute);
+          }}
+        }}
+      }}
+      const image = document.images[0];
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(root));
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight];
+    }})()"##
+    );
+    let natural = cdp.evaluate(&prepare, true)?;
     let dimension = |value: &Value| {
         value
             .as_u64()

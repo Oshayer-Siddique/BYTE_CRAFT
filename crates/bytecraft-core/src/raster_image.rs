@@ -1,3 +1,5 @@
+mod svg;
+pub use svg::{SvgConversion, SvgPreview, convert_svg, is_svg, preview_svg};
 mod metadata;
 pub use metadata::{ImageMetadata, clean_metadata, inspect_metadata};
 mod edit;

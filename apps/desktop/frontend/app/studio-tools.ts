@@ -45,7 +45,7 @@ export const tools = [
 export type StudioTool = typeof tools[number];
 export type ToolId = StudioTool["id"];
 
-export function acceptsFiles(id: ToolId, count: number, kind?: "image" | "pdf" | "document" | "office") {
+export function acceptsFiles(id: ToolId, count: number, kind?: "svg" | "image" | "pdf" | "document" | "office") {
   if (id === "images") return kind === "image" && count > 0;
   if (id === "document") return kind === "document" && count === 1;
   if (id === "office") return kind === "office" && count === 1;

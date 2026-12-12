@@ -130,7 +130,10 @@ export default function Home() {
         setSelectionVersion((version) => version + 1);
         setResult(null);
         setImageResult(null);
-        if (studio === "image" && selection.length && selection[0].kind !== "image") {
+        if (selection[0]?.kind === "svg") {
+          setStudio("image");
+          navigate(null, null);
+        } else if (studio === "image" && selection.length && selection[0].kind !== "image") {
           setStudio("pdf");
           navigate(null, null);
         }
@@ -214,7 +217,7 @@ export default function Home() {
     setStudio(next);
     setImageResult(null);
     navigate(null, null);
-    if (next === "image" && files.length && sourceKind !== "image") void selectFiles("clear_pdf_selection");
+    if (next === "image" && files.length && sourceKind !== "image" && sourceKind !== "svg") void selectFiles("clear_pdf_selection");
   }
 
   async function cancel() {
@@ -247,7 +250,7 @@ export default function Home() {
         : { command: "pick_pdfs", label: "Choose PDFs", drop: "Drop your PDFs here" } as const;
   const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles(picker.command)}><Icon name="folder" size={17} />{files.length ? (sourceKind === "document" || sourceKind === "office") ? "Change document" : "Change files" : picker.label}</button>;
   const intake = !files.length ? <section className="intake" aria-label="Open files">
-    <div className="intake-copy"><h2>{picker.drop}</h2><p>{studio === "image" ? "JPEG, PNG, WebP, BMP, and TIFF" : tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
+    <div className="intake-copy"><h2>{picker.drop}</h2><p>{studio === "image" ? "JPEG, PNG, WebP, BMP, TIFF, and SVG" : tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
       {select}{!desktop && <small>File access requires the desktop app.</small>}
     </div>{studio === "pdf" && <PaperStack />}
   </section> : <section className="source-panel" aria-label={sourceKind === "image" ? "Selected images" : (sourceKind === "document" || sourceKind === "office") ? "Selected document" : "Selected PDFs"}>

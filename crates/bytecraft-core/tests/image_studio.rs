@@ -435,3 +435,49 @@ fn strips_exif_from_a_png_copy_with_displayed_orientation() -> Result<(), Box<dy
     assert_eq!(fs::read(source)?, original);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires BYTECRAFT_CHROMIUM"]
+fn renders_svg_without_running_scripts_or_fetching_resources()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::raster_image::SvgConversion;
+    use std::net::TcpListener;
+    let chromium = std::path::PathBuf::from(
+        std::env::var_os("BYTECRAFT_CHROMIUM").expect("BYTECRAFT_CHROMIUM"),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("source.svg");
+    fs::write(
+        &source,
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" onload="document.getElementById('art').setAttribute('fill','red')" width="80" height="40">
+      <rect id="art" x="8" y="8" width="64" height="24" fill="blue"/>
+      <image href="http://{}/asset.png" width="80" height="40"/></svg>"#,
+            listener.local_addr()?
+        ),
+    )?;
+    let preview = raster_image::preview_svg(&source, &chromium, || false)?;
+    assert_eq!((preview.width, preview.height), (80, 40));
+    let converted = directory.path().join("output.png");
+    raster_image::convert_svg(
+        &source,
+        &converted,
+        SvgConversion {
+            browser: &chromium,
+            format: RasterImageFormat::Png,
+            size: Some((160, 80)),
+            quality: 95,
+        },
+        || false,
+    )?;
+    let image = image::open(converted)?.into_rgba8();
+    assert_eq!(image.dimensions(), (160, 80));
+    assert_eq!(image.get_pixel(80, 40).0, [0, 0, 255, 255]);
+    assert_eq!(image.get_pixel(1, 1).0[3], 0);
+    assert!(
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+    Ok(())
+}

@@ -1,6 +1,6 @@
 use super::{
     Interaction, PdfJobs, SavedOutput, SourceFile, SourceKind, find_document_browser, lock_error,
-    pick_conversion_source, replace_selection, webp_program,
+    replace_selection, webp_program,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytecraft_core::raster_image::{
@@ -109,6 +109,11 @@ pub enum WatermarkRequest {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ImageRequest {
+    Svg {
+        format: Format,
+        quality: u8,
+        size: Option<(u32, u32)>,
+    },
     CleanMetadata,
     Watermark {
         format: Format,
@@ -194,7 +199,35 @@ fn selected_image(jobs: &PdfJobs) -> Result<PathBuf, String> {
 
 #[tauri::command]
 pub async fn pick_studio_image(app: AppHandle) -> Result<Option<Vec<SourceFile>>, String> {
-    pick_conversion_source(app, SourceKind::Image, "Images", IMAGE_EXTENSIONS).await
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&jobs.interaction)?;
+        let mut extensions = IMAGE_EXTENSIONS.to_vec();
+        extensions.push("svg");
+        let Some(files) = app
+            .dialog()
+            .file()
+            .add_filter("Images", &extensions)
+            .blocking_pick_files()
+        else {
+            return Ok(None);
+        };
+        let paths = files
+            .into_iter()
+            .map(|file| file.into_path().map_err(|error| error.to_string()))
+            .collect::<Result<Vec<_>, _>>()?;
+        replace_selection(&jobs, paths, None).map(Some)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn selected_art(jobs: &PdfJobs) -> Result<(PathBuf, SourceKind), String> {
+    let selection = jobs.selection.lock().map_err(lock_error)?;
+    match (selection.paths.as_slice(), selection.kind) {
+        ([path], Some(kind @ (SourceKind::Svg | SourceKind::Image))) => Ok((path.clone(), kind)),
+        _ => Err("Choose one image.".into()),
+    }
 }
 
 #[tauri::command]
@@ -202,8 +235,18 @@ pub async fn preview_studio_image(app: AppHandle) -> Result<PreviewResult, Strin
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
         let _preview = Interaction::acquire(&jobs.image_preview)?;
-        let image = raster_image::preview(&selected_image(&jobs)?, || false)
-            .map_err(|error| error.to_string())?;
+        let (source, kind) = selected_art(&jobs)?;
+        if kind == SourceKind::Svg {
+            let result = raster_image::preview_svg(&source, &find_document_browser()?, || false)
+                .map_err(|error| error.to_string())?;
+            return Ok(PreviewResult {
+                format: "svg",
+                width: result.width,
+                height: result.height,
+                png: STANDARD.encode(result.png),
+            });
+        }
+        let image = raster_image::preview(&source, || false).map_err(|error| error.to_string())?;
         Ok(PreviewResult {
             format: image.format.extension(),
             width: image.width,
@@ -257,7 +300,10 @@ pub async fn run_studio_image(
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&jobs.interaction)?;
-        let source = selected_image(&jobs)?;
+        let (source, source_kind) = selected_art(&jobs)?;
+        if matches!(request, ImageRequest::Svg { .. }) != (source_kind == SourceKind::Svg) {
+            return Err("Select the converter that matches the selected image.".into());
+        }
         *jobs.last_output.lock().map_err(lock_error)? = None;
         *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
         let encoder = if matches!(
@@ -275,6 +321,7 @@ pub async fn run_studio_image(
             None
         };
         let (format, suffix) = match &request {
+            ImageRequest::Svg { format, .. } => ((*format).into(), "exported"),
             ImageRequest::CleanMetadata => (RasterImageFormat::Png, "cleaned"),
             ImageRequest::Watermark { format, .. } => ((*format).into(), "watermarked"),
             ImageRequest::Rotate { format, .. } => ((*format).into(), "transformed"),
@@ -316,19 +363,40 @@ pub async fn run_studio_image(
         let cancel = Arc::new(AtomicBool::new(false));
         *jobs.image_cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
         let cancelled = || cancel.load(Ordering::Acquire);
-        let browser = if matches!(
-            &request,
-            ImageRequest::Watermark {
-                content: WatermarkRequest::Text { .. },
-                ..
-            }
-        ) {
+        let browser = if source_kind == SourceKind::Svg
+            || matches!(
+                &request,
+                ImageRequest::Watermark {
+                    content: WatermarkRequest::Text { .. },
+                    ..
+                }
+            ) {
             find_document_browser().map(Some)
         } else {
             Ok(None)
         };
         let result = (|| {
             let image = match request {
+                ImageRequest::Svg { quality, size, .. } => {
+                    let browser = browser
+                        .as_ref()
+                        .map_err(|error| raster_image::ImageJobError::Browser(error.clone()))?
+                        .as_deref()
+                        .ok_or(raster_image::ImageJobError::Invalid(
+                            "Chromium is unavailable.",
+                        ))?;
+                    raster_image::convert_svg(
+                        &source,
+                        &target,
+                        raster_image::SvgConversion {
+                            browser,
+                            format,
+                            size,
+                            quality,
+                        },
+                        cancelled,
+                    )?
+                }
                 ImageRequest::CleanMetadata => {
                     raster_image::clean_metadata(&source, &target, cancelled)?
                 }

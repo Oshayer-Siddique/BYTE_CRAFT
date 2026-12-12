@@ -271,3 +271,39 @@ export function ImageMetadataEditor({ preview, busy, run }: EditorProps) {
     </div>
   </div>;
 }
+
+export function SvgEditor({ preview, busy, run }: EditorProps) {
+  const [format, setFormat] = useState<"png" | "jpeg" | "webp">("png");
+  const [width, setWidth] = useState("");
+  const [height, setHeight] = useState("");
+  const [quality, setQuality] = useState("95");
+  const outputWidth = Number(width || preview.width);
+  const outputHeight = Number(height || preview.height);
+  const allowed = [outputWidth, outputHeight].every((value) => Number.isInteger(value) && value >= 1 && value <= 16384)
+    && outputWidth * outputHeight <= 16_000_000;
+  return <form className="image-workspace" onSubmit={(event) => {
+    event.preventDefault();
+    if (busy || !allowed) return;
+    run({ kind: "svg", format, quality: Number(quality),
+      size: width || height ? [outputWidth, outputHeight] : null });
+  }}>
+    <figure className="image-preview">
+      {/* eslint-disable-next-line @next/next/no-img-element -- isolated, rasterized SVG preview */}
+      <img src={`data:image/png;base64,${preview.png}`} alt="Rendered SVG preview" />
+      <figcaption>Source size {preview.width} × {preview.height} px</figcaption>
+    </figure>
+    <div className="workspace-settings image-settings">
+      <fieldset className="editor-fields" disabled={busy}>
+        <label>Output format<select value={format} onChange={(event) => setFormat(event.target.value as typeof format)}>
+          <option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option>
+        </select></label>
+        <label>Width (px)<input type="number" min="1" max="16384" placeholder={String(preview.width)} value={width} onChange={(event) => setWidth(event.target.value)} /></label>
+        <label>Height (px)<input type="number" min="1" max="16384" placeholder={String(preview.height)} value={height} onChange={(event) => setHeight(event.target.value)} /></label>
+        {format === "jpeg" && <label>Quality<input type="number" min="1" max="100" required value={quality} onChange={(event) => setQuality(event.target.value)} /></label>}
+      </fieldset>
+      <p className="crop-help">The design fits inside the output while keeping its aspect ratio. JPEG fills uncovered areas with white.</p>
+      {!allowed && <p className="page-review">Choose dimensions within the 16 megapixel limit.</p>}
+      <button className="primary" disabled={busy || !allowed}>Export SVG</button>
+    </div>
+  </form>;
+}

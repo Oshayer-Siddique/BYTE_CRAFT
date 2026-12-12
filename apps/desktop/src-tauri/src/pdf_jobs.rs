@@ -38,6 +38,7 @@ use tauri_plugin_dialog::DialogExt;
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum SourceKind {
+    Svg,
     Pdf,
     Image,
     Document,
@@ -1007,7 +1008,7 @@ async fn pick_sources(app: AppHandle, kind: SourceKind) -> Result<Option<Vec<Sou
                 "Images",
                 &["png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif"],
             ),
-            SourceKind::Office | SourceKind::Document => {
+            SourceKind::Office | SourceKind::Document | SourceKind::Svg => {
                 unreachable!("documents use the single-file picker")
             }
         };
@@ -1041,6 +1042,8 @@ fn replace_selection(
         }
         let found = if is_document_path(path) {
             SourceKind::Document
+        } else if bytecraft_core::raster_image::is_svg(path) {
+            SourceKind::Svg
         } else if is_office_path(path) {
             SourceKind::Office
         } else {
@@ -1076,7 +1079,11 @@ fn replace_selection(
             },
         });
     }
-    if matches!(kind, Some(SourceKind::Document | SourceKind::Office)) && paths.len() != 1 {
+    if matches!(
+        kind,
+        Some(SourceKind::Document | SourceKind::Office | SourceKind::Svg)
+    ) && paths.len() != 1
+    {
         return Err("Choose one document at a time.".into());
     }
     if kind == Some(SourceKind::Image) && paths.len() > MAX_IMAGES_PER_PDF {

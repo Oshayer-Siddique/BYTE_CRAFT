@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { formatBytes, type SourceFile } from "./pdf-result";
-import { CropEditor, RotateEditor, WatermarkEditor, ImageMetadataEditor } from "./image-editors";
+import { CropEditor, RotateEditor, WatermarkEditor, ImageMetadataEditor, SvgEditor } from "./image-editors";
 import { Icon } from "./studio-icon";
 
 import { formats, compressionFormats, type CompressionFormat, type Format, type ImageRequest, type ImageSummary, type Preview, type ResizeMode, type Size } from "./image-types";
@@ -17,7 +17,7 @@ type Props = {
 export default function ImageStudio({ files, busy, run, result, onUse, onOpen }: Props) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
-  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target" | "crop" | "rotate" | "watermark" | "metadata">("convert");
+  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target" | "crop" | "rotate" | "watermark" | "metadata" | "svg">(files[0]?.kind === "svg" ? "svg" : "convert");
   const [format, setFormat] = useState<Format>("png");
   const [compression, setCompression] = useState<CompressionFormat>("png");
   const [compressionQuality, setCompressionQuality] = useState("82");
@@ -34,7 +34,8 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
   const [allowResize, setAllowResize] = useState(false);
   const targetMode = tool === "target";
   const targetBytes = Math.round(Number(targetSize) * (targetUnit === "KB" ? 1000 : 1_000_000));
-  const ready = files.length === 1 && files[0].kind === "image";
+  const isSvg = files[0]?.kind === "svg";
+  const ready = files.length === 1 && (files[0].kind === "image" || isSvg);
   useEffect(() => {
     if (!ready) return;
     let live = true;
@@ -98,17 +99,21 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
     </section>}
     <section className="editor-panel" aria-label="Image tools">
       <div className="image-tool-list" role="group" aria-label="Image Studio tools">
-        <button type="button" className="secondary" aria-pressed={tool === "convert"} disabled={busy} onClick={() => setTool("convert")}>Convert</button>
-        <button type="button" className="secondary" aria-pressed={compressionMode} disabled={busy} onClick={() => setTool("compress")}>Compress</button>
-        <button type="button" className="secondary" aria-pressed={targetMode} disabled={busy} onClick={() => setTool("target")}>Target size</button>
-        <button type="button" className="secondary" aria-pressed={resizing} disabled={busy} onClick={() => setTool("resize")}>Resize</button>
-        <button type="button" className="secondary" aria-pressed={tool === "crop"} disabled={busy} onClick={() => setTool("crop")}>Crop</button>
-        <button type="button" className="secondary" aria-pressed={tool === "rotate"} disabled={busy} onClick={() => setTool("rotate")}>Rotate & flip</button>
-        <button type="button" className="secondary" aria-pressed={tool === "watermark"} disabled={busy} onClick={() => setTool("watermark")}>Watermark</button>
-        <button type="button" className="secondary" aria-pressed={tool === "metadata"} disabled={busy} onClick={() => setTool("metadata")}>Metadata</button>
+        <button type="button" className="secondary" aria-pressed={tool === "convert"} disabled={busy || isSvg} onClick={() => setTool("convert")}>Convert</button>
+        <button type="button" className="secondary" aria-pressed={compressionMode} disabled={busy || isSvg} onClick={() => setTool("compress")}>Compress</button>
+        <button type="button" className="secondary" aria-pressed={targetMode} disabled={busy || isSvg} onClick={() => setTool("target")}>Target size</button>
+        <button type="button" className="secondary" aria-pressed={resizing} disabled={busy || isSvg} onClick={() => setTool("resize")}>Resize</button>
+        <button type="button" className="secondary" aria-pressed={tool === "crop"} disabled={busy || isSvg} onClick={() => setTool("crop")}>Crop</button>
+        <button type="button" className="secondary" aria-pressed={tool === "rotate"} disabled={busy || isSvg} onClick={() => setTool("rotate")}>Rotate & flip</button>
+        <button type="button" className="secondary" aria-pressed={tool === "watermark"} disabled={busy || isSvg} onClick={() => setTool("watermark")}>Watermark</button>
+        <button type="button" className="secondary" aria-pressed={tool === "metadata"} disabled={busy || isSvg} onClick={() => setTool("metadata")}>Metadata</button>
+        <button type="button" className="secondary" aria-pressed={tool === "svg"} disabled={busy} onClick={() => setTool("svg")}>SVG Converter</button>
       </div>
-      <h2>{tool === "metadata" ? "Image Metadata Cleaner" : tool === "watermark" ? "Image Watermark" : tool === "rotate" ? "Rotate & Flip Image" : tool === "crop" ? "Crop Image" : targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
-      {!ready ? <p className="crop-help">Choose one JPEG, PNG, WebP, BMP, or TIFF image.</p> : tool === "crop" && preview ? <CropEditor preview={preview} busy={busy} run={run} />
+      <h2>{tool === "svg" ? "SVG Converter" : tool === "metadata" ? "Image Metadata Cleaner" : tool === "watermark" ? "Image Watermark" : tool === "rotate" ? "Rotate & Flip Image" : tool === "crop" ? "Crop Image" : targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
+      {tool === "svg" && !isSvg ? <p className="crop-help">Choose an SVG file to render it as PNG, JPEG, or WebP.</p>
+        : tool === "svg" ? preview ? <SvgEditor preview={preview} busy={busy} run={run} />
+          : error ? <p className="error-box" role="alert">{error}</p> : <p role="status">Rendering SVG preview…</p>
+        : !ready ? <p className="crop-help">Choose one JPEG, PNG, WebP, BMP, or TIFF image.</p> : tool === "crop" && preview ? <CropEditor preview={preview} busy={busy} run={run} />
         : tool === "rotate" && preview ? <RotateEditor preview={preview} busy={busy} run={run} />
         : tool === "watermark" && preview ? <WatermarkEditor preview={preview} busy={busy} run={run} />
         : tool === "metadata" && preview ? <ImageMetadataEditor preview={preview} busy={busy} run={run} /> :
