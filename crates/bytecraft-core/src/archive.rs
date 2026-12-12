@@ -1,7 +1,9 @@
 mod reader;
 use crate::output::StagedOutput;
 use flate2::{Compression, write::GzEncoder};
-pub use reader::{ArchiveEntry, ArchiveReport, extract_archive, inspect_archive};
+pub use reader::{
+    ArchiveEntry, ArchiveReport, EntryPreview, extract_archive, inspect_archive, preview_entry,
+};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};

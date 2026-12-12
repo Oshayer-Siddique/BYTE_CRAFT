@@ -625,3 +625,21 @@ html[data-theme=dark] .archive-studio {
   .archive-input, .archive-settings { padding: 12px; }
   .archive-workflow { padding: 13px 12px; }
 }
+.archive-entry-link { color: var(--archive-accent); text-align: left; text-decoration: underline; text-underline-offset: .2em; overflow-wrap: anywhere; }
+.archive-preview-dialog {
+  margin: auto;
+  width: min(48rem, calc(100vw - 32px));
+  max-height: min(82vh, 52rem);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.archive-preview-dialog::backdrop { background: #10192798; }
+.archive-preview-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.archive-preview-dialog h2 { font-weight: 650; font-size: .96rem; overflow-wrap: anywhere; }
+.archive-preview-dialog pre { padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .83rem; }
+.archive-preview-dialog figure { display: grid; gap: 10px; justify-items: center; padding: 18px; }
+.archive-preview-dialog img { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; }
+.archive-preview-dialog figcaption { font-size: .8rem; color: var(--muted); }

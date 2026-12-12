@@ -45,6 +45,30 @@ type Inspection = {
   }[];
 };
 
+type Preview = { kind: "text"; text: string } | { kind: "image"; png: string; width: number; height: number };
+
+function canPreviewEntry(path: string, bytes: number | null) {
+  const extension = path.split(".").at(-1)?.toLowerCase();
+  const text = ["txt", "md", "csv", "tsv", "json", "log"].includes(extension ?? "");
+  const image = ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "gif"].includes(extension ?? "");
+  return (text || image) && (bytes === null || bytes <= (text ? 256 * 1024 : 12 * 1024 * 1024));
+}
+
+function PreviewDialog({ path, value, close }: { path: string; value: Preview; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} className="archive-preview-dialog" aria-labelledby="archive-preview-title" onClose={close}>
+    <header><h2 id="archive-preview-title">{path}</h2><form method="dialog">
+      <button className="icon-button" aria-label="Close preview"><Icon name="close" size={20} /></button>
+    </form></header>
+    {value.kind === "text" ? <pre tabIndex={0}>{value.text}</pre> : <figure>
+      {/* eslint-disable-next-line @next/next/no-img-element -- native decoder returns a bounded PNG thumbnail */}
+      <img src={`data:image/png;base64,${value.png}`} alt={`Preview of ${path}`} />
+      <figcaption>{value.width} × {value.height} px</figcaption>
+    </figure>}
+  </dialog>;
+}
+
 function modifiedDate(value: string | null) {
   if (!value?.startsWith("unix:")) return value ?? "—";
   const date = new Date(Number(value.slice(5)) * 1000);
@@ -57,6 +81,8 @@ export default function ArchiveStudio({ desktop, onBusy }: {
   const [tool, setTool] = useState<Tool>("create");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [password, setPassword] = useState("");
+  const [preview, setPreview] = useState<{ path: string; value: Preview } | null>(null);
+  const previewTrigger = useRef<HTMLButtonElement>(null);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [entryQuery, setEntryQuery] = useState("");
   const [integrity, setIntegrity] = useState(false);
@@ -153,6 +179,20 @@ export default function ArchiveStudio({ desktop, onBusy }: {
     });
   }
 
+  function openPreview(path: string, button: HTMLButtonElement) {
+    previewTrigger.current = button;
+    void run(async () => {
+      setRunning(true);
+      try {
+        const value = await invoke<Preview>("run_archive_preview", { path, password: password || null });
+        setPreview({ path, value });
+      } finally {
+        setRunning(false);
+        setCancelling(false);
+      }
+    });
+  }
+
   function switchTool(next: Tool, loadSaved = false) {
     if (next === tool) return;
     void run(async () => {
@@ -195,6 +235,10 @@ export default function ArchiveStudio({ desktop, onBusy }: {
     </>;
 
   return <div className="archive-studio">
+    {preview && <PreviewDialog path={preview.path} value={preview.value} close={() => {
+      setPreview(null);
+      requestAnimationFrame(() => previewTrigger.current?.focus());
+    }} />}
     {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>{singleArchive ? "Drop an archive" : "Drop to add files and folders"}</strong></div></div>}
     <nav className="archive-tools" aria-label="Archive tools">
       {toolEntries.map(([id, item]) => <button key={id} type="button" aria-pressed={tool === id} disabled={!canChoose} onClick={() => switchTool(id)}>
@@ -282,7 +326,10 @@ export default function ArchiveStudio({ desktop, onBusy }: {
         <table>
           <thead><tr><th scope="col">Path</th><th scope="col">Size</th><th scope="col">Compressed</th><th scope="col">Modified</th><th scope="col">Method</th></tr></thead>
           <tbody>{visibleEntries.map(entry => <tr key={entry.path}>
-            <td>{entry.directory ? entry.path + "/" : entry.path}</td>
+            <td>{!entry.directory && canPreviewEntry(entry.path, entry.bytes)
+              ? <button type="button" className="archive-entry-link" disabled={working}
+                aria-label={`Preview ${entry.path}`} onClick={event => openPreview(entry.path, event.currentTarget)}>{entry.path}</button>
+              : entry.directory ? entry.path + "/" : entry.path}</td>
             <td>{entry.bytes === null ? "—" : formatBytes(entry.bytes)}</td>
             <td>{entry.compressed_bytes === null ? "—" : formatBytes(entry.compressed_bytes)}</td>
             <td>{modifiedDate(entry.modified)}</td><td>{entry.method}{entry.encrypted && " · Encrypted"}</td>

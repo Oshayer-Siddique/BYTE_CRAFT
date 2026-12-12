@@ -557,3 +557,70 @@ mod tests {
         assert_eq!(checked_path("empty/", true).unwrap(), "empty");
     }
 }
+
+pub enum EntryPreview {
+    Text(String),
+    Image(crate::raster_image::ImagePreview),
+}
+
+pub fn preview_entry(
+    source: &Path,
+    path: &str,
+    password: Option<&str>,
+    cancelled: impl Fn() -> bool,
+) -> io::Result<EntryPreview> {
+    let path = checked_path(path, false)?;
+    let extension = Path::new(&path)
+        .extension()
+        .and_then(|part| part.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let text = matches!(
+        extension.as_str(),
+        "txt" | "md" | "csv" | "tsv" | "json" | "log"
+    );
+    if !text && !crate::raster_image::IMAGE_EXTENSIONS.contains(&extension.as_str()) {
+        return Err(invalid(
+            "Preview supports UTF-8 text and common image formats.",
+        ));
+    }
+    let limit = if text { 256 * 1024 } else { 12 * 1024 * 1024 };
+    let mut bytes = None;
+    visit_archive(
+        source,
+        true,
+        password,
+        |entry, data| {
+            if entry.path != path {
+                return Ok(());
+            }
+            if bytes.is_some() {
+                return Err(invalid("The archive has duplicate entries for this path."));
+            }
+            let data = data.ok_or_else(|| invalid("Choose a file to preview."))?;
+            if entry.bytes.is_some_and(|size| size > limit) {
+                return Err(invalid("This file exceeds the preview size limit."));
+            }
+            let mut preview = Vec::new();
+            let actual = copy_data(data, &mut preview, limit, &cancelled)?;
+            if entry.bytes.is_some_and(|expected| expected != actual) {
+                return Err(invalid("The archive entry ended early."));
+            }
+            bytes = Some(preview);
+            Ok(())
+        },
+        &cancelled,
+    )?;
+    let bytes = bytes.ok_or_else(|| invalid("The entry was not found in the archive."))?;
+    ensure_running(&cancelled)?;
+    if text {
+        let text = String::from_utf8(bytes).map_err(|_| invalid("Text previews require UTF-8."))?;
+        return Ok(EntryPreview::Text(text));
+    }
+    let mut temporary = tempfile::NamedTempFile::new()?;
+    temporary.write_all(&bytes)?;
+    temporary.flush()?;
+    crate::raster_image::preview(temporary.path(), cancelled)
+        .map(EntryPreview::Image)
+        .map_err(io::Error::other)
+}

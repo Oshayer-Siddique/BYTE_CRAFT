@@ -417,3 +417,51 @@ pub async fn run_archive_inspect(
     .await
     .map_err(|error| error.to_string())?
 }
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ArchivePreview {
+    Text {
+        text: String,
+    },
+    Image {
+        png: String,
+        width: u32,
+        height: u32,
+    },
+}
+
+#[tauri::command]
+pub async fn run_archive_preview(
+    app: AppHandle,
+    path: String,
+    password: Option<String>,
+) -> Result<ArchivePreview, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use bytecraft_core::archive::{EntryPreview, preview_entry};
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&workspace.interaction)?;
+        let jobs = app.state::<ArchiveJobs>();
+        let paths = jobs.archive.lock().map_err(lock_error)?.clone();
+        let [source] = paths.as_slice() else {
+            return Err("Choose one archive file.".into());
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        *jobs.cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
+        let preview = preview_entry(source, &path, password.as_deref(), || {
+            cancel.load(Ordering::Acquire)
+        });
+        *jobs.cancel.lock().map_err(lock_error)? = None;
+        Ok(match preview.map_err(|error| error.to_string())? {
+            EntryPreview::Text(text) => ArchivePreview::Text { text },
+            EntryPreview::Image(image) => ArchivePreview::Image {
+                png: STANDARD.encode(image.png),
+                width: image.width,
+                height: image.height,
+            },
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
