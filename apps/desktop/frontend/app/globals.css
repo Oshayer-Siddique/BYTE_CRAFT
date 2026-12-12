@@ -578,7 +578,7 @@ html[data-theme=dark] .archive-studio {
 .archive-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .archive-input > .archive-actions { margin-top: 12px; }
 .archive-drop-well .archive-actions { justify-content: center; }
-.archive-settings .editor-fields { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+.archive-settings .editor-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
 .archive-settings .editor-fields :is(select, input:not([type=checkbox])) { max-width: none; }
 .archive-option-note { color: var(--muted); font-size: .75rem; line-height: 1.5; }
 .archive-password { border: 1px solid var(--line); border-radius: 6px; padding: 8px 9px; }
@@ -589,7 +589,7 @@ html[data-theme=dark] .archive-studio {
 .archive-password summary span { margin-left: auto; color: var(--muted); font-size: .68rem; }
 .archive-password label { margin-top: 10px; }
 .archive-submit { display: grid; gap: 8px; margin-top: auto; padding-top: 14px; }
-.archive-submit .primary { width: 100%; background: var(--archive-button); }
+.archive-submit .primary { width: 100%; background: var(--archive-button); border-color: transparent; }
 .archive-submit .primary:enabled:hover { background: var(--archive-button-hover); }
 .archive-feedback:not(:empty) { padding: 10px 18px; color: var(--muted); font-size: .81rem; border-top: 1px solid var(--line); }
 .archive-workbench .error-box { margin: 0 18px 14px; }
