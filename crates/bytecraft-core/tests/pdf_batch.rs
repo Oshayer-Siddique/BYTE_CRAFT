@@ -1,6 +1,6 @@
 mod common;
 
-use bytecraft_core::pdf::{BatchOperation, PdfError, Qpdf};
+use bytecraft_core::pdf::{BatchOperation, PdfError, Qpdf, RasterExport, RasterFormat};
 use std::{env, fs, path::Path, time::Duration};
 
 #[test]
@@ -45,5 +45,66 @@ fn batch_publishes_two_valid_pdfs_and_rolls_back_on_failure()
         Err(PdfError::Cancelled)
     ));
     assert!(!broken.exists());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires QPDF, Chromium and Poppler"]
+fn batch_watermarks_and_exports_both_pdfs() -> Result<(), Box<dyn std::error::Error>> {
+    use std::path::PathBuf;
+
+    let qpdf = PathBuf::from(env::var_os("BYTECRAFT_QPDF").expect("BYTECRAFT_QPDF"));
+    let browser = PathBuf::from(env::var_os("BYTECRAFT_CHROMIUM").expect("BYTECRAFT_CHROMIUM"));
+    let poppler = PathBuf::from(env::var_os("BYTECRAFT_POPPLER").expect("BYTECRAFT_POPPLER"));
+    let renderer = poppler.join(format!("pdftocairo{}", env::consts::EXE_SUFFIX));
+    let engine = Qpdf::new(&qpdf, Duration::from_secs(45))?;
+    let work = tempfile::tempdir()?;
+    let inputs = [work.path().join("alpha.pdf"), work.path().join("beta.pdf")];
+    common::write_pdf(&inputs[0], "ALPHA")?;
+    common::write_pdf(&inputs[1], "BETA")?;
+    let marked = engine.batch(
+        &inputs,
+        BatchOperation::Watermark {
+            text: "DRAFT",
+            browser: &browser,
+        },
+        &work.path().join("marked"),
+        || false,
+    )?;
+    assert_eq!(marked.files, 2);
+    let png = engine.batch(
+        &inputs,
+        BatchOperation::ExportPng {
+            dpi: 72,
+            renderer: &renderer,
+        },
+        &work.path().join("png"),
+        || false,
+    )?;
+    assert_eq!(png.files, 2);
+    for (index, name) in ["alpha", "beta"].iter().enumerate() {
+        let folder = format!("{:02}-{name}-output", index + 1);
+        let image = image::open(png.directory.join(&folder).join("page-0001.png"))?.into_rgb8();
+        assert_eq!((image.width(), image.height()), (200, 200));
+        let pdf = marked.directory.join(&folder).join("watermarked.pdf");
+        let clean = work.path().join(format!("{name}-clean.pdf"));
+        engine.remove_watermarks(&pdf, &clean, || false)?;
+        let render = |source: &Path, suffix: &str| -> Result<_, Box<dyn std::error::Error>> {
+            let rendered = engine.render_pages(
+                source,
+                RasterExport {
+                    ranges: None,
+                    dpi: 72,
+                    format: RasterFormat::Png { transparent: false },
+                },
+                &renderer,
+                &work.path().join(format!("{name}-{suffix}")),
+                || false,
+            )?;
+            Ok(image::open(rendered.directory.join("page-0001.png"))?.into_rgb8())
+        };
+        assert_ne!(image, render(&pdf, "marked")?);
+        assert_eq!(image, render(&clean, "clean")?);
+    }
     Ok(())
 }

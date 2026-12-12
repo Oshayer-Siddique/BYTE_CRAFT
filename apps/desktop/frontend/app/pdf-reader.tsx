@@ -4,12 +4,22 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PageCanvas, type Preview } from "./pdf-preview";
 import { Icon } from "./studio-icon";
 
+const VIEW_PREFERENCE = "bytecraft.pdf-reader.view";
+
+function preferredView(): "page" | "scroll" {
+  try {
+    return localStorage.getItem(VIEW_PREFERENCE) === "scroll" ? "scroll" : "page";
+  } catch {
+    return "page";
+  }
+}
+
 export default function PdfReader({ name, preview: { pdf, error }, onClose }: { name: string; preview: Preview; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(1);
   const [jump, setJump] = useState("1");
-  const [mode, setMode] = useState<"page" | "scroll">("page");
+  const [mode, setMode] = useState(preferredView);
   const activePage = useRef(1);
   const [zoom, setZoom] = useState(1);
   const [space, setSpace] = useState({ width: 0, height: 0 });
@@ -59,7 +69,9 @@ export default function PdfReader({ name, preview: { pdf, error }, onClose }: { 
     onClose={() => { if (!dialog.current?.open) onClose(); }}
     onKeyDown={(event) => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
-      if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); go(page + (event.key === "ArrowRight" ? 1 : -1)); }
+      const forward = event.key === "ArrowRight" || (mode === "page" && event.key === "PageDown");
+      const back = event.key === "ArrowLeft" || (mode === "page" && event.key === "PageUp");
+      if (forward || back) { event.preventDefault(); go(page + (forward ? 1 : -1)); }
     }}>
     <header className="reader-title"><Icon name="file" size={18} /><h2 id="reader-title">{name}</h2><button className="icon-button" aria-label="Close preview" onClick={() => dialog.current?.close()}><Icon name="close" size={20} /></button></header>
     <div className="reader-tools">
@@ -68,7 +80,9 @@ export default function PdfReader({ name, preview: { pdf, error }, onClose }: { 
       <button className="icon-button" disabled={!pdf || page >= total} onClick={() => go(page + 1)} aria-label="Next page"><Icon name="arrow" size={16} /></button>
       <label>View<select aria-label="Page view" disabled={!pdf} value={mode}
         onChange={(event) => {
-          setMode(event.target.value === "scroll" ? "scroll" : "page");
+          const next = event.target.value === "scroll" ? "scroll" : "page";
+          setMode(next);
+          try { localStorage.setItem(VIEW_PREFERENCE, next); } catch { /* Optional browser storage. */ }
           area.current?.scrollTo(0, 0);
         }}><option value="page">Single page</option><option value="scroll">Continuous scroll</option></select></label>
       <label className="reader-zoom">Zoom<select disabled={!pdf} value={zoom} onChange={(event) => setZoom(Number(event.target.value))}><option value="1">Fit page</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="3">3×</option></select></label>

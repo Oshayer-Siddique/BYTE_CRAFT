@@ -19,6 +19,17 @@ npm run tauri -- dev
 
 Run `npm run build` followed by `npm test` to verify the static export. Use `npm run tauri -- build --no-bundle` to build a native executable. PDF Studio shows the implemented tools. Open a tool to see its input requirements, or drop PDFs into the window to browse compatible operations. You can also browse with **Choose PDFs**. Use **Ctrl+K** to find a compatible tool and the star beside a tool to keep it in Favorites. A new drop replaces the current selection once all files pass PDF signature checks.
 
+### Extended PDF Studio tools
+
+- **Preview PDF → View → Continuous scroll** keeps the page number and thumbnails synchronized with scrolling. Previous, Next, and direct page entry are still available. ByteCraft remembers the selected view.
+- **Searchable PDF (OCR)** adds a searchable text layer to scanned pages using English, Bangla, or both. Install Tesseract and the matching language data. On Ubuntu install `tesseract-ocr tesseract-ocr-ben`. On Windows use the Tesseract release installer and select Bengali language data. Set `BYTECRAFT_TESSERACT` if the executable is in a custom folder. Poppler handles page rendering and text extraction. [Tesseract installation guide](https://tesseract-ocr.github.io/tessdoc/Installation.html)
+- **Fill & Sign** supports existing text fields and simple checkboxes, and can place a visible drawn or uploaded signature.
+- **Permanent Redaction** lets you draw boxes over sensitive content. It saves a fresh image-only PDF. Selectable text, forms, links, attachments, and source metadata are discarded.
+- **Compare PDFs** shows two files side by side and lists changes by page position, using selectable text and a low-resolution visual check.
+- **Batch Processing** applies lossless compression, a text watermark, or PNG export to 2–32 PDFs. ByteCraft creates a single output folder with one numbered subfolder per input.
+- **Remove Watermark** removes standard PDF watermark annotations and separate text or image layers added by current ByteCraft watermark tools. Flattened marks and watermarks from earlier ByteCraft builds may be part of the page content.
+
+
 ## Try PDF merging with a local QPDF installation
 
 Pass the path to a trusted QPDF executable, a new output path, and the input PDFs in the desired order.

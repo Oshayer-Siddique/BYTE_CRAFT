@@ -407,6 +407,7 @@ pub enum PdfAction {
     RemoveWatermark,
     Batch {
         effect: BatchRequest,
+        order: Vec<usize>,
     },
     Redact {
         areas: Vec<RedactionRequest>,
@@ -1116,7 +1117,6 @@ fn configured_qpdf() -> Result<Qpdf, String> {
 pub async fn read_pdf_form(app: AppHandle) -> Result<Vec<FormFieldSummary>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
-        let _interaction = Interaction::acquire(&jobs.interaction)?;
         let path = {
             let selection = jobs.selection.lock().map_err(lock_error)?;
             match selection.paths.as_slice() {
@@ -1205,7 +1205,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     "watermark-removed.pdf",
                 )
             }
-            PdfAction::Batch { effect } => {
+            PdfAction::Batch { effect, order } => {
                 if !(2..=32).contains(&selection.len()) {
                     return Err("Choose 2 to 32 PDFs.".into());
                 }
@@ -1216,7 +1216,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                 };
                 (
                     "pdf.batch",
-                    selection,
+                    ordered_selection(&selection, &order)?,
                     Operation::Batch { effect, program },
                     "-batch",
                 )

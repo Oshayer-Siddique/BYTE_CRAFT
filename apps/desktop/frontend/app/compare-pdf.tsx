@@ -46,6 +46,7 @@ export default function ComparePdf({ revision, order, names }: { revision: numbe
   const left = usePdfPreview(true, revision, order[0]);
   const right = usePdfPreview(true, revision, order[1]);
   const [page, setPage] = useState(1);
+  const [jump, setJump] = useState("1");
   const [overview, setOverview] = useState<PageDiff[] | null>(null);
   const [text, setText] = useState<ReturnType<typeof textDiff> | null>(null);
   const [error, setError] = useState("");
@@ -90,7 +91,9 @@ export default function ComparePdf({ revision, order, names }: { revision: numbe
   }, [leftPdf, rightPdf, page]);
 
   function go(number: number) {
-    if (!Number.isInteger(number) || number < 1 || number > total) return;
+    if (!Number.isInteger(number) || number < 1 || number > total) { setJump(String(page)); return; }
+    setJump(String(number));
+    if (number === page) return;
     setText(null);
     setPage(number);
   }
@@ -100,12 +103,15 @@ export default function ComparePdf({ revision, order, names }: { revision: numbe
   return <section className="editor-panel" aria-label="Compare PDFs">
     <h2>Compare versions</h2>
     {failure && <p className="error-box" role="alert">{failure}</p>}
+    {!failure && (!leftPdf || !rightPdf) && <p role="status">Opening both PDFs…</p>}
     {leftPdf && rightPdf && <>
       <div className="crop-toolbar">
         <button className="secondary small" disabled={page <= 1} onClick={() => go(page - 1)}>Previous page</button>
-        <label>Page <input aria-label="Comparison page number" type="number" min="1" max={total} value={page}
-          onChange={(event) => go(event.target.valueAsNumber)} /></label>
-        <span>of {total}</span>
+        <form onSubmit={(event) => { event.preventDefault(); go(Number(jump)); }}>
+          <label>Page <input aria-label="Comparison page number" type="number" min="1" max={total} value={jump}
+            onChange={(event) => setJump(event.target.value)} onBlur={() => go(Number(jump))} /></label>
+          <span> of {total}</span>
+        </form>
         <button className="secondary small" disabled={page >= total} onClick={() => go(page + 1)}>Next page</button>
       </div>
       <div className="compare-pages">
@@ -118,6 +124,7 @@ export default function ComparePdf({ revision, order, names }: { revision: numbe
           </div>
         ))}
       </div>
+      <p className="crop-help">Pages are matched by position.</p>
       <div className="compare-changes" aria-live="polite">
         <p>{overview ? `${changed.length} changed ${changed.length === 1 ? "page" : "pages"}${total > comparisonLimit ? ` in the first ${comparisonLimit} pages` : ""}` : "Checking page differences…"}</p>
         {changed.length > 0 && <div className="compare-page-list">{changed.map((entry) => (

@@ -176,7 +176,7 @@ try {
   async function waitForResult(label) {
     const errorExpression = 'document.querySelector("[role=alert]")?.textContent';
     await poll(
-      () => evaluate(`${errorExpression} || document.querySelector("[role=status]")?.textContent?.startsWith("Saved ")`),
+      () => evaluate(`${errorExpression} || [...document.querySelectorAll("[role=status]")].some(status => status.textContent?.startsWith("Saved "))`),
       `"${label}" did not finish.`,
     );
     const error = await evaluate(errorExpression);
@@ -281,7 +281,15 @@ try {
     "Two selected PDFs never reached the workspace.",
   );
   if (first === "input.pdf") await click("Move input.pdf down", true);
-  await openTool("Merge PDFs");
+  await openTool("Compare PDFs");
+  await poll(() => evaluate('document.querySelector(".compare-changes")?.textContent.includes("1 changed page") && document.querySelectorAll(".compare-pages canvas:not([hidden])").length === 2'), "The PDF comparison did not find the changed page.");
+  await switchTool("Batch Processing");
+  await click("Run batch");
+  await nativeDialog(app.pid);
+  await waitForResult("Batch Processing");
+  const batch = join(directory, "second-batch");
+  assert.deepEqual((await readdir(batch)).sort(), ["01-second-output", "02-input-output"]);
+  await switchTool("Merge PDFs");
   await save("Merge PDFs", merged, 2);
   const inspected = join(directory, "merge-check.qdf");
   await execute(qpdf, ["--qdf", "--stream-data=uncompress", merged, inspected]);
@@ -303,6 +311,13 @@ try {
     zoom.dispatchEvent(new Event("change", { bubbles: true }));
   })()`);
   await poll(() => evaluate(`document.querySelector(${JSON.stringify(pageCanvas)})?.getBoundingClientRect().width > ${widthBeforeZoom * 1.8}`), "Preview zoom did not enlarge the page.");
+  await selectOption('[aria-label="Page view"]', "scroll");
+  await poll(() => evaluate('document.querySelector(".reader-area").scrollTop > 100'), "Opening continuous view did not retain page 2.");
+  await evaluate('document.querySelector(".reader-area").scrollTop = 0');
+  await poll(() => evaluate('document.querySelector(".reader-tools input").value === "1"'), "Scrolling did not update the current page.");
+  await click("Next page", true);
+  await poll(() => evaluate('document.querySelector(".reader-tools input").value === "2" && document.querySelector(".reader-area").scrollTop > 100'), "Next did not scroll to page 2.");
+  await selectOption('[aria-label="Page view"]', "page");
   await key("Escape", "Escape", 27);
   await poll(() => evaluate('!document.querySelector(".reader[open]")'), "Escape did not close the reader.");
   await openTool("Split PDF");
@@ -675,6 +690,22 @@ try {
   await nativeDialog(app.pid, secured);
   await replaceField('.editor-panel input[autocomplete="current-password"]', "desktop opening password");
   await save("Save unlocked copy", join(directory, "unlocked.pdf"), 1);
+
+  await changeFiles(join(directory, "text-watermark.pdf"));
+  await openTool("Remove Watermark");
+  const removed = join(directory, "watermark-removed.pdf");
+  await save("Save PDF copy", removed, 1);
+  const watermarkObjects = await execute(qpdf, ["--json=2", "--json-key=qpdf", removed]);
+  assert(!watermarkObjects.stdout.includes("/ByteCraftWatermark"));
+
+  await changeFiles(resolve("crates/bytecraft-core/tests/fixtures/simple-form.pdf"));
+  await openTool("Fill & Sign");
+  await poll(() => evaluate('Boolean(document.querySelector(".editor-fields input[type=checkbox]"))'), "The PDF form fields did not load.");
+  await replaceField(".editor-fields input:not([type=checkbox])", "Desktop form value");
+  await evaluate('document.querySelector(".editor-fields input[type=checkbox]").click()');
+  const filled = join(directory, "filled.pdf");
+  await save("Save filled copy", filled, 1);
+  assert.match((await execute(qpdf, ["--json=2", "--json-key=acroform", filled])).stdout, /Desktop form value/);
 
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readFile(second), secondOriginal);

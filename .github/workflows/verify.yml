@@ -28,7 +28,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev qpdf poppler-utils webp libreoffice-writer libreoffice-calc libreoffice-impress xvfb xauth xdotool python3-gi python3-pyatspi at-spi2-core
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev qpdf poppler-utils webp libreoffice-writer libreoffice-calc libreoffice-impress xvfb xauth xdotool python3-gi python3-pyatspi at-spi2-core tesseract-ocr tesseract-ocr-ben
       - name: Install QPDF on Windows for integration tests
         if: runner.os == 'Windows'
         shell: pwsh
@@ -76,6 +76,33 @@ jobs:
           $encoder = Get-ChildItem -Path $directory -Filter cwebp.exe -Recurse -File | Select-Object -First 1
           if (-not $encoder) { throw 'cwebp executable not found.' }
           "BYTECRAFT_CWEBP=$($encoder.FullName)" >> $env:GITHUB_ENV
+      - name: Install Tesseract on Windows for OCR tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'tesseract-5.5.3.exe'
+          Invoke-WebRequest -Uri 'https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe' -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne 'BEE9E3434BD94FD65387D9BE28CD467A41F61B1275383B55B0F59A1331270AE4') {
+            throw 'Tesseract archive checksum mismatch.'
+          }
+          $directory = Join-Path $env:RUNNER_TEMP 'bytecraft-tesseract'
+          & "$env:ProgramFiles\7-Zip\7z.exe" x -y "-o$directory" $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Tesseract extraction failed.' }
+          $program = Join-Path $directory 'tesseract.exe'
+          if (!(Test-Path $program)) { throw 'Tesseract executable not found.' }
+          $hashes = @{
+            eng = '7D4322BD2A7749724879683FC3912CB542F19906C83BCC1A52132556427170B2'
+            ben = '31163084C279AAEBD376216F0C3D5C17AD4B5FEE8DB49DAE79C20000B5DE5964'
+          }
+          New-Item -ItemType Directory -Force -Path (Join-Path $directory 'tessdata') | Out-Null
+          foreach ($language in $hashes.Keys) {
+            $model = Join-Path $directory "tessdata\$language.traineddata"
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/$language.traineddata" -OutFile $model
+            if ((Get-FileHash -Algorithm SHA256 $model).Hash -ne $hashes[$language]) {
+              throw "Tesseract $language data checksum mismatch."
+            }
+          }
+          "BYTECRAFT_TESSERACT=$program" >> $env:GITHUB_ENV
       - name: Install Rust toolchain
         run: rustup show
       - name: Install frontend dependencies
@@ -111,7 +138,7 @@ jobs:
           "BYTECRAFT_DOCUMENT_TEST_OUTPUT=$env:RUNNER_TEMP/document-export" >> $env:GITHUB_ENV
       - name: Verify PDF operations against QPDF on Linux
         if: runner.os == 'Linux'
-        run: BYTECRAFT_QPDF="$(command -v qpdf)" BYTECRAFT_POPPLER=/usr/bin BYTECRAFT_CWEBP=/usr/bin/cwebp BYTECRAFT_SOFFICE=/usr/bin/soffice cargo test --locked -p bytecraft-core -- --ignored
+        run: BYTECRAFT_QPDF="$(command -v qpdf)" BYTECRAFT_POPPLER=/usr/bin BYTECRAFT_CWEBP=/usr/bin/cwebp BYTECRAFT_SOFFICE=/usr/bin/soffice BYTECRAFT_TESSERACT=/usr/bin/tesseract cargo test --locked -p bytecraft-core -- --ignored
       - name: Verify PDF operations against QPDF on Windows
         if: runner.os == 'Windows'
         run: cargo test --locked -p bytecraft-core -- --ignored --skip converts_office

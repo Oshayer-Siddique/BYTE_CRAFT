@@ -11,9 +11,18 @@ export default function ToolSearch({ items, disabled, onChoose }: Props) {
   const field = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
-  const words = query.toLowerCase().trim().split(/\s+/);
+  const phrase = query.toLowerCase().trim();
+  const words = phrase.split(/\s+/);
+  function priority(item: StudioTool) {
+    const name = item.name.toLowerCase();
+    if (name === phrase) return 0;
+    if (name.startsWith(phrase)) return 1;
+    if (words.every((word) => name.includes(word))) return 2;
+    return 3;
+  }
   const matches = items.filter((item) => words.every((word) =>
-    `${item.name} ${item.group} ${item.description}`.toLowerCase().includes(word)));
+    `${item.name} ${item.group} ${item.description}`.toLowerCase().includes(word)))
+    .sort((first, second) => priority(first) - priority(second));
   const selected = matches[index] ?? matches[0];
 
   function open() {

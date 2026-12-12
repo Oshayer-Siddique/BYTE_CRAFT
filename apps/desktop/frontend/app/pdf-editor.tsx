@@ -30,7 +30,7 @@ type BatchEffect = { kind: "compress" } | { kind: "watermark"; text: string } | 
 type OcrLanguage = "english" | "bangla" | "english_bangla";
 
 export type PdfAction =
-  | { kind: "batch"; effect: BatchEffect }
+  | { kind: "batch"; effect: BatchEffect; order: number[] }
   | { kind: "remove_watermark" }
   | RedactionAction
   | FillAction
@@ -150,9 +150,9 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
       break;
     case "batch":
       submit = "Run batch";
-      if (batchKind === "compress") action = { kind: "batch", effect: { kind: batchKind } };
-      if (batchKind === "watermark" && batchWatermark.trim()) action = { kind: "batch", effect: { kind: batchKind, text: batchWatermark.trim() } };
-      if (batchKind === "export_png" && isInteger(dpi, 36, 600)) action = { kind: "batch", effect: { kind: batchKind, dpi: Number(dpi) } };
+      if (batchKind === "compress") action = { kind: "batch", order, effect: { kind: batchKind } };
+      if (batchKind === "watermark" && batchWatermark.trim()) action = { kind: "batch", order, effect: { kind: batchKind, text: batchWatermark.trim() } };
+      if (batchKind === "export_png" && isInteger(dpi, 36, 600)) action = { kind: "batch", order, effect: { kind: batchKind, dpi: Number(dpi) } };
       break;
     case "ocr":
       submit = "Save searchable PDF";
