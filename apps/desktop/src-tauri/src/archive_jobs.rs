@@ -252,6 +252,7 @@ pub async fn run_archive_extract(
             .dialog()
             .file()
             .set_title("Choose where to extract")
+            .set_directory(path.parent().unwrap_or(path))
             .blocking_pick_folder()
         else {
             return Ok(None);
