@@ -316,3 +316,30 @@ fn crops_the_exact_pixels_and_rejects_out_of_bounds_regions()
     assert!(!invalid.exists());
     Ok(())
 }
+
+#[test]
+fn rotates_and_flips_pixels_in_screen_order() -> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::raster_image::{OrientationEdit, Rotation};
+    let folder = tempfile::tempdir()?;
+    let source = folder.path().join("original.png");
+    let pixels = ImageBuffer::from_fn(3, 2, |x, y| Rgba([x as u8, y as u8, 50, 255]));
+    pixels.save(&source)?;
+    let output = folder.path().join("rotated.png");
+    raster_image::rotate_flip(
+        &source,
+        &output,
+        RasterImageFormat::Png,
+        OrientationEdit {
+            rotation: Rotation::Quarter,
+            horizontal: true,
+            vertical: false,
+        },
+        || false,
+    )?;
+    let decoded = image::open(output)?.into_rgba8();
+    assert_eq!(decoded.dimensions(), (2, 3));
+    for (x, y, pixel) in pixels.enumerate_pixels() {
+        assert_eq!(decoded.get_pixel(y, x), pixel);
+    }
+    Ok(())
+}

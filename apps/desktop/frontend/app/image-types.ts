@@ -13,6 +13,7 @@ export type Size = { kind: "percent"; percent: number } | { kind: "pixels"; widt
 export type ImageRequest = { kind: "convert"; format: Format; quality: number }
   | { kind: "compress"; format: CompressionFormat; quality: number }
   | { kind: "target"; format: "jpeg" | "webp"; bytes: number; minimum_quality: number; allow_resize: boolean }
+  | { kind: "rotate"; format: Format; degrees: number; horizontal: boolean; vertical: boolean }
   | { kind: "crop"; format: Format; x: number; y: number; width: number; height: number }
   | { kind: "resize"; format: Format; quality: number; size: Size };
 export type ImageSummary = { kind: "saved"; path: string; format: string; width: number; height: number; input_bytes: number; output_bytes: number; target_bytes: number | null; quality: number | null }

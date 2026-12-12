@@ -99,3 +99,41 @@ export function CropEditor({ preview, busy, run }: EditorProps) {
     </div>
   </form>;
 }
+
+export function RotateEditor({ preview, busy, run }: EditorProps) {
+  const [degrees, setDegrees] = useState(0);
+  const [horizontal, setHorizontal] = useState(false);
+  const [vertical, setVertical] = useState(false);
+  const [format, setFormat] = useState<Format>("png");
+  const swapsAxes = degrees === 90 || degrees === 270;
+  const [width, height] = swapsAxes ? [preview.height, preview.width] : [preview.width, preview.height];
+
+  return <form className="image-workspace" onSubmit={(event) => {
+    event.preventDefault();
+    if (!busy) run({ kind: "rotate", format, degrees, horizontal, vertical });
+  }}>
+    <figure className="image-preview">
+      <div className="image-rotate-stage">
+        {/* eslint-disable-next-line @next/next/no-img-element -- bounded local source preview */}
+        <img src={`data:image/png;base64,${preview.png}`} alt="Rotation and flip preview" style={{
+          transform: `scale(${horizontal ? -1 : 1}, ${vertical ? -1 : 1}) rotate(${degrees}deg)`,
+        }} />
+      </div>
+      <figcaption>Output {width} × {height} px</figcaption>
+    </figure>
+    <div className="workspace-settings image-settings">
+      <fieldset className="editor-fields" disabled={busy}>
+        <label>Rotate clockwise<select value={degrees} onChange={(event) => setDegrees(Number(event.target.value))}>
+          <option value={0}>0°</option><option value={90}>90°</option><option value={180}>180°</option><option value={270}>270°</option>
+        </select></label>
+        <label className="check-option"><input type="checkbox" checked={horizontal} onChange={(event) => setHorizontal(event.target.checked)} /><span>Flip horizontally</span></label>
+        <label className="check-option"><input type="checkbox" checked={vertical} onChange={(event) => setVertical(event.target.checked)} /><span>Flip vertically</span></label>
+        <OutputFormat format={format} setFormat={setFormat} />
+      </fieldset>
+      <div className="image-tool-list">
+        <button className="primary" disabled={busy || (!degrees && !horizontal && !vertical)}>Save transformed image</button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => { setDegrees(0); setHorizontal(false); setVertical(false); }}>Reset</button>
+      </div>
+    </div>
+  </form>;
+}

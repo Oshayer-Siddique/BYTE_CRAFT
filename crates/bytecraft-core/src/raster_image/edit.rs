@@ -52,3 +52,42 @@ pub(super) fn transform(
     let (staged, result) = candidate(&job, source, destination, encoding, edit)?;
     save_image(&job, staged, result)
 }
+
+#[derive(Clone, Copy)]
+pub enum Rotation {
+    None,
+    Quarter,
+    Half,
+    ThreeQuarters,
+}
+
+#[derive(Clone, Copy)]
+pub struct OrientationEdit {
+    pub rotation: Rotation,
+    pub horizontal: bool,
+    pub vertical: bool,
+}
+
+pub fn rotate_flip(
+    source: &Path,
+    destination: &Path,
+    format: RasterImageFormat,
+    settings: OrientationEdit,
+    cancelled: impl Fn() -> bool,
+) -> Result<ImageResult, ImageJobError> {
+    transform(source, destination, format, cancelled, |image| {
+        let mut image = match settings.rotation {
+            Rotation::None => image,
+            Rotation::Quarter => image.rotate90(),
+            Rotation::Half => image.rotate180(),
+            Rotation::ThreeQuarters => image.rotate270(),
+        };
+        if settings.horizontal {
+            image = image.fliph();
+        }
+        if settings.vertical {
+            image = image.flipv();
+        }
+        Ok(image)
+    })
+}

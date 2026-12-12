@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { formatBytes, type SourceFile } from "./pdf-result";
-import { CropEditor } from "./image-editors";
+import { CropEditor, RotateEditor } from "./image-editors";
 import { Icon } from "./studio-icon";
 
 import { formats, compressionFormats, type CompressionFormat, type Format, type ImageRequest, type ImageSummary, type Preview, type ResizeMode, type Size } from "./image-types";
@@ -17,7 +17,7 @@ type Props = {
 export default function ImageStudio({ files, busy, run, result, onUse, onOpen }: Props) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
-  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target" | "crop">("convert");
+  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target" | "crop" | "rotate">("convert");
   const [format, setFormat] = useState<Format>("png");
   const [compression, setCompression] = useState<CompressionFormat>("png");
   const [compressionQuality, setCompressionQuality] = useState("82");
@@ -103,9 +103,11 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
         <button type="button" className="secondary" aria-pressed={targetMode} disabled={busy} onClick={() => setTool("target")}>Target size</button>
         <button type="button" className="secondary" aria-pressed={resizing} disabled={busy} onClick={() => setTool("resize")}>Resize</button>
         <button type="button" className="secondary" aria-pressed={tool === "crop"} disabled={busy} onClick={() => setTool("crop")}>Crop</button>
+        <button type="button" className="secondary" aria-pressed={tool === "rotate"} disabled={busy} onClick={() => setTool("rotate")}>Rotate & flip</button>
       </div>
-      <h2>{tool === "crop" ? "Crop Image" : targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
-      {!ready ? <p className="crop-help">Choose one JPEG, PNG, WebP, BMP, or TIFF image.</p> : tool === "crop" && preview ? <CropEditor preview={preview} busy={busy} run={run} /> :
+      <h2>{tool === "rotate" ? "Rotate & Flip Image" : tool === "crop" ? "Crop Image" : targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
+      {!ready ? <p className="crop-help">Choose one JPEG, PNG, WebP, BMP, or TIFF image.</p> : tool === "crop" && preview ? <CropEditor preview={preview} busy={busy} run={run} />
+        : tool === "rotate" && preview ? <RotateEditor preview={preview} busy={busy} run={run} /> :
         <form className="image-workspace" onSubmit={(event) => {
           event.preventDefault();
           if (preview && !busy && sizeAllowed) {

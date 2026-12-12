@@ -102,6 +102,12 @@ pub enum TargetFormat {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ImageRequest {
+    Rotate {
+        format: Format,
+        degrees: u16,
+        horizontal: bool,
+        vertical: bool,
+    },
     Crop {
         format: Format,
         x: u32,
@@ -219,6 +225,7 @@ pub async fn run_studio_image(
             None
         };
         let (format, suffix) = match &request {
+            ImageRequest::Rotate { format, .. } => ((*format).into(), "transformed"),
             ImageRequest::Crop { format, .. } => ((*format).into(), "cropped"),
             ImageRequest::Convert { format, .. } => ((*format).into(), "converted"),
             ImageRequest::Resize { format, .. } => ((*format).into(), "resized"),
@@ -259,6 +266,36 @@ pub async fn run_studio_image(
         let cancelled = || cancel.load(Ordering::Acquire);
         let result = (|| {
             let image = match request {
+                ImageRequest::Rotate {
+                    degrees,
+                    horizontal,
+                    vertical,
+                    ..
+                } => {
+                    use raster_image::{OrientationEdit, Rotation};
+                    let rotation = match degrees {
+                        0 => Rotation::None,
+                        90 => Rotation::Quarter,
+                        180 => Rotation::Half,
+                        270 => Rotation::ThreeQuarters,
+                        _ => {
+                            return Err(raster_image::ImageJobError::Invalid(
+                                "Choose a quarter-turn rotation.",
+                            ));
+                        }
+                    };
+                    raster_image::rotate_flip(
+                        &source,
+                        &target,
+                        format,
+                        OrientationEdit {
+                            rotation,
+                            horizontal,
+                            vertical,
+                        },
+                        cancelled,
+                    )?
+                }
                 ImageRequest::Crop {
                     x,
                     y,

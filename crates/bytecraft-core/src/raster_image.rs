@@ -1,5 +1,5 @@
 mod edit;
-pub use edit::{CropRect, crop};
+pub use edit::{CropRect, OrientationEdit, Rotation, crop, rotate_flip};
 mod target;
 pub use target::{ImageTarget, TargetEncoding, TargetResult, compress_to_target};
 
