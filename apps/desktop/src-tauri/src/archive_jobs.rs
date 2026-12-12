@@ -160,16 +160,13 @@ pub async fn run_archive_create(
             .file()
             .set_title("Save archive")
             .set_file_name(format!("archive.{suffix}"));
-        // Some native dialogs only support a single extension in a filter.
-        let dialog = if matches!(format, ArchiveFormat::TarGz) {
-            dialog
-        } else {
-            dialog.add_filter("Archive", &[suffix])
-        };
         let Some(target) = dialog.blocking_save_file() else {
             return Ok(None);
         };
-        let target = target.into_path().map_err(|error| error.to_string())?;
+        let mut target = target.into_path().map_err(|error| error.to_string())?;
+        if target.extension().is_none() {
+            target.set_extension(suffix);
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         *jobs.cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
         let result = create_archive(&paths, &target, format, || cancel.load(Ordering::Acquire));
