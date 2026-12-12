@@ -569,7 +569,7 @@ try {
   await openTool("Add Text to PDF");
   await poll(() => evaluate('Boolean(document.querySelector(".placement-paper canvas:not([hidden])"))'), "Text placement preview did not render.");
   assert(await evaluate('Boolean(document.querySelector(".workspace-filmstrip") && document.querySelector(".workspace-settings"))'), "The placement workspace did not show its thumbnails and settings.");
-  await evaluate('document.querySelector("[aria-label=\"Placement preview\"]").focus()');
+  await evaluate(`document.querySelector('[aria-label="Placement preview"]').focus()`);
   await key("ArrowRight", "ArrowRight", 39);
   await poll(() => evaluate('[...document.querySelectorAll(".placement-fields label")].find(label => label.textContent.includes("From left")).querySelector("input").value === "51"'), "Arrow keys did not move the placement.");
   await evaluate('document.querySelector(".placement-text textarea").focus()');
