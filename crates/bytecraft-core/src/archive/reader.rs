@@ -229,7 +229,7 @@ fn tar_entries(
                 .mtime()
                 .ok()
                 .filter(|n| *n != 0)
-                .map(|n| n.to_string()),
+                .map(|n| format!("unix:{n}")),
             method: method.to_owned(),
             encrypted: false,
         };
@@ -247,6 +247,105 @@ fn tar_entries(
         .read_to_end(&mut padding)?;
     if padding.len() > 64 * 1024 || padding.iter().any(|byte| *byte != 0) {
         return Err(invalid("Unexpected data after the TAR end marker."));
+    }
+    Ok(())
+}
+
+pub(super) fn seven_entries(
+    input: impl Read + Seek,
+    read_data: bool,
+    password: Option<&str>,
+    visit: &mut impl FnMut(ArchiveEntry, Option<&mut dyn Read>) -> io::Result<()>,
+    cancelled: &impl Fn() -> bool,
+) -> io::Result<()> {
+    use sevenz_rust2::{ArchiveReader, EncoderMethod, Password};
+    let mut archive = ArchiveReader::new_with_memory_limit(
+        input,
+        password.map(Password::new).unwrap_or_default(),
+        (MAX_DECODER_MEMORY / 1024) as usize,
+    )
+    .map_err(io::Error::other)?;
+    let metadata = archive.archive();
+    if metadata.files.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(invalid("Archives support at most 4,096 entries."));
+    }
+    let mut expanded = 0u64;
+    for block in &metadata.blocks {
+        expanded = expanded
+            .checked_add(block.get_unpack_size())
+            .filter(|bytes| *bytes <= MAX_SOURCE_BYTES)
+            .ok_or_else(|| invalid("The 7Z archive exceeds the 2 GiB expansion limit."))?;
+    }
+    let mut entries = std::collections::HashMap::new();
+    for (index, entry) in metadata.files.iter().enumerate() {
+        ensure_running(cancelled)?;
+        let attributes = entry.windows_attributes;
+        let mode = (attributes >> 16) & 0o170000;
+        if entry.is_anti_item
+            || attributes & 0x400 != 0
+            || !matches!(mode, 0 | 0o100000 | 0o040000)
+            || entry.is_directory && entry.size != 0
+        {
+            return Err(invalid(
+                "The 7Z archive contains a link, special file, or deletion entry.",
+            ));
+        }
+        let path = checked_path(&entry.name, entry.is_directory)?;
+        let methods: Vec<_> = metadata
+            .stream_map
+            .file_block_index
+            .get(index)
+            .copied()
+            .flatten()
+            .and_then(|block| metadata.blocks.get(block))
+            .into_iter()
+            .flat_map(|block| &block.coders)
+            .map(|coder| {
+                EncoderMethod::by_id(coder.encoder_method_id())
+                    .map_or("Unknown", |method| method.name())
+            })
+            .collect();
+        let info = ArchiveEntry {
+            path,
+            directory: entry.is_directory,
+            bytes: Some(entry.size),
+            compressed_bytes: (entry.compressed_size > 0 || !entry.has_stream)
+                .then_some(entry.compressed_size),
+            modified: entry.has_last_modified_date.then(|| {
+                let epoch = i128::from(u64::from(sevenz_rust2::NtTime::UNIX_EPOCH));
+                let ticks = i128::from(u64::from(entry.last_modified_date));
+                format!("unix:{}", (ticks - epoch).div_euclid(10_000_000))
+            }),
+            encrypted: methods.iter().any(|name| name.contains("AES")),
+            method: if methods.is_empty() {
+                "Stored".to_owned()
+            } else {
+                methods.join(" + ")
+            },
+        };
+        if read_data {
+            if entries.insert(entry.name.clone(), info).is_some() {
+                return Err(invalid("The 7Z archive contains duplicate paths."));
+            }
+        } else {
+            visit(info, None)?;
+        }
+    }
+    if read_data {
+        archive
+            .for_each_entries(|entry, input| {
+                ensure_running(cancelled)?;
+                let info = entries
+                    .remove(&entry.name)
+                    .ok_or_else(|| invalid("Unexpected 7Z entry."))?;
+                let directory = info.directory;
+                visit(info, (!directory).then_some(input))?;
+                Ok(true)
+            })
+            .map_err(io::Error::other)?;
+        if !entries.is_empty() {
+            return Err(invalid("A 7Z entry could not be read."));
+        }
     }
     Ok(())
 }
@@ -289,10 +388,12 @@ fn visit_archive(
         zip_entries(input, read_data, password, &mut visit, cancelled)?;
         return Ok(("ZIP", metadata.len()));
     }
+    if header == [b'7', b'z', 0xbc, 0xaf, 0x27, 0x1c] {
+        seven_entries(input, read_data, password, &mut visit, cancelled)?;
+        return Ok(("7Z", metadata.len()));
+    }
     if let Some(codec) = codec_from_header(&header) {
-        let input = Cancellable { input, cancelled };
-        // The decoder owns a local file. Cancellation is applied by its callers during reads.
-        let mut decoder = codec.decode(input.input)?;
+        let mut decoder = codec.decode(input)?;
         let archive_type = match codec {
             Codec::Gzip => "TAR.GZ",
             Codec::Bzip2 => "TAR.BZ2",

@@ -11,6 +11,7 @@ flate2 = "=1.1.11"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp", "bmp", "tiff", "gif"] }
 pulldown-cmark = { version = "=0.13.6", default-features = false, features = ["html"] }
 serde_json = "1.0.157"
+sevenz-rust2 = { version = "=0.27.0", default-features = false, features = ["compress"] }
 tar = { version = "=0.4.46", default-features = false }
 tempfile = "3.27.0"
 tungstenite = "=0.30.0"

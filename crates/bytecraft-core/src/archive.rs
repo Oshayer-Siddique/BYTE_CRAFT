@@ -1,6 +1,6 @@
 mod reader;
 use crate::output::StagedOutput;
-use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use flate2::{Compression, write::GzEncoder};
 pub use reader::{ArchiveEntry, ArchiveReport, extract_archive};
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -16,6 +16,10 @@ pub enum ArchiveFormat {
     Zip,
     Tar,
     TarGz,
+    TarBz2,
+    TarXz,
+    TarZst,
+    SevenZip,
 }
 
 impl ArchiveFormat {
@@ -24,6 +28,10 @@ impl ArchiveFormat {
             Self::Zip => "zip",
             Self::Tar => "tar",
             Self::TarGz => "tar.gz",
+            Self::TarBz2 => "tar.bz2",
+            Self::TarXz => "tar.xz",
+            Self::TarZst => "tar.zst",
+            Self::SevenZip => "7z",
         }
     }
 }
@@ -115,7 +123,7 @@ fn collect_sources(
     paths: &[PathBuf],
     cancelled: &impl Fn() -> bool,
 ) -> io::Result<(Vec<Source>, u64)> {
-    if paths.is_empty() || paths.len() > MAX_ARCHIVE_ENTRIES {
+    if paths.len() > MAX_ARCHIVE_ENTRIES {
         return Err(invalid("Choose between 1 and 4,096 files or folders."));
     }
     let mut pending: Vec<_> = paths
@@ -306,7 +314,44 @@ fn verify_tar<R: Read>(
     Ok(archive.into_inner())
 }
 
+pub fn convert_archive(
+    source: &Path,
+    destination: &Path,
+    format: ArchiveFormat,
+    password: Option<&str>,
+    cancelled: impl Fn() -> bool,
+) -> io::Result<CreatedArchive> {
+    let parent = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let workspace = tempfile::Builder::new()
+        .prefix(".bytecraft-convert-")
+        .tempdir_in(parent)?;
+    let unpacked = workspace.path().join("contents");
+    let extraction = extract_archive(source, &unpacked, password, &cancelled)?;
+    let mut paths: Vec<_> = fs::read_dir(&unpacked)?
+        .map(|item| item.map(|entry| entry.path()))
+        .collect::<io::Result<_>>()?;
+    paths.sort_unstable();
+    let mut result = create_archive_from_paths(&paths, destination, format, &cancelled)?;
+    result.input_bytes = extraction.input_bytes;
+    Ok(result)
+}
+
 pub fn create_archive(
+    paths: &[PathBuf],
+    destination: &Path,
+    format: ArchiveFormat,
+    cancelled: impl Fn() -> bool,
+) -> io::Result<CreatedArchive> {
+    if paths.is_empty() {
+        return Err(invalid("Choose files or folders to archive."));
+    }
+    create_archive_from_paths(paths, destination, format, cancelled)
+}
+
+fn create_archive_from_paths(
     paths: &[PathBuf],
     destination: &Path,
     format: ArchiveFormat,
@@ -347,9 +392,52 @@ pub fn create_archive(
             }
             archive.finish()?.flush()?;
         }
+        ArchiveFormat::SevenZip => {
+            use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
+            let mut archive = ArchiveWriter::new(output).map_err(io::Error::other)?;
+            for source in &sources {
+                ensure_running(&cancelled)?;
+                if source.directory {
+                    archive
+                        .push_archive_entry(
+                            ArchiveEntry::new_directory(&source.name),
+                            None::<io::Empty>,
+                        )
+                        .map_err(io::Error::other)?;
+                } else {
+                    let reader = Cancellable {
+                        input: source.reader()?.take(source.size),
+                        cancelled: &cancelled,
+                    };
+                    archive
+                        .push_archive_entry(ArchiveEntry::new_file(&source.name), Some(reader))
+                        .map_err(io::Error::other)?;
+                }
+            }
+            archive.finish()?.flush()?;
+        }
         ArchiveFormat::Tar => write_tar(output, &sources, &cancelled)?.flush()?,
         ArchiveFormat::TarGz => write_tar(
             GzEncoder::new(output, Compression::default()),
+            &sources,
+            &cancelled,
+        )?
+        .finish()?
+        .flush()?,
+        ArchiveFormat::TarBz2 => write_tar(
+            bzip2::write::BzEncoder::new(output, bzip2::Compression::default()),
+            &sources,
+            &cancelled,
+        )?
+        .finish()?
+        .flush()?,
+        ArchiveFormat::TarXz => {
+            write_tar(xz2::write::XzEncoder::new(output, 3), &sources, &cancelled)?
+                .finish()?
+                .flush()?
+        }
+        ArchiveFormat::TarZst => write_tar(
+            zstd::stream::write::Encoder::new(output, 3)?,
             &sources,
             &cancelled,
         )?
@@ -382,15 +470,51 @@ pub fn create_archive(
                     }
                 }
             }
+            ArchiveFormat::SevenZip => {
+                let mut expected: std::collections::HashMap<_, _> = sources
+                    .iter()
+                    .map(|source| (source.name.as_str(), source))
+                    .collect();
+                reader::seven_entries(
+                    input,
+                    true,
+                    None,
+                    &mut |entry, contents| {
+                        let source = expected
+                            .remove(entry.path.as_str())
+                            .ok_or_else(|| invalid("Unexpected 7Z entry."))?;
+                        if entry.bytes != Some(source.size) || entry.directory != source.directory {
+                            return Err(invalid("The 7Z entry does not match its source."));
+                        }
+                        if let Some(contents) = contents {
+                            verify_entry(contents, source, &cancelled)?;
+                        }
+                        Ok(())
+                    },
+                    &cancelled,
+                )?;
+                if !expected.is_empty() {
+                    return Err(invalid("Missing archive entries."));
+                }
+            }
             ArchiveFormat::Tar => {
                 verify_tar(input, &sources, &cancelled)?;
             }
-            ArchiveFormat::TarGz => {
-                let decoder = verify_tar(GzDecoder::new(input), &sources, &cancelled)?;
+            format => {
+                let codec = match format {
+                    ArchiveFormat::TarGz => reader::Codec::Gzip,
+                    ArchiveFormat::TarBz2 => reader::Codec::Bzip2,
+                    ArchiveFormat::TarXz => reader::Codec::Xz,
+                    ArchiveFormat::TarZst => reader::Codec::Zstd,
+                    _ => unreachable!(),
+                };
+                let decoder = verify_tar(codec.decode(input)?, &sources, &cancelled)?;
                 let mut padding = Vec::new();
                 decoder.take(1024).read_to_end(&mut padding)?;
                 if padding.len() > 512 || padding.iter().any(|byte| *byte != 0) {
-                    return Err(invalid("Unexpected data at the end of the GZIP stream."));
+                    return Err(invalid(
+                        "Unexpected data at the end of the compressed TAR stream.",
+                    ));
                 }
             }
         }

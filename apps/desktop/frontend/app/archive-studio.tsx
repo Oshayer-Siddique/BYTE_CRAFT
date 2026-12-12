@@ -7,14 +7,14 @@ import { formatBytes } from "./pdf-result";
 import { Icon } from "./studio-icon";
 
 type Selection = "files" | "folder" | "drop" | "archive";
-type Format = "zip" | "tar" | "tar_gz";
+type Format = "zip" | "tar" | "tar_gz" | "tar_bz2" | "tar_xz" | "tar_zst" | "seven_zip";
 type Source = { name: string; directory: boolean };
 type Result = { path: string; entries: number; input_bytes: number; output_bytes: number };
 
 export default function ArchiveStudio({ desktop, onBusy }: {
   desktop: boolean; onBusy: (value: boolean) => void;
 }) {
-  const [tool, setTool] = useState<"create" | "extract">("create");
+  const [tool, setTool] = useState<"create" | "extract" | "convert">("create");
   const [password, setPassword] = useState("");
   const [files, setFiles] = useState<Source[]>([]);
   const [format, setFormat] = useState<Format>("zip");
@@ -25,6 +25,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
   const [cancelling, setCancelling] = useState(false);
   const [dragging, setDragging] = useState(false);
   const interaction = useRef(false);
+  const singleArchive = tool !== "create";
 
   async function run(action: () => Promise<void>) {
     if (interaction.current) return;
@@ -43,7 +44,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
 
   function select(selection: Selection) {
     return run(async () => {
-      const next = await invoke<Source[] | null>("select_archive_sources", { selection, singleArchive: tool === "extract" });
+      const next = await invoke<Source[] | null>("select_archive_sources", { selection, singleArchive });
       if (next) {
         setFiles(next);
         setResult(null);
@@ -78,7 +79,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       try {
         const saved = tool === "extract"
           ? await invoke<Result | null>("run_archive_extract", { password: password || null })
-          : await invoke<Result | null>("run_archive_create", { format });
+          : await invoke<Result | null>("run_archive_create", { format, convertPassword: tool === "convert" ? password : null });
         if (saved) setResult(saved);
       } finally {
         setRunning(false);
@@ -99,10 +100,11 @@ export default function ArchiveStudio({ desktop, onBusy }: {
   }
 
   return <>
-    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>{tool === "extract" ? "Drop an archive" : "Drop to add files and folders"}</strong></div></div>}
+    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>{singleArchive ? "Drop an archive" : "Drop to add files and folders"}</strong></div></div>}
     <div className="archive-actions" role="group" aria-label="Archive tools">
       <button className="secondary" aria-pressed={tool === "create"} disabled={working || !desktop} onClick={() => switchTool("create")}>Create</button>
       <button className="secondary" aria-pressed={tool === "extract"} disabled={working || !desktop} onClick={() => switchTool("extract")}>Extract</button>
+      <button className="secondary" aria-pressed={tool === "convert"} disabled={working || !desktop} onClick={() => switchTool("convert")}>Convert</button>
     </div>
     <div className="archive-layout">
       <section className="archive-input source-panel" aria-labelledby="archive-input-title">
@@ -116,8 +118,8 @@ export default function ArchiveStudio({ desktop, onBusy }: {
         {files.length ? <ul className="source-list">
           {files.map((file, index) => <li key={index}><Icon name={file.directory ? "folder" : "file"} size={18} />
             <span className="filename" title={file.name}>{file.name}</span></li>)}
-        </ul> : <div className="archive-drop-well"><Icon name="layers" size={28} /><p>{tool === "extract" ? "Drop an archive here" : "Drop files and folders here"}</p></div>}
-        <div className="archive-actions">{tool === "extract"
+        </ul> : <div className="archive-drop-well"><Icon name="layers" size={28} /><p>{singleArchive ? "Drop an archive here" : "Drop files and folders here"}</p></div>}
+        <div className="archive-actions">{singleArchive
           ? <button type="button" className="secondary" disabled={!desktop || working} onClick={() => select("archive")}><Icon name="archive" size={16} />Choose archive</button>
           : <>
           <button type="button" className="secondary" disabled={!desktop || working} onClick={() => select("files")}><Icon name="file" size={16} />Add files</button>
@@ -125,19 +127,19 @@ export default function ArchiveStudio({ desktop, onBusy }: {
           </>}</div>
       </section>
       <form className="archive-settings source-panel" onSubmit={event => { event.preventDefault(); void create(); }}>
-        <div className="section-line"><h2>{tool === "extract" ? "Extract archive" : "Create archive"}</h2></div>
+        <div className="section-line"><h2>{tool === "extract" ? "Extract archive" : tool === "convert" ? "Convert archive" : "Create archive"}</h2></div>
         <fieldset className="editor-fields" disabled={working}>
-          {tool === "extract"
-            ? <label>Password (if needed)<input type="password" value={password} onChange={event => setPassword(event.target.value)} maxLength={256} /></label>
-            : <label>Archive format<select value={format} onChange={event => {
+          {singleArchive && <label>Password (if needed)<input type="password" value={password} onChange={event => setPassword(event.target.value)} maxLength={256} /></label>}
+          {tool !== "extract" && <label>Archive format<select value={format} onChange={event => {
             setFormat(event.target.value as Format);
             setResult(null);
           }}>
-            <option value="zip">ZIP</option><option value="tar">TAR</option><option value="tar_gz">TAR.GZ</option>
+            <option value="zip">ZIP</option><option value="seven_zip">7Z</option><option value="tar">TAR</option><option value="tar_gz">TAR.GZ</option>
+            <option value="tar_bz2">TAR.BZ2</option><option value="tar_xz">TAR.XZ</option><option value="tar_zst">TAR.ZST</option>
           </select></label>}
         </fieldset>
         <p className="crop-help">{tool === "extract" ? "Save the contents to a new folder." : format === "zip" ? "Compressed archive for sharing across platforms." :
-          format === "tar" ? "Uncompressed archive for Unix and Linux workflows." : "GZIP-compressed TAR archive."}</p>
+          format === "seven_zip" ? "LZMA2-compressed 7Z archive." : format === "tar" ? "Uncompressed archive for Unix and Linux workflows." : "Compressed TAR archive."}</p>
         <button className="primary" type="submit" disabled={!desktop || !files.length || working}>{tool === "extract" ? "Extract to folder" : "Save archive"} <Icon name="arrow" size={16} /></button>
         {running && <button type="button" className="secondary" disabled={cancelling} onClick={async () => {
           try { setCancelling(await invoke<boolean>("cancel_archive_create")); }

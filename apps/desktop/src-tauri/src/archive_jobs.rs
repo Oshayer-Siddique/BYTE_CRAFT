@@ -1,6 +1,6 @@
 use super::{Interaction, PdfJobs, SavedOutput, lock_error};
 use bytecraft_core::archive::{
-    ArchiveFormat, MAX_ARCHIVE_ENTRIES, create_archive, extract_archive,
+    ArchiveFormat, MAX_ARCHIVE_ENTRIES, convert_archive, create_archive, extract_archive,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -37,6 +37,10 @@ pub enum OutputFormat {
     Zip,
     Tar,
     TarGz,
+    TarBz2,
+    TarXz,
+    TarZst,
+    SevenZip,
 }
 
 #[derive(Serialize)]
@@ -160,6 +164,7 @@ pub fn archive_sources(jobs: State<'_, ArchiveJobs>) -> Result<Vec<ArchiveSource
 pub async fn run_archive_create(
     app: AppHandle,
     format: OutputFormat,
+    convert_password: Option<String>,
 ) -> Result<Option<ArchiveResult>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let workspace = app.state::<PdfJobs>();
@@ -173,6 +178,10 @@ pub async fn run_archive_create(
             OutputFormat::Zip => ArchiveFormat::Zip,
             OutputFormat::Tar => ArchiveFormat::Tar,
             OutputFormat::TarGz => ArchiveFormat::TarGz,
+            OutputFormat::TarBz2 => ArchiveFormat::TarBz2,
+            OutputFormat::TarXz => ArchiveFormat::TarXz,
+            OutputFormat::TarZst => ArchiveFormat::TarZst,
+            OutputFormat::SevenZip => ArchiveFormat::SevenZip,
         };
         let suffix = format.suffix();
         let dialog = app
@@ -189,12 +198,27 @@ pub async fn run_archive_create(
         }
         let cancel = Arc::new(AtomicBool::new(false));
         *jobs.cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
-        let result = create_archive(&paths, &target, format, || cancel.load(Ordering::Acquire));
+        let cancelled = || cancel.load(Ordering::Acquire);
+        let result = if let Some(password) = convert_password {
+            if let [source] = paths.as_slice() {
+                convert_archive(
+                    source,
+                    &target,
+                    format,
+                    (!password.is_empty()).then_some(password.as_str()),
+                    cancelled,
+                )
+            } else {
+                Err(std::io::Error::other("Choose one archive to convert."))
+            }
+        } else {
+            create_archive(&paths, &target, format, cancelled)
+        };
         *jobs.cancel.lock().map_err(lock_error)? = None;
         let result = result.map_err(|error| error.to_string())?;
         *workspace.last_output.lock().map_err(lock_error)? = Some(SavedOutput {
             path: result.path.clone(),
-            extension: Some(if suffix == "tar.gz" { "gz" } else { suffix }),
+            extension: Some(suffix.rsplit('.').next().expect("format has a suffix")),
         });
         Ok(Some(ArchiveResult {
             path: result.path.to_string_lossy().into_owned(),

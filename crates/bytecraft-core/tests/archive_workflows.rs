@@ -1,4 +1,4 @@
-use bytecraft_core::archive::{ArchiveFormat, create_archive, extract_archive};
+use bytecraft_core::archive::{ArchiveFormat, convert_archive, create_archive, extract_archive};
 use std::{fs, io::Write};
 
 #[test]
@@ -30,4 +30,23 @@ fn extracts_nested_files_and_standalone_compressed_streams() {
     assert_eq!(fs::read(output.join("raw.txt")).unwrap(), contents);
     assert!(extract_archive(&stream, &root.path().join("cancelled"), None, || true).is_err());
     assert!(!root.path().join("cancelled").exists());
+}
+
+#[test]
+fn converts_without_changing_the_original() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("note.txt");
+    fs::write(&source, b"Convert this file").unwrap();
+    let input = root.path().join("input.zip");
+    create_archive(&[source], &input, ArchiveFormat::Zip, || false).unwrap();
+    let original = fs::read(&input).unwrap();
+    let output = root.path().join("output.7z");
+    convert_archive(&input, &output, ArchiveFormat::SevenZip, None, || false).unwrap();
+    let extracted = root.path().join("result");
+    extract_archive(&output, &extracted, None, || false).unwrap();
+    assert_eq!(
+        fs::read(extracted.join("note.txt")).unwrap(),
+        b"Convert this file"
+    );
+    assert_eq!(fs::read(&input).unwrap(), original);
 }
