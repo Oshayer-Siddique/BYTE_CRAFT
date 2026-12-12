@@ -658,6 +658,8 @@ fn run_gif_job(
             let Some(target) = app
                 .dialog()
                 .file()
+                .set_title("Save animated GIF")
+                .set_directory(inputs[0].parent().unwrap_or(&inputs[0]))
                 .set_file_name("animation.gif")
                 .add_filter("GIF", &["gif"])
                 .blocking_save_file()
