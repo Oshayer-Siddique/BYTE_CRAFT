@@ -374,3 +374,6 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 .image-settings .editor-fields { grid-template-columns: minmax(0, 1fr); }
 .image-settings .crop-help { margin: 0; }
 @media (max-width: 680px) { .image-workspace { grid-template-columns: minmax(0, 1fr); } }
+
+.image-tool-list { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin-bottom: .75rem; }
+.image-tool-list [aria-pressed=true] { background: var(--active-bg); color: var(--active-ink); border-color: var(--blue); }

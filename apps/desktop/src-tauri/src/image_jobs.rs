@@ -1,9 +1,11 @@
 use super::{
     Interaction, PdfJobs, SavedOutput, SourceFile, SourceKind, lock_error, pick_conversion_source,
-    replace_selection,
+    replace_selection, webp_program,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use bytecraft_core::raster_image::{self, IMAGE_EXTENSIONS, RasterImageFormat};
+use bytecraft_core::raster_image::{
+    self, IMAGE_EXTENSIONS, ImageCompression, ImageCompressionResult, RasterImageFormat,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
@@ -17,7 +19,7 @@ use tauri_plugin_dialog::DialogExt;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Format {
+pub enum Format {
     Jpeg,
     Png,
     Webp,
@@ -38,9 +40,25 @@ impl From<Format> for RasterImageFormat {
 }
 
 #[derive(Deserialize)]
-pub struct ImageRequest {
-    format: Format,
-    quality: u8,
+#[serde(rename_all = "snake_case")]
+pub enum CompressionFormat {
+    Jpeg,
+    Png,
+    WebpLossless,
+    WebpLossy,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ImageRequest {
+    Convert {
+        format: Format,
+        quality: u8,
+    },
+    Compress {
+        format: CompressionFormat,
+        quality: u8,
+    },
 }
 
 #[derive(Serialize)]
@@ -52,13 +70,20 @@ pub struct PreviewResult {
 }
 
 #[derive(Serialize)]
-pub struct ImageSummary {
-    path: String,
-    format: &'static str,
-    width: u32,
-    height: u32,
-    input_bytes: u64,
-    output_bytes: u64,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ImageSummary {
+    Saved {
+        path: String,
+        format: &'static str,
+        width: u32,
+        height: u32,
+        input_bytes: u64,
+        output_bytes: u64,
+    },
+    NoSavings {
+        input_bytes: u64,
+        candidate_bytes: u64,
+    },
 }
 
 fn selected_image(jobs: &PdfJobs) -> Result<PathBuf, String> {
@@ -103,7 +128,39 @@ pub async fn run_studio_image(
         let source = selected_image(&jobs)?;
         *jobs.last_output.lock().map_err(lock_error)? = None;
         *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
-        let format = RasterImageFormat::from(request.format);
+        let encoder = if matches!(
+            request,
+            ImageRequest::Compress {
+                format: CompressionFormat::WebpLossy,
+                ..
+            }
+        ) {
+            Some(webp_program()?)
+        } else {
+            None
+        };
+        let (format, quality, compression, suffix) = match request {
+            ImageRequest::Convert { format, quality } => {
+                (RasterImageFormat::from(format), quality, None, "converted")
+            }
+            ImageRequest::Compress { format, quality } => {
+                let compression = match format {
+                    CompressionFormat::Png => ImageCompression::Png,
+                    CompressionFormat::Jpeg => ImageCompression::Jpeg { quality },
+                    CompressionFormat::WebpLossless => ImageCompression::LosslessWebP,
+                    CompressionFormat::WebpLossy => ImageCompression::LossyWebP {
+                        quality,
+                        executable: encoder.as_deref().ok_or("cwebp is unavailable.")?,
+                    },
+                };
+                (
+                    compression.format(),
+                    quality,
+                    Some(compression),
+                    "compressed",
+                )
+            }
+        };
         let extension = format.extension();
         let stem = source
             .file_stem()
@@ -113,7 +170,7 @@ pub async fn run_studio_image(
             .dialog()
             .file()
             .set_title("Save image copy")
-            .set_file_name(format!("{stem}-converted.{extension}"))
+            .set_file_name(format!("{stem}-{suffix}.{extension}"))
             .add_filter("Image", format.file_extensions())
             .blocking_save_file()
         else {
@@ -122,11 +179,25 @@ pub async fn run_studio_image(
         let target = target.into_path().map_err(|error| error.to_string())?;
         let cancel = Arc::new(AtomicBool::new(false));
         *jobs.image_cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
-        let image = raster_image::convert(&source, &target, format, request.quality, || {
-            cancel.load(Ordering::Acquire)
-        });
+        let cancelled = || cancel.load(Ordering::Acquire);
+        let result = match compression {
+            Some(settings) => raster_image::compress(&source, &target, settings, cancelled),
+            None => raster_image::convert(&source, &target, format, quality, cancelled)
+                .map(ImageCompressionResult::Saved),
+        };
         *jobs.image_cancel.lock().map_err(lock_error)? = None;
-        let image = image.map_err(|error| error.to_string())?;
+        let image = match result.map_err(|error| error.to_string())? {
+            ImageCompressionResult::Saved(result) => result,
+            ImageCompressionResult::NoSavings {
+                input_bytes,
+                candidate_bytes,
+            } => {
+                return Ok(Some(ImageSummary::NoSavings {
+                    input_bytes,
+                    candidate_bytes,
+                }));
+            }
+        };
         let actual_extension = format
             .file_extensions()
             .iter()
@@ -143,7 +214,7 @@ pub async fn run_studio_image(
             path: image.path.clone(),
             extension: Some(actual_extension),
         });
-        Ok(Some(ImageSummary {
+        Ok(Some(ImageSummary::Saved {
             path: image.path.to_string_lossy().into_owned(),
             format: extension,
             width: image.width,

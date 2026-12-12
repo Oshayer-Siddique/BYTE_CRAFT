@@ -15,6 +15,8 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Cursor, Read, Write},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -234,6 +236,39 @@ pub fn preview(source: &Path, cancelled: impl Fn() -> bool) -> Result<ImagePrevi
     })
 }
 
+#[derive(Clone, Copy)]
+pub enum ImageCompression<'a> {
+    Png,
+    Jpeg { quality: u8 },
+    LosslessWebP,
+    LossyWebP { quality: u8, executable: &'a Path },
+}
+
+impl ImageCompression<'_> {
+    pub fn format(self) -> RasterImageFormat {
+        match self {
+            Self::Png => RasterImageFormat::Png,
+            Self::Jpeg { .. } => RasterImageFormat::Jpeg,
+            Self::LosslessWebP | Self::LossyWebP { .. } => RasterImageFormat::WebP,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum ImageCompressionResult {
+    Saved(ImageResult),
+    NoSavings {
+        input_bytes: u64,
+        candidate_bytes: u64,
+    },
+}
+
+struct ImageEncoding<'a> {
+    format: RasterImageFormat,
+    quality: u8,
+    compression: Option<ImageCompression<'a>>,
+}
+
 pub fn convert(
     source: &Path,
     destination: &Path,
@@ -241,20 +276,68 @@ pub fn convert(
     jpeg_quality: u8,
     cancelled: impl Fn() -> bool,
 ) -> Result<ImageResult, ImageJobError> {
-    edit(source, destination, format, jpeg_quality, cancelled, Ok)
+    let job = ImageJob::new(cancelled);
+    let encoding = ImageEncoding {
+        format,
+        quality: jpeg_quality,
+        compression: None,
+    };
+    let (staged, result) = candidate(&job, source, destination, encoding, Ok)?;
+    save_image(&job, staged, result)
 }
 
-fn edit(
+pub fn compress(
     source: &Path,
     destination: &Path,
-    format: RasterImageFormat,
-    jpeg_quality: u8,
+    settings: ImageCompression<'_>,
     cancelled: impl Fn() -> bool,
-    transform: impl FnOnce(DynamicImage) -> Result<DynamicImage, ImageJobError>,
+) -> Result<ImageCompressionResult, ImageJobError> {
+    let job = ImageJob::new(cancelled);
+    let quality = match settings {
+        ImageCompression::Jpeg { quality } | ImageCompression::LossyWebP { quality, .. } => quality,
+        _ => 90,
+    };
+    let encoding = ImageEncoding {
+        format: settings.format(),
+        quality,
+        compression: Some(settings),
+    };
+    let (staged, result) = candidate(&job, source, destination, encoding, Ok)?;
+    if result.output_bytes >= result.input_bytes {
+        return Ok(ImageCompressionResult::NoSavings {
+            input_bytes: result.input_bytes,
+            candidate_bytes: result.output_bytes,
+        });
+    }
+    Ok(ImageCompressionResult::Saved(save_image(
+        &job, staged, result,
+    )?))
+}
+
+fn save_image<C: Fn() -> bool>(
+    job: &ImageJob<C>,
+    staged: StagedOutput,
+    mut result: ImageResult,
 ) -> Result<ImageResult, ImageJobError> {
-    if format == RasterImageFormat::Jpeg && !(1..=100).contains(&jpeg_quality) {
+    result.path = staged.validate_and_publish(|_| job.check())?.0;
+    Ok(result)
+}
+
+fn candidate<C: Fn() -> bool>(
+    job: &ImageJob<C>,
+    source: &Path,
+    destination: &Path,
+    encoding: ImageEncoding<'_>,
+    transform: impl FnOnce(DynamicImage) -> Result<DynamicImage, ImageJobError>,
+) -> Result<(StagedOutput, ImageResult), ImageJobError> {
+    let ImageEncoding {
+        format,
+        quality,
+        compression,
+    } = encoding;
+    if !(1..=100).contains(&quality) {
         return Err(ImageJobError::Invalid(
-            "JPEG quality must be between 1 and 100.",
+            "Image quality must be between 1 and 100.",
         ));
     }
     if !destination
@@ -271,7 +354,6 @@ fn edit(
             "Choose a file extension that matches the output format.",
         ));
     }
-    let job = ImageJob::new(cancelled);
     let staged = StagedOutput::new(destination)?;
     let source = job.read(source, MAX_SOURCE_BYTES)?;
     let input_bytes = source.len() as u64;
@@ -281,36 +363,112 @@ fn edit(
     let image = transform(image)?;
     job.check()?;
     let dimensions = (image.width(), image.height());
+    if matches!(compression, Some(ImageCompression::LosslessWebP))
+        && image.color().bits_per_pixel() / u16::from(image.color().channel_count()) > 8
     {
+        return Err(ImageJobError::Invalid(
+            "Use PNG to compress images with more than 8 bits per channel without reducing color depth.",
+        ));
+    }
+    if let Some(ImageCompression::LossyWebP { executable, .. }) = compression {
+        encode_webp(job, &image, staged.path(), executable, quality)?;
+    } else {
         let mut output = BufWriter::new(File::create(staged.path())?);
-        encode(
-            &image,
-            &mut output,
-            format,
-            jpeg_quality,
-            CompressionType::Default,
-        )?;
+        let png_compression = if matches!(compression, Some(ImageCompression::Png)) {
+            CompressionType::Best
+        } else {
+            CompressionType::Default
+        };
+        encode(&image, &mut output, format, quality, png_compression)?;
         output.flush()?;
     }
     drop(image);
-    let (path, output_bytes) = staged.validate_and_publish(|path| {
-        let bytes = job.read(path, MAX_OUTPUT_BYTES)?;
-        let (actual, check) = decode(&bytes)?;
-        if actual != format || (check.width(), check.height()) != dimensions {
-            return Err(ImageJobError::Invalid(
-                "The encoded image did not match the requested output.",
-            ));
-        }
-        job.check()?;
-        Ok(bytes.len() as u64)
-    })?;
-    Ok(ImageResult {
-        path,
+    let bytes = job.read(staged.path(), MAX_OUTPUT_BYTES)?;
+    let (actual, check) = decode(&bytes)?;
+    if actual != format || (check.width(), check.height()) != dimensions {
+        return Err(ImageJobError::Invalid(
+            "The encoded image did not match the requested output.",
+        ));
+    }
+    job.check()?;
+    let result = ImageResult {
+        path: destination.to_path_buf(),
         input_bytes,
-        output_bytes,
+        output_bytes: bytes.len() as u64,
         width: dimensions.0,
         height: dimensions.1,
-    })
+    };
+    Ok((staged, result))
+}
+
+fn encode_webp<C: Fn() -> bool>(
+    job: &ImageJob<C>,
+    image: &DynamicImage,
+    target: &Path,
+    executable: &Path,
+    quality: u8,
+) -> Result<(), ImageJobError> {
+    if !executable.is_absolute() || !executable.is_file() {
+        return Err(ImageJobError::Invalid(
+            "Configure the cwebp executable to use lossy WebP.",
+        ));
+    }
+    let directory = target.parent().ok_or(ImageJobError::Invalid(
+        "Image staging folder is unavailable.",
+    ))?;
+    let source = directory.join("source.png");
+    {
+        let mut file = BufWriter::new(File::create(&source)?);
+        image
+            .to_rgba8()
+            .write_with_encoder(PngEncoder::new(&mut file))?;
+        file.flush()?;
+    }
+    job.check()?;
+    #[cfg(windows)]
+    let (source, target) = (dunce::simplified(&source), dunce::simplified(target));
+    #[cfg(not(windows))]
+    let source = source.as_path();
+    let mut command = Command::new(executable);
+    command
+        .args([
+            "-quiet",
+            "-metadata",
+            "none",
+            "-q",
+            &quality.to_string(),
+            "-o",
+        ])
+        .arg(target)
+        .arg("--")
+        .arg(source)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let mut child = command.spawn()?;
+    let result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break Ok(()),
+            Ok(Some(_)) => break Err(ImageJobError::Invalid("cwebp could not encode this image.")),
+            Ok(None) => {
+                if let Err(error) = job.check() {
+                    break Err(error);
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => break Err(error.into()),
+        }
+    };
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
 }
 
 fn encode(

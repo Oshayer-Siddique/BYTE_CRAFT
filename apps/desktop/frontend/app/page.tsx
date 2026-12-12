@@ -230,7 +230,7 @@ export default function Home() {
 
   const status = activity === "selecting" ? "Choose source files."
     : activity === "processing" ? cancelling ? "Cancelling job…" : batchProgress ? batchProgress.file ? `Processing ${batchProgress.file} · ${batchProgress.completed} of ${batchProgress.total} files complete` : `Saving results · ${batchProgress.completed} of ${batchProgress.total} files complete` : running ? studio === "image" ? "Processing image…" : "Processing PDF…" : "Choose an output location."
-    : imageResult ? "Saved the image copy."
+    : imageResult ? imageResult.kind === "saved" ? "Saved the image copy." : "Compression could not produce a smaller copy."
     : result?.kind === "no_savings" ? result.target_bytes !== null && result.input_bytes <= result.target_bytes ? "The original already meets the target size." : "Compression could not produce a smaller copy."
     : result?.kind === "protected" ? "Saved the protected PDF."
     : result?.kind === "text" ? "Saved the text file."
@@ -249,7 +249,7 @@ export default function Home() {
   const intake = !files.length ? <section className="intake" aria-label="Open files">
     <div className="intake-copy"><h2>{picker.drop}</h2><p>{studio === "image" ? "JPEG, PNG, WebP, BMP, and TIFF" : tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
       {select}{!desktop && <small>File access requires the desktop app.</small>}
-    </div><PaperStack />
+    </div>{studio === "pdf" && <PaperStack />}
   </section> : <section className="source-panel" aria-label={sourceKind === "image" ? "Selected images" : (sourceKind === "document" || sourceKind === "office") ? "Selected document" : "Selected PDFs"}>
     <div className="section-line"><h2>Source {files.length === 1 ? "file" : "files"} <span className="count">{files.length}</span></h2><div className="source-controls">{files.length === 1 && sourceKind === "pdf" && <button className="secondary" disabled={busy} onClick={() => setReader(true)}><Icon name="file" size={15} />Preview PDF</button>}<button className="clear-files" disabled={busy} onClick={() => selectFiles("clear_pdf_selection")}>Clear</button>{select}</div></div>
     <ol className="source-list">{order.map((file, position) => <li key={file}><Icon name="file" size={19} /><span className="filename" title={files[file].name}>{files[file].name}</span><span className="source-size">{formatBytes(files[file].bytes)}</span>

@@ -75,3 +75,79 @@ fn preserves_sixteen_bit_png_and_never_overwrites_or_publishes_cancelled_output(
     assert_eq!(fs::read(source)?, *bytes.get_ref());
     Ok(())
 }
+
+#[test]
+fn compresses_png_losslessly_and_retains_the_original_when_there_are_no_savings()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::raster_image::{ImageCompression, ImageCompressionResult};
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("uncompressed.png");
+    let original = ImageBuffer::from_pixel(240, 200, Rgba([27u8, 60, 130, 95]));
+    let file = fs::File::create(&source)?;
+    original.write_with_encoder(PngEncoder::new_with_quality(
+        file,
+        CompressionType::Uncompressed,
+        FilterType::NoFilter,
+    ))?;
+    let original_bytes = fs::read(&source)?;
+    let output = directory.path().join("optimized.png");
+    let ImageCompressionResult::Saved(result) =
+        raster_image::compress(&source, &output, ImageCompression::Png, || false)?
+    else {
+        panic!("expected a smaller PNG")
+    };
+    assert!(result.output_bytes < result.input_bytes);
+    assert!(image::open(&output)?.into_rgba8() == original);
+    let skipped = directory.path().join("already-optimized.png");
+    assert!(matches!(
+        raster_image::compress(&output, &skipped, ImageCompression::Png, || false)?,
+        ImageCompressionResult::NoSavings { .. }
+    ));
+    assert!(!skipped.exists());
+    let jpeg = directory.path().join("compressed.jpg");
+    let ImageCompressionResult::Saved(jpeg) = raster_image::compress(
+        &source,
+        &jpeg,
+        ImageCompression::Jpeg { quality: 78 },
+        || false,
+    )?
+    else {
+        panic!("expected a smaller JPEG")
+    };
+    assert_eq!((jpeg.width, jpeg.height), (240, 200));
+    assert_eq!(fs::read(&source)?, original_bytes);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires BYTECRAFT_CWEBP to point to cwebp"]
+fn compresses_image_with_lossy_webp_sidecar() -> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::raster_image::{ImageCompression, ImageCompressionResult};
+    use std::{env, path::PathBuf};
+
+    let executable = PathBuf::from(env::var_os("BYTECRAFT_CWEBP").expect("BYTECRAFT_CWEBP"));
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("image.bmp");
+    let image = ImageBuffer::from_fn(180, 120, |x, y| Rgba([x as u8, y as u8, 160, 130]));
+    image.save(&source)?;
+    let output = directory.path().join("compressed.webp");
+    let ImageCompressionResult::Saved(result) = raster_image::compress(
+        &source,
+        &output,
+        ImageCompression::LossyWebP {
+            quality: 75,
+            executable: &executable,
+        },
+        || false,
+    )?
+    else {
+        panic!("expected a smaller WebP")
+    };
+    assert!(result.output_bytes < result.input_bytes);
+    let decoded = image::open(output)?.into_rgba8();
+    assert_eq!(decoded.dimensions(), (180, 120));
+    assert_eq!(decoded.get_pixel(30, 30).0[3], 130);
+    Ok(())
+}
