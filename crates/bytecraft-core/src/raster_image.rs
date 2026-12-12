@@ -1,3 +1,5 @@
+mod edit;
+pub use edit::{CropRect, crop};
 mod target;
 pub use target::{ImageTarget, TargetEncoding, TargetResult, compress_to_target};
 

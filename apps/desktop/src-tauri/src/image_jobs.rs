@@ -102,6 +102,13 @@ pub enum TargetFormat {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ImageRequest {
+    Crop {
+        format: Format,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
     Target {
         format: TargetFormat,
         bytes: NonZeroU64,
@@ -212,6 +219,7 @@ pub async fn run_studio_image(
             None
         };
         let (format, suffix) = match &request {
+            ImageRequest::Crop { format, .. } => ((*format).into(), "cropped"),
             ImageRequest::Convert { format, .. } => ((*format).into(), "converted"),
             ImageRequest::Resize { format, .. } => ((*format).into(), "resized"),
             ImageRequest::Compress { format, .. } => (
@@ -251,6 +259,24 @@ pub async fn run_studio_image(
         let cancelled = || cancel.load(Ordering::Acquire);
         let result = (|| {
             let image = match request {
+                ImageRequest::Crop {
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                } => raster_image::crop(
+                    &source,
+                    &target,
+                    format,
+                    raster_image::CropRect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                    cancelled,
+                )?,
                 ImageRequest::Convert { quality, .. } => {
                     raster_image::convert(&source, &target, format, quality, cancelled)?
                 }

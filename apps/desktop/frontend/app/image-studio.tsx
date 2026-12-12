@@ -3,28 +3,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { formatBytes, type SourceFile } from "./pdf-result";
+import { CropEditor } from "./image-editors";
 import { Icon } from "./studio-icon";
 
-const formats = [
-  { id: "png", name: "PNG" }, { id: "jpeg", name: "JPEG" },
-  { id: "webp", name: "WebP" }, { id: "bmp", name: "BMP" }, { id: "tiff", name: "TIFF" },
-] as const;
-const compressionFormats = [
-  { id: "png", name: "PNG optimization" }, { id: "jpeg", name: "JPEG" },
-  { id: "webp_lossless", name: "WebP lossless" }, { id: "webp_lossy", name: "WebP lossy" },
-] as const;
-type Format = typeof formats[number]["id"];
-type CompressionFormat = typeof compressionFormats[number]["id"];
-type ResizeMode = "fit" | "fill" | "exact";
-type Size = { kind: "percent"; percent: number } | { kind: "pixels"; width: number; height: number; mode: ResizeMode };
-export type ImageRequest = { kind: "convert"; format: Format; quality: number }
-  | { kind: "compress"; format: CompressionFormat; quality: number }
-  | { kind: "target"; format: "jpeg" | "webp"; bytes: number; minimum_quality: number; allow_resize: boolean }
-  | { kind: "resize"; format: Format; quality: number; size: Size };
-export type ImageSummary = { kind: "saved"; path: string; format: string; width: number; height: number; input_bytes: number; output_bytes: number; target_bytes: number | null; quality: number | null }
-  | { kind: "target_original"; input_bytes: number; target_bytes: number; smallest_candidate: number | null }
-  | { kind: "no_savings"; input_bytes: number; candidate_bytes: number };
-type Preview = { format: string; width: number; height: number; png: string };
+import { formats, compressionFormats, type CompressionFormat, type Format, type ImageRequest, type ImageSummary, type Preview, type ResizeMode, type Size } from "./image-types";
+export type { ImageRequest, ImageSummary } from "./image-types";
 
 type Props = {
   files: SourceFile[]; busy: boolean; run: (request: ImageRequest) => void;
@@ -34,7 +17,7 @@ type Props = {
 export default function ImageStudio({ files, busy, run, result, onUse, onOpen }: Props) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
-  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target">("convert");
+  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target" | "crop">("convert");
   const [format, setFormat] = useState<Format>("png");
   const [compression, setCompression] = useState<CompressionFormat>("png");
   const [compressionQuality, setCompressionQuality] = useState("82");
@@ -119,9 +102,10 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
         <button type="button" className="secondary" aria-pressed={compressionMode} disabled={busy} onClick={() => setTool("compress")}>Compress</button>
         <button type="button" className="secondary" aria-pressed={targetMode} disabled={busy} onClick={() => setTool("target")}>Target size</button>
         <button type="button" className="secondary" aria-pressed={resizing} disabled={busy} onClick={() => setTool("resize")}>Resize</button>
+        <button type="button" className="secondary" aria-pressed={tool === "crop"} disabled={busy} onClick={() => setTool("crop")}>Crop</button>
       </div>
-      <h2>{targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
-      {!ready ? <p className="crop-help">Choose one JPEG, PNG, WebP, BMP, or TIFF image.</p> :
+      <h2>{tool === "crop" ? "Crop Image" : targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
+      {!ready ? <p className="crop-help">Choose one JPEG, PNG, WebP, BMP, or TIFF image.</p> : tool === "crop" && preview ? <CropEditor preview={preview} busy={busy} run={run} /> :
         <form className="image-workspace" onSubmit={(event) => {
           event.preventDefault();
           if (preview && !busy && sizeAllowed) {

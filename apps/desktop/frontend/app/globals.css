@@ -380,3 +380,11 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 
 .image-output-size { padding: .55rem .65rem; background: var(--well); border-radius: .35rem; font-size: .85rem; }
 .image-output-size strong { margin-left: .25rem; color: var(--ink); }
+
+.image-interactive { position: relative; width: fit-content; max-width: 100%; overflow: hidden; }
+.image-interactive > img { display: block; }
+.image-crop-surface { position: absolute; inset: 0; touch-action: none; cursor: crosshair; }
+.image-crop-surface:focus-visible { outline-offset: -3px; }
+.image-crop-rectangle { position: absolute; pointer-events: none; box-shadow: 0 0 0 3000px #191c2990; outline: 2px solid #fff; outline-offset: -2px; }
+.image-settings .image-coordinate-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.image-coordinate-fields label:has(select) { grid-column: 1 / -1; }

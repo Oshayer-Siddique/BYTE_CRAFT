@@ -278,3 +278,41 @@ fn finds_target_size_from_verified_candidates() -> Result<(), Box<dyn std::error
     assert!(!already_small.exists());
     Ok(())
 }
+
+#[test]
+fn crops_the_exact_pixels_and_rejects_out_of_bounds_regions()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::raster_image::CropRect;
+    let folder = tempfile::tempdir()?;
+    let source = folder.path().join("crop-source.png");
+    let input = ImageBuffer::from_fn(30, 20, |x, y| Rgba([x as u8, y as u8, 55, 255]));
+    input.save(&source)?;
+    let output = folder.path().join("crop.png");
+    let rect = CropRect {
+        x: 7,
+        y: 4,
+        width: 10,
+        height: 8,
+    };
+    raster_image::crop(&source, &output, RasterImageFormat::Png, rect, || false)?;
+    let result = image::open(output)?.into_rgba8();
+    assert_eq!(result.dimensions(), (10, 8));
+    assert_eq!(result.get_pixel(0, 0), input.get_pixel(7, 4));
+    assert_eq!(result.get_pixel(9, 7), input.get_pixel(16, 11));
+    let invalid = folder.path().join("out-of-bounds.png");
+    assert!(
+        raster_image::crop(
+            &source,
+            &invalid,
+            RasterImageFormat::Png,
+            CropRect {
+                x: u32::MAX,
+                ..rect
+            },
+            || false
+        )
+        .is_err()
+    );
+    assert!(!invalid.exists());
+    Ok(())
+}
