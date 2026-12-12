@@ -8,7 +8,15 @@ fn extracts_nested_files_and_standalone_compressed_streams() {
     fs::create_dir(&dir).unwrap();
     let contents = b"Archive fixture\n".repeat(2048);
     fs::write(dir.join("file.txt"), &contents).unwrap();
-    for format in [ArchiveFormat::Zip, ArchiveFormat::Tar, ArchiveFormat::TarGz] {
+    for format in [
+        ArchiveFormat::Zip,
+        ArchiveFormat::SevenZip,
+        ArchiveFormat::Tar,
+        ArchiveFormat::TarGz,
+        ArchiveFormat::TarBz2,
+        ArchiveFormat::TarXz,
+        ArchiveFormat::TarZst,
+    ] {
         let archive = root.path().join(format!("input.{}", format.suffix()));
         let output = root.path().join(format!("output-{}", format.suffix()));
         create_archive(std::slice::from_ref(&dir), &archive, format, || false).unwrap();
@@ -18,18 +26,31 @@ fn extracts_nested_files_and_standalone_compressed_streams() {
         assert!(extract_archive(&archive, &output, None, || false).is_err());
     }
 
-    let stream = root.path().join("raw.txt.gz");
-    let mut writer = flate2::write::GzEncoder::new(
-        fs::File::create(&stream).unwrap(),
-        flate2::Compression::fast(),
-    );
-    writer.write_all(&contents).unwrap();
-    writer.finish().unwrap();
-    let output = root.path().join("stream");
-    extract_archive(&stream, &output, None, || false).unwrap();
-    assert_eq!(fs::read(output.join("raw.txt")).unwrap(), contents);
-    assert!(extract_archive(&stream, &root.path().join("cancelled"), None, || true).is_err());
-    assert!(!root.path().join("cancelled").exists());
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gzip.write_all(&contents).unwrap();
+    let mut bzip = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+    bzip.write_all(&contents).unwrap();
+    let mut xz = xz2::write::XzEncoder::new(Vec::new(), 1);
+    xz.write_all(&contents).unwrap();
+    let streams = [
+        ("gz", gzip.finish().unwrap()),
+        ("bz2", bzip.finish().unwrap()),
+        ("xz", xz.finish().unwrap()),
+        (
+            "zst",
+            zstd::stream::encode_all(contents.as_slice(), 1).unwrap(),
+        ),
+    ];
+    for (extension, bytes) in streams {
+        let stream = root.path().join(format!("raw.txt.{extension}"));
+        fs::write(&stream, bytes).unwrap();
+        let output = root.path().join(format!("stream-{extension}"));
+        extract_archive(&stream, &output, None, || false).unwrap();
+        assert_eq!(fs::read(output.join("raw.txt")).unwrap(), contents);
+        let cancelled = root.path().join("cancelled");
+        assert!(extract_archive(&stream, &cancelled, None, || true).is_err());
+        assert!(!cancelled.exists());
+    }
 }
 
 #[test]
