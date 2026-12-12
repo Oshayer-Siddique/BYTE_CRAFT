@@ -11,9 +11,15 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(pdf_jobs::PdfJobs::default())
+        .manage(pdf_jobs::archive_jobs::ArchiveJobs::default())
         .on_window_event(pdf_jobs::file_drop)
         .invoke_handler(tauri::generate_handler![
             app_version,
+            pdf_jobs::archive_jobs::select_archive_sources,
+            pdf_jobs::archive_jobs::clear_archive_sources,
+            pdf_jobs::archive_jobs::archive_sources,
+            pdf_jobs::archive_jobs::run_archive_create,
+            pdf_jobs::archive_jobs::cancel_archive_create,
             pdf_jobs::image_jobs::pick_studio_image,
             pdf_jobs::image_jobs::preview_studio_image,
             pdf_jobs::image_jobs::read_image_metadata,

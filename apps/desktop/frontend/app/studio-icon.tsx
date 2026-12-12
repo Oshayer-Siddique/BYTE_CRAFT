@@ -3,6 +3,7 @@ import type { Group, ToolId } from "./studio-tools";
 const rasterIcon = "M3 4h18v16H3z M6 16l4-4 3 3 2-2 3 3 M7 8h1";
 
 const paths = {
+  archive: "M3 4h18v5H3z M5 9v11h14V9 M10 13h4",
   studio: "M3 6h6l2 2h10v11H3z M3 6V4h7l2 2h7",
   grid: "M3.5 3.5h7v7h-7z M14 3.5h6.5v7H14z M3.5 14h7v6.5h-7z M14 14h6.5v6.5H14z",
   layers: "m3 8 9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5",

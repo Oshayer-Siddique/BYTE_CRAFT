@@ -474,3 +474,14 @@ html[data-theme=dark] .image-shell { --photo-accent: #e8b591; --photo-tint: #392
 .compare-image-canvas .image-interactive > img { width: 100%; max-height: none; }
 .image-shell .brand { gap: 7px; font-size: clamp(19px, 2vw, 24px); }
 .image-shell .brand svg { flex: 0 0 24px; }
+
+.archive-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14rem, 19rem); gap: 16px; align-items: start; }
+.archive-drop-well { display: grid; justify-items: center; gap: 10px; padding: 2.5rem 1rem; color: var(--subtle); background: var(--well); border: 1px dashed var(--input-line); border-radius: 7px; text-align: center; }
+.archive-input .source-list { max-height: 23rem; overflow: auto; }
+.archive-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.archive-settings .editor-fields { grid-template-columns: minmax(0, 1fr); }
+.archive-settings .primary { width: 100%; margin-top: 12px; }
+.archive-settings > .secondary { width: 100%; margin-top: 8px; }
+@media (max-width: 760px) {
+  .archive-layout { grid-template-columns: minmax(0, 1fr); }
+}

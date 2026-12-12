@@ -67,6 +67,10 @@ The owner approved starting Image Studio after PDF Studio. The first milestone i
 
 The owner approved completing the seven remaining Image Studio tools. Use separate feature branches for target size, crop, rotate and flip, watermark, metadata cleaning, SVG, and GIF. Keep image operations in the existing bounded Rust workflow. Reuse the installed Chromium raster renderer for SVG and watermark text, and enable GIF in the pinned image codec for frame encoding and decoding.
 
+## Archive Studio
+
+The owner approved starting Archive Studio. BYCR-80 adds Create Archive for ZIP, TAR, and TAR.GZ using streaming Rust libraries. The app accepts up to 4,096 entries and 2 GiB of input, rejects links and duplicate portable paths, and verifies the saved copy before publication. The remaining four tools and additional formats continue under the existing 70-tool catalog.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

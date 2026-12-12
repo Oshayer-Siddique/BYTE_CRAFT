@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod format;
 pub mod jobs;
 pub mod output;

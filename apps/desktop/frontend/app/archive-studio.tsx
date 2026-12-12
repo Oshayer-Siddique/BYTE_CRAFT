@@ -1,0 +1,138 @@
+"use client";
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { formatBytes } from "./pdf-result";
+import { Icon } from "./studio-icon";
+
+type Selection = "files" | "folder" | "drop";
+type Format = "zip" | "tar" | "tar_gz";
+type Source = { name: string; directory: boolean };
+type Result = { path: string; entries: number; input_bytes: number; output_bytes: number };
+
+export default function ArchiveStudio({ desktop, onBusy }: {
+  desktop: boolean; onBusy: (value: boolean) => void;
+}) {
+  const [files, setFiles] = useState<Source[]>([]);
+  const [format, setFormat] = useState<Format>("zip");
+  const [result, setResult] = useState<Result | null>(null);
+  const [error, setError] = useState("");
+  const [working, setWorking] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const interaction = useRef(false);
+
+  async function run(action: () => Promise<void>) {
+    if (interaction.current) return;
+    interaction.current = true;
+    setWorking(true);
+    onBusy(true);
+    setError("");
+    try { await action(); }
+    catch (cause) { setError(String(cause)); }
+    finally {
+      interaction.current = false;
+      setWorking(false);
+      onBusy(false);
+    }
+  }
+
+  function select(selection: Selection) {
+    return run(async () => {
+      const next = await invoke<Source[] | null>("select_archive_sources", { selection });
+      if (next) {
+        setFiles(next);
+        setResult(null);
+      }
+    });
+  }
+
+  const onDrag = useEffectEvent((phase: string) => {
+    setDragging(phase === "enter" && !interaction.current);
+    if (phase === "drop" && !interaction.current) void select("drop");
+  });
+
+  useEffect(() => {
+    if (!desktop) return;
+    let active = true;
+    void invoke<Source[]>("archive_sources").then(
+      value => { if (active && !interaction.current) setFiles(value); },
+      cause => { if (active) setError(String(cause)); },
+    );
+    const subscription = listen<string>("studio-file-drag", ({ payload }) => {
+      if (active) onDrag(payload);
+    }, { target: "main" });
+    const unsubscribe = subscription.catch(() => {
+      if (active) setError("File drop is unavailable. Use Add files or Add folder.");
+    });
+    return () => { active = false; void unsubscribe.then(stop => stop?.()); };
+  }, [desktop]);
+
+  async function create() {
+    await run(async () => {
+      setRunning(true);
+      try {
+        const saved = await invoke<Result | null>("run_archive_create", { format });
+        if (saved) setResult(saved);
+      } finally {
+        setRunning(false);
+        setCancelling(false);
+      }
+    });
+  }
+
+  return <>
+    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop to add files and folders</strong></div></div>}
+    <div className="archive-layout">
+      <section className="archive-input source-panel" aria-labelledby="archive-input-title">
+        <div className="section-line"><h2 id="archive-input-title">Contents</h2>
+          {files.length > 0 && <button type="button" className="clear-files" disabled={working} onClick={() => run(async () => {
+            await invoke("clear_archive_sources");
+            setFiles([]);
+            setResult(null);
+          })}>Clear all</button>}
+        </div>
+        {files.length ? <ul className="source-list">
+          {files.map((file, index) => <li key={index}><Icon name={file.directory ? "folder" : "file"} size={18} />
+            <span className="filename" title={file.name}>{file.name}</span></li>)}
+        </ul> : <div className="archive-drop-well"><Icon name="layers" size={28} /><p>Drop files and folders here</p></div>}
+        <div className="archive-actions">
+          <button type="button" className="secondary" disabled={!desktop || working} onClick={() => select("files")}><Icon name="file" size={16} />Add files</button>
+          <button type="button" className="secondary" disabled={!desktop || working} onClick={() => select("folder")}><Icon name="folder" size={16} />Add folder</button>
+        </div>
+      </section>
+      <form className="archive-settings source-panel" onSubmit={event => { event.preventDefault(); void create(); }}>
+        <div className="section-line"><h2>Create archive</h2></div>
+        <fieldset className="editor-fields" disabled={working}>
+          <label>Archive format<select value={format} onChange={event => {
+            setFormat(event.target.value as Format);
+            setResult(null);
+          }}>
+            <option value="zip">ZIP</option><option value="tar">TAR</option><option value="tar_gz">TAR.GZ</option>
+          </select></label>
+        </fieldset>
+        <p className="crop-help">{format === "zip" ? "Compressed archive for sharing across platforms." :
+          format === "tar" ? "Uncompressed archive for Unix and Linux workflows." : "GZIP-compressed TAR archive."}</p>
+        <button className="primary" type="submit" disabled={!desktop || !files.length || working}>Save archive <Icon name="arrow" size={16} /></button>
+        {running && <button type="button" className="secondary" disabled={cancelling} onClick={async () => {
+          try { setCancelling(await invoke<boolean>("cancel_archive_create")); }
+          catch (cause) { setError(String(cause)); }
+        }}>Cancel job</button>}
+      </form>
+    </div>
+    <div className="feedback" role="status">{running ? cancelling ? "Cancelling…" : "Choose a destination or wait for archive verification." : ""}</div>
+    {error && <p className="error-box" role="alert">{error}</p>}
+    {result && <section className="result-panel" aria-label="Saved archive">
+      <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span><h2>Archive saved</h2></div>
+      <dl className="result-measures">
+        <div><dt>Entries</dt><dd>{result.entries.toLocaleString()}</dd></div>
+        <div><dt>Source size</dt><dd>{formatBytes(result.input_bytes)}</dd></div>
+        <div><dt>Archive size</dt><dd>{formatBytes(result.output_bytes)}</dd></div>
+      </dl>
+      <div className="result-destination"><span>Saved file</span><p>{result.path}</p></div>
+      <button className="secondary" disabled={working} onClick={() => run(() => invoke("open_pdf_output", { containingFolder: true }))}>Show in folder</button>
+    </section>}
+  </>;
+}
