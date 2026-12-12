@@ -290,14 +290,14 @@ fn jpeg_components(bytes: &[u8]) -> Option<usize> {
     }
 }
 
-struct ImagePdf {
+pub(super) struct ImagePdf {
     file: BufWriter<File>,
     offsets: Vec<u64>,
     pages: Vec<usize>,
 }
 
 impl ImagePdf {
-    fn new(path: &Path) -> io::Result<Self> {
+    pub(super) fn new(path: &Path) -> io::Result<Self> {
         let mut file = BufWriter::new(File::create(path)?);
         file.write_all(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")?;
         let mut pdf = Self {
@@ -405,7 +405,46 @@ impl ImagePdf {
         )
     }
 
-    fn finish(mut self) -> io::Result<()> {
+    pub(super) fn raster_page(
+        &mut self,
+        operation: &Operation<'_>,
+        image: image::RgbImage,
+        width_points: f64,
+        height_points: f64,
+    ) -> Result<(), PdfError> {
+        let (width, height) = image.dimensions();
+        let layout = RasterLayout {
+            width: width as usize,
+            channels: 3,
+            bytes_per_sample: 1,
+        };
+        let encoded = deflate_samples(operation, image.as_raw(), layout, 0, 3)?;
+        let object = self.image_stream(
+            (width, height),
+            8,
+            "/DeviceRGB",
+            "/FlateDecode",
+            None,
+            &encoded,
+        )?;
+        self.page(
+            ImagePageOptions {
+                width_points,
+                height_points,
+                margin_points: 0.,
+                layout: ImageLayout::Fit,
+            },
+            width,
+            height,
+            object,
+        )?;
+        if self.file.stream_position()? > 512 * 1024 * 1024 {
+            return Err(PdfError::InvalidOutput("The redacted PDF exceeds 512 MiB"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(mut self) -> io::Result<()> {
         self.start_object(2)?;
         write!(
             self.file,

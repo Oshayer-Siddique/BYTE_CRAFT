@@ -12,6 +12,7 @@ mod optimize;
 mod overlay;
 mod protection;
 mod raster;
+mod redaction;
 mod text_export;
 
 pub use compression::{CompressionMode, CompressionResult, CompressionTarget};
@@ -31,6 +32,7 @@ pub use overlay::{
 };
 pub use protection::{PdfPrinting, PdfProtection};
 pub use raster::{ExportedFiles, RasterExport, RasterFormat};
+pub use redaction::RedactionArea;
 pub use text_export::ExportedText;
 
 use crate::output::{StagedDirectory, StagedOutput};

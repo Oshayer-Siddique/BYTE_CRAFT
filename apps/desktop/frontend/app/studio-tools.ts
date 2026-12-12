@@ -2,6 +2,7 @@ export const groups = ["Organize", "Edit pages", "Optimize", "Convert", "Securit
 export type Group = typeof groups[number];
 
 export const tools = [
+  { id: "redact", name: "Permanent Redaction", description: "Remove selected areas and create a fresh PDF from the redacted pages.", group: "Security" },
   { id: "fill-sign", name: "Fill & Sign", description: "Fill PDF form fields and place a visible signature.", group: "Edit pages" },
   { id: "ocr", name: "Searchable PDF (OCR)", description: "Add selectable English or Bangla text to scanned pages.", group: "Convert" },
   { id: "metadata", name: "PDF Metadata Manager", description: "Inspect, update, or remove PDF document properties.", group: "Optimize" },

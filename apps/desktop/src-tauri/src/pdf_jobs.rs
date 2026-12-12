@@ -9,8 +9,8 @@ use bytecraft_core::{
         MetadataChange, MetadataField, OFFICE_EXTENSIONS, OcrEngines, OcrLanguage, OcrOptions,
         OptimizeOptions, OverlayFont, OverlayPosition, PageAlignment, PageEdge, PageFinishing,
         PageNumberFormat, PagePlacement, PageTextStyle, PdfError, PdfPrinting, PdfProtection,
-        PdfResult, Qpdf, RasterExport, RasterFormat, SplitMode, TextOverlay, WatermarkPlacement,
-        is_document_path, is_office_path,
+        PdfResult, Qpdf, RasterExport, RasterFormat, RedactionArea, SplitMode, TextOverlay,
+        WatermarkPlacement, is_document_path, is_office_path,
     },
     tools,
 };
@@ -374,8 +374,31 @@ pub struct FormFieldSummary {
 }
 
 #[derive(Deserialize)]
+pub struct RedactionRequest {
+    page: NonZeroU32,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl From<RedactionRequest> for RedactionArea {
+    fn from(value: RedactionRequest) -> Self {
+        Self {
+            page: value.page,
+            x: value.x,
+            y: value.y,
+            width: value.width,
+            height: value.height,
+        }
+    }
+}
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    Redact {
+        areas: Vec<RedactionRequest>,
+    },
     FillSign {
         edits: Vec<FormEditRequest>,
         signature: Option<SignatureRequest>,
@@ -499,6 +522,7 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    Redact(Vec<RedactionArea>, PathBuf),
     FillSign {
         edits: Vec<FormEditRequest>,
         signature: Option<(OverlayPosition, Vec<u8>, f64, PathBuf)>,
@@ -1135,6 +1159,19 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::Redact { areas } => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF to redact.".into());
+                }
+                let areas = areas.into_iter().map(RedactionArea::from).collect();
+                (
+                    "pdf.redact",
+                    selection,
+                    Operation::Redact(areas, poppler_program("pdftocairo")?),
+                    "redacted.pdf",
+                )
+            }
+
             PdfAction::FillSign { edits, signature } => {
                 if selection.len() != 1 {
                     return Err("Select one PDF form.".into());
@@ -1748,6 +1785,16 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         let cancelled = || started.cancellation.is_requested();
         let encrypted_output = matches!(operation, Operation::Protect(_));
         let result = match operation {
+            Operation::Redact(areas, renderer) => engine
+                .redact(
+                    &started.request.inputs[0],
+                    &areas,
+                    &renderer,
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
+
             Operation::FillSign { edits, signature } => {
                 let edits: Vec<_> = edits
                     .into_iter()

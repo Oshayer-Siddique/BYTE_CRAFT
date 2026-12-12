@@ -308,3 +308,4 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 .reader-slot { display: grid; place-items: center; padding: 16px; min-width: 100%; }
 .reader-slot canvas { background: #fff; box-shadow: 0 1px 5px #20283833; max-width: none; }
 @media (max-width: 440px) { .reader-tools { flex-wrap: wrap; } }
+.redaction-mark { position: absolute; background: #000; outline: 1px solid #fff8; pointer-events: none; }
