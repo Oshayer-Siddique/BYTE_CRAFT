@@ -4,11 +4,12 @@ use super::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytecraft_core::raster_image::{
-    self, IMAGE_EXTENSIONS, ImageCompression, ImageCompressionResult, ImageSize, RasterImageFormat,
-    ResizeMode,
+    self, IMAGE_EXTENSIONS, ImageCompression, ImageCompressionResult, ImageSize, ImageTarget,
+    RasterImageFormat, ResizeMode, TargetEncoding, TargetResult,
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    num::NonZeroU64,
     path::PathBuf,
     sync::{
         Arc,
@@ -91,9 +92,22 @@ impl From<ResizeRequest> for ImageSize {
     }
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetFormat {
+    Jpeg,
+    Webp,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ImageRequest {
+    Target {
+        format: TargetFormat,
+        bytes: NonZeroU64,
+        minimum_quality: u8,
+        allow_resize: bool,
+    },
     Resize {
         format: Format,
         quality: u8,
@@ -127,6 +141,13 @@ pub enum ImageSummary {
         height: u32,
         input_bytes: u64,
         output_bytes: u64,
+        target_bytes: Option<u64>,
+        quality: Option<u8>,
+    },
+    TargetOriginal {
+        input_bytes: u64,
+        target_bytes: u64,
+        smallest_candidate: Option<u64>,
     },
     NoSavings {
         input_bytes: u64,
@@ -181,49 +202,33 @@ pub async fn run_studio_image(
             ImageRequest::Compress {
                 format: CompressionFormat::WebpLossy,
                 ..
+            } | ImageRequest::Target {
+                format: TargetFormat::Webp,
+                ..
             }
         ) {
             Some(webp_program()?)
         } else {
             None
         };
-        let (format, quality, compression, resize, suffix) = match request {
-            ImageRequest::Resize {
-                format,
-                quality,
-                size,
-            } => (
-                RasterImageFormat::from(format),
-                quality,
-                None,
-                Some(ImageSize::from(size)),
-                "resized",
+        let (format, suffix) = match &request {
+            ImageRequest::Convert { format, .. } => ((*format).into(), "converted"),
+            ImageRequest::Resize { format, .. } => ((*format).into(), "resized"),
+            ImageRequest::Compress { format, .. } => (
+                match format {
+                    CompressionFormat::Png => RasterImageFormat::Png,
+                    CompressionFormat::Jpeg => RasterImageFormat::Jpeg,
+                    _ => RasterImageFormat::WebP,
+                },
+                "compressed",
             ),
-            ImageRequest::Convert { format, quality } => (
-                RasterImageFormat::from(format),
-                quality,
-                None,
-                None,
-                "converted",
+            ImageRequest::Target { format, .. } => (
+                match format {
+                    TargetFormat::Jpeg => RasterImageFormat::Jpeg,
+                    TargetFormat::Webp => RasterImageFormat::WebP,
+                },
+                "target",
             ),
-            ImageRequest::Compress { format, quality } => {
-                let compression = match format {
-                    CompressionFormat::Png => ImageCompression::Png,
-                    CompressionFormat::Jpeg => ImageCompression::Jpeg { quality },
-                    CompressionFormat::WebpLossless => ImageCompression::LosslessWebP,
-                    CompressionFormat::WebpLossy => ImageCompression::LossyWebP {
-                        quality,
-                        executable: encoder.as_deref().ok_or("cwebp is unavailable.")?,
-                    },
-                };
-                (
-                    compression.format(),
-                    quality,
-                    Some(compression),
-                    None,
-                    "compressed",
-                )
-            }
         };
         let extension = format.extension();
         let stem = source
@@ -244,27 +249,85 @@ pub async fn run_studio_image(
         let cancel = Arc::new(AtomicBool::new(false));
         *jobs.image_cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
         let cancelled = || cancel.load(Ordering::Acquire);
-        let result = match (compression, resize) {
-            (Some(settings), _) => raster_image::compress(&source, &target, settings, cancelled),
-            (None, Some(size)) => {
-                raster_image::resize(&source, &target, format, quality, size, cancelled)
-                    .map(ImageCompressionResult::Saved)
-            }
-            (None, None) => raster_image::convert(&source, &target, format, quality, cancelled)
-                .map(ImageCompressionResult::Saved),
-        };
+        let result = (|| {
+            let image = match request {
+                ImageRequest::Convert { quality, .. } => {
+                    raster_image::convert(&source, &target, format, quality, cancelled)?
+                }
+                ImageRequest::Resize { quality, size, .. } => {
+                    raster_image::resize(&source, &target, format, quality, size.into(), cancelled)?
+                }
+                ImageRequest::Compress { format, quality } => {
+                    let settings = match format {
+                        CompressionFormat::Png => ImageCompression::Png,
+                        CompressionFormat::Jpeg => ImageCompression::Jpeg { quality },
+                        CompressionFormat::WebpLossless => ImageCompression::LosslessWebP,
+                        CompressionFormat::WebpLossy => ImageCompression::LossyWebP {
+                            quality,
+                            executable: encoder.as_deref().ok_or(
+                                raster_image::ImageJobError::Invalid("cwebp is unavailable."),
+                            )?,
+                        },
+                    };
+                    match raster_image::compress(&source, &target, settings, cancelled)? {
+                        ImageCompressionResult::Saved(image) => image,
+                        ImageCompressionResult::NoSavings {
+                            input_bytes,
+                            candidate_bytes,
+                        } => {
+                            return Ok(Err(ImageSummary::NoSavings {
+                                input_bytes,
+                                candidate_bytes,
+                            }));
+                        }
+                    }
+                }
+                ImageRequest::Target {
+                    format,
+                    bytes,
+                    minimum_quality,
+                    allow_resize,
+                } => {
+                    let encoding = match format {
+                        TargetFormat::Jpeg => TargetEncoding::Jpeg,
+                        TargetFormat::Webp => TargetEncoding::WebP(encoder.as_deref().ok_or(
+                            raster_image::ImageJobError::Invalid("cwebp is unavailable."),
+                        )?),
+                    };
+                    let settings = ImageTarget {
+                        bytes,
+                        minimum_quality,
+                        allow_resize,
+                        encoding,
+                    };
+                    return Ok(
+                        match raster_image::compress_to_target(
+                            &source, &target, settings, cancelled,
+                        )? {
+                            TargetResult::Saved {
+                                image,
+                                target,
+                                quality,
+                            } => Ok((image, Some(target), Some(quality))),
+                            TargetResult::Original {
+                                input_bytes,
+                                target,
+                                smallest_candidate,
+                            } => Err(ImageSummary::TargetOriginal {
+                                input_bytes,
+                                target_bytes: target,
+                                smallest_candidate,
+                            }),
+                        },
+                    );
+                }
+            };
+            Ok::<_, raster_image::ImageJobError>(Ok((image, None, None)))
+        })();
         *jobs.image_cancel.lock().map_err(lock_error)? = None;
-        let image = match result.map_err(|error| error.to_string())? {
-            ImageCompressionResult::Saved(result) => result,
-            ImageCompressionResult::NoSavings {
-                input_bytes,
-                candidate_bytes,
-            } => {
-                return Ok(Some(ImageSummary::NoSavings {
-                    input_bytes,
-                    candidate_bytes,
-                }));
-            }
+        let (image, target_bytes, quality) = match result.map_err(|error| error.to_string())? {
+            Ok(result) => result,
+            Err(summary) => return Ok(Some(summary)),
         };
         let actual_extension = format
             .file_extensions()
@@ -289,6 +352,8 @@ pub async fn run_studio_image(
             height: image.height,
             input_bytes: image.input_bytes,
             output_bytes: image.output_bytes,
+            target_bytes,
+            quality,
         }))
     })
     .await

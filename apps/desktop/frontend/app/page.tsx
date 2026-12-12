@@ -230,7 +230,7 @@ export default function Home() {
 
   const status = activity === "selecting" ? "Choose source files."
     : activity === "processing" ? cancelling ? "Cancelling job…" : batchProgress ? batchProgress.file ? `Processing ${batchProgress.file} · ${batchProgress.completed} of ${batchProgress.total} files complete` : `Saving results · ${batchProgress.completed} of ${batchProgress.total} files complete` : running ? studio === "image" ? "Processing image…" : "Processing PDF…" : "Choose an output location."
-    : imageResult ? imageResult.kind === "saved" ? "Saved the image copy." : "Compression could not produce a smaller copy."
+    : imageResult ? imageResult.kind === "saved" ? "Saved the image copy." : imageResult.kind === "target_original" ? "Retained the original image." : "Compression could not produce a smaller copy."
     : result?.kind === "no_savings" ? result.target_bytes !== null && result.input_bytes <= result.target_bytes ? "The original already meets the target size." : "Compression could not produce a smaller copy."
     : result?.kind === "protected" ? "Saved the protected PDF."
     : result?.kind === "text" ? "Saved the text file."

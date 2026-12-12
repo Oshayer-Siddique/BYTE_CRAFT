@@ -65,6 +65,8 @@ The owner approved five improvements for the existing tools. BYCR-64 extends the
 
 The owner approved starting Image Studio after PDF Studio. The first milestone is conversion, compression, and resize through a shared preview and settings panel. Reuse the existing Tauri file dialogs, local job state, atomic output publication, and pinned Rust image codecs. Start with JPEG, PNG, WebP, BMP, and TIFF. Verify animation, icon, and AVIF routes separately before exposing them.
 
+The owner approved completing the seven remaining Image Studio tools. Use separate feature branches for target size, crop, rotate and flip, watermark, metadata cleaning, SVG, and GIF. Keep image operations in the existing bounded Rust workflow. Reuse the installed Chromium raster renderer for SVG and watermark text, and enable GIF in the pinned image codec for frame encoding and decoding.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

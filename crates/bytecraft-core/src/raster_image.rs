@@ -1,3 +1,6 @@
+mod target;
+pub use target::{ImageTarget, TargetEncoding, TargetResult, compress_to_target};
+
 use crate::{
     format::{FileFormat, detect},
     output::StagedOutput,
@@ -477,20 +480,7 @@ fn candidate<C: Fn() -> bool>(
             "Image quality must be between 1 and 100.",
         ));
     }
-    if !destination
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|extension| {
-            format
-                .file_extensions()
-                .iter()
-                .any(|name| extension.eq_ignore_ascii_case(name))
-        })
-    {
-        return Err(ImageJobError::Invalid(
-            "Choose a file extension that matches the output format.",
-        ));
-    }
+    check_extension(destination, format)?;
     let staged = StagedOutput::new(destination)?;
     let source = job.read(source, MAX_SOURCE_BYTES)?;
     let input_bytes = source.len() as u64;
@@ -520,7 +510,42 @@ fn candidate<C: Fn() -> bool>(
         output.flush()?;
     }
     drop(image);
-    let bytes = job.read(staged.path(), MAX_OUTPUT_BYTES)?;
+    let output_bytes = validate_candidate(job, staged.path(), format, dimensions)?;
+    let result = ImageResult {
+        path: destination.to_path_buf(),
+        input_bytes,
+        output_bytes,
+        width: dimensions.0,
+        height: dimensions.1,
+    };
+    Ok((staged, result))
+}
+
+fn check_extension(destination: &Path, format: RasterImageFormat) -> Result<(), ImageJobError> {
+    if !destination
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|extension| {
+            format
+                .file_extensions()
+                .iter()
+                .any(|name| extension.eq_ignore_ascii_case(name))
+        })
+    {
+        return Err(ImageJobError::Invalid(
+            "Choose a file extension that matches the output format.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_candidate<C: Fn() -> bool>(
+    job: &ImageJob<C>,
+    path: &Path,
+    format: RasterImageFormat,
+    dimensions: (u32, u32),
+) -> Result<u64, ImageJobError> {
+    let bytes = job.read(path, MAX_OUTPUT_BYTES)?;
     let (actual, check) = decode(&bytes)?;
     if actual != format || (check.width(), check.height()) != dimensions {
         return Err(ImageJobError::Invalid(
@@ -528,14 +553,7 @@ fn candidate<C: Fn() -> bool>(
         ));
     }
     job.check()?;
-    let result = ImageResult {
-        path: destination.to_path_buf(),
-        input_bytes,
-        output_bytes: bytes.len() as u64,
-        width: dimensions.0,
-        height: dimensions.1,
-    };
-    Ok((staged, result))
+    Ok(bytes.len() as u64)
 }
 
 fn encode_webp<C: Fn() -> bool>(

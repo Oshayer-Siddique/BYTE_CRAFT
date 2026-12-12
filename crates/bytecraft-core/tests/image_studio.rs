@@ -228,3 +228,53 @@ fn resizes_to_exact_fit_fill_and_percentage_dimensions() -> Result<(), Box<dyn s
     assert_eq!(fs::read(source)?, bytes);
     Ok(())
 }
+
+#[test]
+fn finds_target_size_from_verified_candidates() -> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::raster_image::{ImageTarget, TargetEncoding, TargetResult};
+    use std::num::NonZeroU64;
+    let folder = tempfile::tempdir()?;
+    let source = folder.path().join("pattern.png");
+    ImageBuffer::from_fn(320, 240, |x, y| {
+        Rgba([
+            (x.wrapping_mul(y) % 255) as u8,
+            (x % 255) as u8,
+            (y % 255) as u8,
+            255,
+        ])
+    })
+    .save(&source)?;
+    let target = folder.path().join("target.jpg");
+    let settings = ImageTarget {
+        bytes: NonZeroU64::new(15_000).unwrap(),
+        minimum_quality: 45,
+        allow_resize: true,
+        encoding: TargetEncoding::Jpeg,
+    };
+    let TargetResult::Saved {
+        image,
+        target: limit,
+        quality,
+    } = raster_image::compress_to_target(&source, &target, settings, || false)?
+    else {
+        panic!("expected a candidate")
+    };
+    assert!(image.output_bytes <= limit && quality >= 45);
+    assert_eq!(image.output_bytes, fs::metadata(&target)?.len());
+    let already_small = folder.path().join("already-small.jpg");
+    let settings = ImageTarget {
+        bytes: NonZeroU64::new(20_000).unwrap(),
+        minimum_quality: 45,
+        allow_resize: false,
+        encoding: TargetEncoding::Jpeg,
+    };
+    assert!(matches!(
+        raster_image::compress_to_target(&target, &already_small, settings, || false)?,
+        TargetResult::Original {
+            smallest_candidate: None,
+            ..
+        }
+    ));
+    assert!(!already_small.exists());
+    Ok(())
+}

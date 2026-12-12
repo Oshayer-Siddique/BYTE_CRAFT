@@ -19,8 +19,10 @@ type ResizeMode = "fit" | "fill" | "exact";
 type Size = { kind: "percent"; percent: number } | { kind: "pixels"; width: number; height: number; mode: ResizeMode };
 export type ImageRequest = { kind: "convert"; format: Format; quality: number }
   | { kind: "compress"; format: CompressionFormat; quality: number }
+  | { kind: "target"; format: "jpeg" | "webp"; bytes: number; minimum_quality: number; allow_resize: boolean }
   | { kind: "resize"; format: Format; quality: number; size: Size };
-export type ImageSummary = { kind: "saved"; path: string; format: string; width: number; height: number; input_bytes: number; output_bytes: number }
+export type ImageSummary = { kind: "saved"; path: string; format: string; width: number; height: number; input_bytes: number; output_bytes: number; target_bytes: number | null; quality: number | null }
+  | { kind: "target_original"; input_bytes: number; target_bytes: number; smallest_candidate: number | null }
   | { kind: "no_savings"; input_bytes: number; candidate_bytes: number };
 type Preview = { format: string; width: number; height: number; png: string };
 
@@ -32,7 +34,7 @@ type Props = {
 export default function ImageStudio({ files, busy, run, result, onUse, onOpen }: Props) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
-  const [tool, setTool] = useState<"convert" | "compress" | "resize">("convert");
+  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target">("convert");
   const [format, setFormat] = useState<Format>("png");
   const [compression, setCompression] = useState<CompressionFormat>("png");
   const [compressionQuality, setCompressionQuality] = useState("82");
@@ -42,6 +44,13 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
   const [width, setWidth] = useState("");
   const [height, setHeight] = useState("");
   const [percent, setPercent] = useState("50");
+  const [targetSize, setTargetSize] = useState("500");
+  const [targetUnit, setTargetUnit] = useState<"KB" | "MB">("KB");
+  const [targetFormat, setTargetFormat] = useState<"jpeg" | "webp">("jpeg");
+  const [qualityFloor, setQualityFloor] = useState("60");
+  const [allowResize, setAllowResize] = useState(false);
+  const targetMode = tool === "target";
+  const targetBytes = Math.round(Number(targetSize) * (targetUnit === "KB" ? 1000 : 1_000_000));
   const ready = files.length === 1 && files[0].kind === "image";
   useEffect(() => {
     if (!ready) return;
@@ -79,6 +88,12 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
       <div className="result-heading"><h2>Original retained</h2></div>
       <p className="crop-help">The candidate was {formatBytes(result.candidate_bytes)}. The original is {formatBytes(result.input_bytes)}.</p>
     </section>}
+    {result?.kind === "target_original" && <section className="result-panel" aria-label="Image result">
+      <div className="result-heading"><h2>Original retained</h2></div>
+      <p className="crop-help">{result.smallest_candidate === null
+        ? `The original already meets the ${formatBytes(result.target_bytes)} target.`
+        : `The smallest candidate was ${formatBytes(result.smallest_candidate)}. The original is ${formatBytes(result.input_bytes)}.`}</p>
+    </section>}
     {saved && <section className="result-panel" aria-label="Image result">
       <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span><h2>Image saved</h2></div>
       <dl className="result-measures">
@@ -86,8 +101,11 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
         <div><dt>Dimensions</dt><dd>{saved.width} × {saved.height} px</dd></div>
         <div><dt>Original size</dt><dd>{formatBytes(saved.input_bytes)}</dd></div>
         <div><dt>Output size</dt><dd>{formatBytes(saved.output_bytes)}</dd></div>
+        {saved.target_bytes != null && <div><dt>Target</dt><dd>{formatBytes(saved.target_bytes)}</dd></div>}
+        {saved.quality != null && <div><dt>Encoding quality</dt><dd>{saved.quality}</dd></div>}
         {savings > 0 && <div className="savings"><dt>Space saved</dt><dd>{formatBytes(savings)} · {(savings / saved.input_bytes * 100).toFixed(1)}%</dd></div>}
       </dl>
+      {saved.target_bytes != null && <p className="crop-help">{saved.output_bytes <= saved.target_bytes ? "Target met." : `Smallest verified result is ${formatBytes(saved.output_bytes - saved.target_bytes)} above the target.`}</p>}
       <div className="result-destination"><span>Saved file</span><p>{saved.path}</p></div>
       <div className="result-actions">
         <button className="secondary" disabled={busy} onClick={() => onOpen(false)}>Open output</button>
@@ -99,14 +117,16 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
       <div className="image-tool-list" role="group" aria-label="Image Studio tools">
         <button type="button" className="secondary" aria-pressed={tool === "convert"} disabled={busy} onClick={() => setTool("convert")}>Convert</button>
         <button type="button" className="secondary" aria-pressed={compressionMode} disabled={busy} onClick={() => setTool("compress")}>Compress</button>
+        <button type="button" className="secondary" aria-pressed={targetMode} disabled={busy} onClick={() => setTool("target")}>Target size</button>
         <button type="button" className="secondary" aria-pressed={resizing} disabled={busy} onClick={() => setTool("resize")}>Resize</button>
       </div>
-      <h2>{compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
+      <h2>{targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
       {!ready ? <p className="crop-help">Choose one JPEG, PNG, WebP, BMP, or TIFF image.</p> :
         <form className="image-workspace" onSubmit={(event) => {
           event.preventDefault();
           if (preview && !busy && sizeAllowed) {
-            run(compressionMode
+            run(targetMode ? { kind: "target", format: targetFormat, bytes: targetBytes, minimum_quality: Number(qualityFloor), allow_resize: allowResize }
+              : compressionMode
               ? { kind: "compress", format: compression, quality: Number(compressionQuality) }
               : resizing
                 ? { kind: "resize", format, quality: Number(quality), size }
@@ -122,7 +142,13 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
           </figure>
           <div className="workspace-settings image-settings">
             <fieldset className="editor-fields" disabled={busy}>
-              {compressionMode ? <>
+              {targetMode ? <>
+                <label>Target size<input type="number" min=".01" max="128000" step="any" required value={targetSize} onChange={(event) => setTargetSize(event.target.value)} /></label>
+                <label>Unit<select value={targetUnit} onChange={(event) => setTargetUnit(event.target.value as typeof targetUnit)}><option>KB</option><option>MB</option></select></label>
+                <label>Output format<select value={targetFormat} onChange={(event) => setTargetFormat(event.target.value as typeof targetFormat)}><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label>
+                <label>Minimum quality<input type="number" min="1" max="100" required value={qualityFloor} onChange={(event) => setQualityFloor(event.target.value)} /></label>
+                <label className="check-option"><input type="checkbox" checked={allowResize} onChange={(event) => setAllowResize(event.target.checked)} /><span>Allow smaller dimensions<small>Try resizing only if the quality limit prevents reaching the target.</small></span></label>
+              </> : compressionMode ? <>
                 <label>Encoding<select value={compression} onChange={(event) => setCompression(event.target.value as CompressionFormat)}>
                   {compressionFormats.map((value) => <option key={value.id} value={value.id}>{value.name}</option>)}
                 </select></label>
@@ -151,13 +177,13 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
               {format === "jpeg" && <label>JPEG quality<input type="number" min="1" max="100" value={quality} required onChange={(event) => setQuality(event.target.value)} /></label>}
               </>}
             </fieldset>
-            {compressionMode ? <p className="crop-help">ByteCraft saves a new file only when it is smaller. {compression === "jpeg" ? "Transparent areas are filled with white." : compression === "webp_lossy" ? "Lower quality can reduce fine detail. Requires cwebp." : "Image samples are preserved within the selected format’s color depth."}</p> : <p className="crop-help">{format === "jpeg"
+            {targetMode ? <p className="crop-help">ByteCraft tests several quality settings and reports the actual file size.{targetFormat === "jpeg" ? " JPEG fills transparent areas with white." : " WebP requires cwebp."}</p> : compressionMode ? <p className="crop-help">ByteCraft saves a new file only when it is smaller. {compression === "jpeg" ? "Transparent areas are filled with white." : compression === "webp_lossy" ? "Lower quality can reduce fine detail. Requires cwebp." : "Image samples are preserved within the selected format’s color depth."}</p> : <p className="crop-help">{format === "jpeg"
               ? "JPEG uses lossy compression and fills transparent areas with white."
               : format === "webp" || format === "bmp"
                 ? "The output uses 8-bit color channels."
                 : "The output preserves supported color depth and transparency."}</p>}
             <p className="crop-help">The saved copy contains one still image with the displayed orientation. Source metadata is omitted.</p>
-            <button className="primary" type="submit" disabled={busy || !preview || !sizeAllowed}>{compressionMode ? "Compress image" : resizing ? "Save resized image" : "Save image copy"}<Icon name="arrow" size={16} /></button>
+            <button className="primary" type="submit" disabled={busy || !preview || !sizeAllowed}>{targetMode ? "Find best size" : compressionMode ? "Compress image" : resizing ? "Save resized image" : "Save image copy"}<Icon name="arrow" size={16} /></button>
           </div>
         </form>}
     </section>
