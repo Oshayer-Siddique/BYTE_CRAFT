@@ -20,6 +20,7 @@ fn main() {
             pdf_jobs::archive_jobs::archive_sources,
             pdf_jobs::archive_jobs::run_archive_create,
             pdf_jobs::archive_jobs::run_archive_extract,
+            pdf_jobs::archive_jobs::run_archive_inspect,
             pdf_jobs::archive_jobs::cancel_archive_create,
             pdf_jobs::image_jobs::pick_studio_image,
             pdf_jobs::image_jobs::preview_studio_image,

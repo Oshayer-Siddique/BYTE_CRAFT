@@ -481,3 +481,79 @@ pub fn extract_archive(
         output_bytes,
     })
 }
+
+pub fn inspect_archive(
+    source: &Path,
+    password: Option<&str>,
+    integrity: bool,
+    cancelled: impl Fn() -> bool,
+) -> io::Result<ArchiveReport> {
+    let mut names = HashSet::new();
+    let mut entries = Vec::new();
+    let mut expanded = 0;
+    let (format, input_bytes) = visit_archive(
+        source,
+        integrity,
+        password,
+        |mut entry, contents| {
+            if entries.len() == MAX_ARCHIVE_ENTRIES || !names.insert(entry.path.to_lowercase()) {
+                return Err(invalid(
+                    "The archive has too many entries or duplicate paths.",
+                ));
+            }
+            let limit = MAX_SOURCE_BYTES - expanded;
+            if entry.bytes.is_some_and(|bytes| bytes > limit) {
+                return Err(invalid("The archive exceeds the 2 GiB expansion limit."));
+            }
+            if integrity && let Some(contents) = contents {
+                let bytes = copy_data(
+                    contents,
+                    &mut io::sink(),
+                    entry.bytes.unwrap_or(limit),
+                    &cancelled,
+                )?;
+                if entry.bytes.is_some_and(|declared| declared != bytes) {
+                    return Err(invalid("An archive entry ended early."));
+                }
+                entry.bytes = Some(bytes);
+            }
+            expanded += entry.bytes.unwrap_or_default();
+            entries.push(entry);
+            Ok(())
+        },
+        &cancelled,
+    )?;
+    ensure_running(&cancelled)?;
+    Ok(ArchiveReport {
+        format,
+        input_bytes,
+        entries,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_path;
+
+    #[test]
+    fn archive_paths_must_be_portable_relative_paths() {
+        for path in [
+            "",
+            ".",
+            "..",
+            "/absolute",
+            "C:/absolute",
+            "one/../two",
+            "one//two",
+            "COM1.txt",
+            "one/trailing.",
+        ] {
+            assert!(checked_path(path, false).is_err(), "{path}");
+        }
+        assert_eq!(
+            checked_path("./folder/বাংলা.txt", false).unwrap(),
+            "folder/বাংলা.txt"
+        );
+        assert_eq!(checked_path("empty/", true).unwrap(), "empty");
+    }
+}

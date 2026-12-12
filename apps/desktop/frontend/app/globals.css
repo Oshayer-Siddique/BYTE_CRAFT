@@ -487,3 +487,8 @@ html[data-theme=dark] .image-shell { --photo-accent: #e8b591; --photo-tint: #392
 }
 .archive-actions[role=group] { margin-bottom: 16px; }
 .archive-actions button[aria-pressed=true] { background: var(--active-bg); color: var(--active-ink); border-color: var(--blue); }
+.archive-table { overflow: auto; max-height: 27rem; }
+.archive-table table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.archive-table th, .archive-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; }
+.archive-table th { position: sticky; top: 0; background: var(--surface); white-space: nowrap; }
+.archive-table td:first-child { overflow-wrap: anywhere; min-width: 10rem; }

@@ -1,7 +1,7 @@
 use super::{Interaction, PdfJobs, SavedOutput, lock_error};
 use bytecraft_core::archive::{
     ArchiveFormat, MAX_ARCHIVE_ENTRIES, convert_archive, create_archive, create_protected_archive,
-    extract_archive,
+    extract_archive, inspect_archive,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -291,4 +291,67 @@ pub fn cancel_archive_create(jobs: State<'_, ArchiveJobs>) -> Result<bool, Strin
         cancel.store(true, Ordering::Release);
     }
     Ok(cancel.is_some())
+}
+
+#[derive(Serialize)]
+pub struct InspectResult {
+    format: &'static str,
+    input_bytes: u64,
+    checked: bool,
+    entries: Vec<InspectEntry>,
+}
+
+#[derive(Serialize)]
+struct InspectEntry {
+    path: String,
+    directory: bool,
+    bytes: Option<u64>,
+    compressed_bytes: Option<u64>,
+    modified: Option<String>,
+    method: String,
+    encrypted: bool,
+}
+
+#[tauri::command]
+pub async fn run_archive_inspect(
+    app: AppHandle,
+    password: Option<String>,
+    integrity: bool,
+) -> Result<InspectResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&workspace.interaction)?;
+        let jobs = app.state::<ArchiveJobs>();
+        let paths = jobs.paths.lock().map_err(lock_error)?.clone();
+        let [source] = paths.as_slice() else {
+            return Err("Choose one archive file.".into());
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        *jobs.cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
+        let report = inspect_archive(source, password.as_deref(), integrity, || {
+            cancel.load(Ordering::Acquire)
+        });
+        *jobs.cancel.lock().map_err(lock_error)? = None;
+        let report = report.map_err(|error| error.to_string())?;
+        Ok(InspectResult {
+            format: report.format,
+            input_bytes: report.input_bytes,
+            checked: integrity,
+            entries: report
+                .entries
+                .into_iter()
+                .map(|entry| InspectEntry {
+                    path: entry.path,
+                    directory: entry.directory,
+                    bytes: entry.bytes,
+                    compressed_bytes: entry.compressed_bytes,
+                    modified: entry.modified,
+                    method: entry.method,
+                    encrypted: entry.encrypted,
+                })
+                .collect(),
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }

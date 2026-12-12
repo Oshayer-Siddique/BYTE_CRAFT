@@ -77,3 +77,25 @@ fn encrypts_zip_and_7z_with_aes_and_rejects_a_wrong_password() {
         );
     }
 }
+
+#[test]
+fn lists_encrypted_metadata_and_tests_integrity_without_extraction() {
+    use bytecraft_core::archive::{create_protected_archive, inspect_archive};
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("note.txt");
+    fs::write(&source, b"archive metadata").unwrap();
+    let archive = root.path().join("notes.zip");
+    create_protected_archive(
+        &[source],
+        &archive,
+        ArchiveFormat::Zip,
+        "another password",
+        || false,
+    )
+    .unwrap();
+    let report = inspect_archive(&archive, None, false, || false).unwrap();
+    assert_eq!(report.entries[0].path, "note.txt");
+    assert!(report.entries[0].encrypted);
+    assert!(inspect_archive(&archive, Some("wrong password"), true, || false).is_err());
+    assert!(inspect_archive(&archive, Some("another password"), true, || false).is_ok());
+}
