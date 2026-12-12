@@ -38,6 +38,12 @@ Open **Image Studio** and choose or drop one JPEG, PNG, WebP, BMP, or TIFF image
 
 Lossy WebP uses the same local cwebp encoder as PDF Studio. Set `BYTECRAFT_CWEBP` if it is installed in a custom location. Compression saves a copy only when the verified output is smaller and reports the original size, output size, and savings. Use **Use saved image** to continue working with the result.
 
+- **Target size** searches JPEG or WebP quality settings from a minimum chosen by the user. Optional resizing is applied when full-size candidates miss the target. The result shows the actual bytes and any shortfall.
+- **Crop**, **Rotate & flip**, and **Watermark** offer local previews. Crop accepts pixel coordinates and common proportions. Watermarks accept one line of text or a local logo, with adjustable placement, width, and opacity.
+- **Metadata** inspects supported EXIF, GPS, IPTC, XMP, and ICC blocks. The cleaned image is saved as a PNG with the displayed orientation applied.
+- **SVG Converter** opens UTF-8 SVGs as isolated static images and exports PNG, JPEG, or WebP. External assets are blocked. Text watermarking and SVG rendering use local Chromium, Chrome, or Edge.
+- **GIF Tools** creates an animation from 2–120 equally sized still images in the listed order, with frame timing and looping controls. It also exports all frames of a GIF into a new folder of numbered PNGs.
+
 ## Try PDF merging with a local QPDF installation
 
 Pass the path to a trusted QPDF executable, a new output path, and the input PDFs in the desired order.

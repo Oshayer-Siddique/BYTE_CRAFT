@@ -102,9 +102,12 @@ impl<'a> Exif<'a> {
         let entries = self.bytes.get(self.directory..)?;
         let count = usize::from(self.u16(entries.get(..2)?)?).min(512);
         entries[2..]
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .take(count)
             .find(|entry| self.u16(&entry[..2]) == Some(tag))
+            .map(|entry| entry.as_slice())
     }
 
     fn directory(&self, tag: u16) -> Option<Self> {

@@ -1,6 +1,6 @@
 use super::{
     Interaction, PdfJobs, SavedOutput, SourceFile, SourceKind, find_document_browser, lock_error,
-    replace_selection, webp_program,
+    ordered_selection, replace_selection, webp_program,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytecraft_core::raster_image::{
@@ -22,6 +22,7 @@ use tauri_plugin_dialog::DialogExt;
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Format {
+    Gif,
     Jpeg,
     Png,
     Webp,
@@ -37,6 +38,7 @@ impl From<Format> for RasterImageFormat {
             Format::Webp => Self::WebP,
             Format::Bmp => Self::Bmp,
             Format::Tiff => Self::Tiff,
+            Format::Gif => Self::Gif,
         }
     }
 }
@@ -109,6 +111,12 @@ pub enum WatermarkRequest {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ImageRequest {
+    GifCreate {
+        order: Vec<usize>,
+        delay_ms: u16,
+        plays: u16,
+    },
+    GifExtract,
     Svg {
         format: Format,
         quality: u8,
@@ -168,6 +176,11 @@ pub struct PreviewResult {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ImageSummary {
+    Frames {
+        path: String,
+        frames: usize,
+        output_bytes: u64,
+    },
     Saved {
         path: String,
         format: &'static str,
@@ -192,7 +205,9 @@ pub enum ImageSummary {
 fn selected_image(jobs: &PdfJobs) -> Result<PathBuf, String> {
     let selection = jobs.selection.lock().map_err(lock_error)?;
     match selection.paths.as_slice() {
-        [source] if selection.kind == Some(SourceKind::Image) => Ok(source.clone()),
+        [source] if matches!(selection.kind, Some(SourceKind::Image | SourceKind::Gif)) => {
+            Ok(source.clone())
+        }
         _ => Err("Choose one image to open in Image Studio.".into()),
     }
 }
@@ -225,7 +240,9 @@ pub async fn pick_studio_image(app: AppHandle) -> Result<Option<Vec<SourceFile>>
 fn selected_art(jobs: &PdfJobs) -> Result<(PathBuf, SourceKind), String> {
     let selection = jobs.selection.lock().map_err(lock_error)?;
     match (selection.paths.as_slice(), selection.kind) {
-        ([path], Some(kind @ (SourceKind::Svg | SourceKind::Image))) => Ok((path.clone(), kind)),
+        ([path], Some(kind @ (SourceKind::Svg | SourceKind::Image | SourceKind::Gif))) => {
+            Ok((path.clone(), kind))
+        }
         _ => Err("Choose one image.".into()),
     }
 }
@@ -300,6 +317,12 @@ pub async fn run_studio_image(
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&jobs.interaction)?;
+        if matches!(
+            request,
+            ImageRequest::GifCreate { .. } | ImageRequest::GifExtract
+        ) {
+            return run_gif_job(&app, &jobs, request);
+        }
         let (source, source_kind) = selected_art(&jobs)?;
         if matches!(request, ImageRequest::Svg { .. }) != (source_kind == SourceKind::Svg) {
             return Err("Select the converter that matches the selected image.".into());
@@ -321,6 +344,10 @@ pub async fn run_studio_image(
             None
         };
         let (format, suffix) = match &request {
+            ImageRequest::GifCreate { .. } | ImageRequest::GifExtract => {
+                unreachable!("GIF jobs are handled before still images")
+            }
+
             ImageRequest::Svg { format, .. } => ((*format).into(), "exported"),
             ImageRequest::CleanMetadata => (RasterImageFormat::Png, "cleaned"),
             ImageRequest::Watermark { format, .. } => ((*format).into(), "watermarked"),
@@ -377,6 +404,10 @@ pub async fn run_studio_image(
         };
         let result = (|| {
             let image = match request {
+                ImageRequest::GifCreate { .. } | ImageRequest::GifExtract => {
+                    unreachable!("GIF jobs are handled before still images")
+                }
+
                 ImageRequest::Svg { quality, size, .. } => {
                     let browser = browser
                         .as_ref()
@@ -601,6 +632,101 @@ pub async fn run_studio_image(
     .map_err(|error| error.to_string())?
 }
 
+fn run_gif_job(
+    app: &AppHandle,
+    jobs: &PdfJobs,
+    request: ImageRequest,
+) -> Result<Option<ImageSummary>, String> {
+    let (paths, kind) = {
+        let selection = jobs.selection.lock().map_err(lock_error)?;
+        (selection.paths.clone(), selection.kind)
+    };
+    *jobs.last_output.lock().map_err(lock_error)? = None;
+    *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancelled = || cancel.load(Ordering::Acquire);
+    match request {
+        ImageRequest::GifCreate {
+            order,
+            delay_ms,
+            plays,
+        } => {
+            if kind != Some(SourceKind::Image) || !(2..=120).contains(&paths.len()) {
+                return Err("Choose 2 to 120 still images.".into());
+            }
+            let inputs = ordered_selection(&paths, &order)?;
+            let Some(target) = app
+                .dialog()
+                .file()
+                .set_file_name("animation.gif")
+                .add_filter("GIF", &["gif"])
+                .blocking_save_file()
+            else {
+                return Ok(None);
+            };
+            let target = target.into_path().map_err(|error| error.to_string())?;
+            let repeat = match plays {
+                0 => raster_image::GifLoop::Forever,
+                1 => raster_image::GifLoop::Once,
+                total => raster_image::GifLoop::Additional(total - 1),
+            };
+            *jobs.image_cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
+            let image = raster_image::create_gif(&inputs, &target, delay_ms, repeat, cancelled);
+            *jobs.image_cancel.lock().map_err(lock_error)? = None;
+            let image = image.map_err(|error| error.to_string())?;
+            *jobs.last_output.lock().map_err(lock_error)? = Some(SavedOutput {
+                path: image.path.clone(),
+                extension: Some("gif"),
+            });
+            Ok(Some(ImageSummary::Saved {
+                path: image.path.to_string_lossy().into_owned(),
+                format: "gif",
+                width: image.width,
+                height: image.height,
+                input_bytes: image.input_bytes,
+                output_bytes: image.output_bytes,
+                target_bytes: None,
+                quality: None,
+            }))
+        }
+        ImageRequest::GifExtract => {
+            let [source] = paths.as_slice() else {
+                return Err("Choose one GIF animation.".into());
+            };
+            if kind != Some(SourceKind::Gif) {
+                return Err("Choose one GIF animation.".into());
+            }
+            let Some(folder) = app
+                .dialog()
+                .file()
+                .set_title("Choose where to save GIF frames")
+                .set_directory(source.parent().unwrap_or(source))
+                .blocking_pick_folder()
+            else {
+                return Ok(None);
+            };
+            let folder = folder.into_path().map_err(|error| error.to_string())?;
+            let mut output_name = source.file_stem().unwrap_or_default().to_os_string();
+            output_name.push("-frames");
+            let target = folder.join(output_name);
+            *jobs.image_cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
+            let output = raster_image::extract_gif_frames(source, &target, cancelled);
+            *jobs.image_cancel.lock().map_err(lock_error)? = None;
+            let output = output.map_err(|error| error.to_string())?;
+            *jobs.last_output.lock().map_err(lock_error)? = Some(SavedOutput {
+                path: output.directory.clone(),
+                extension: None,
+            });
+            Ok(Some(ImageSummary::Frames {
+                path: output.directory.to_string_lossy().into_owned(),
+                frames: output.frames,
+                output_bytes: output.bytes,
+            }))
+        }
+        _ => Err("Choose a GIF operation.".into()),
+    }
+}
+
 #[tauri::command]
 pub fn cancel_studio_image(jobs: State<'_, PdfJobs>) -> Result<bool, String> {
     let state = jobs.image_cancel.lock().map_err(lock_error)?;
@@ -631,7 +757,12 @@ pub async fn select_saved_image(app: AppHandle) -> Result<Vec<SourceFile>, Strin
                     .is_some_and(|extension| IMAGE_EXTENSIONS.contains(&extension))
             })
             .ok_or("There is no saved image to use.")?;
-        replace_selection(&jobs, vec![output.path], Some(SourceKind::Image))
+        let kind = if output.extension == Some("gif") {
+            SourceKind::Gif
+        } else {
+            SourceKind::Image
+        };
+        replace_selection(&jobs, vec![output.path], Some(kind))
     })
     .await
     .map_err(|error| error.to_string())?

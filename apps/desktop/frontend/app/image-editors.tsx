@@ -307,3 +307,45 @@ export function SvgEditor({ preview, busy, run }: EditorProps) {
     </div>
   </form>;
 }
+
+export function GifEditor({ preview, count, isGif, order, busy, run }: {
+  preview: Preview | null; count: number; isGif: boolean; order: number[]; busy: boolean;
+  run: (request: ImageRequest) => void;
+}) {
+  const [delay, setDelay] = useState("120");
+  const [loop, setLoop] = useState<"forever" | "once" | "custom">("forever");
+  const [plays, setPlays] = useState("3");
+  const duration = Number(delay);
+  const totalPlays = loop === "forever" ? 0 : loop === "once" ? 1 : Number(plays);
+  const valid = count >= 2 && count <= 120 && duration >= 20 && duration <= 10000 && duration % 10 === 0
+    && (loop !== "custom" || (Number.isInteger(totalPlays) && totalPlays >= 2 && totalPlays <= 65535));
+  return <form className="image-workspace" onSubmit={(event) => {
+    event.preventDefault();
+    if (busy) return;
+    if (isGif && preview) run({ kind: "gif_extract" });
+    else if (valid) run({ kind: "gif_create", order, delay_ms: duration, plays: totalPlays });
+  }}>
+    <figure className="image-preview">
+      {preview ? <>
+        {/* eslint-disable-next-line @next/next/no-img-element -- bounded local image preview */}
+        <img src={`data:image/png;base64,${preview.png}`} alt={isGif ? "First GIF frame" : "Selected frame preview"} />
+        <figcaption>{isGif ? "First frame" : "Selected frame"} · {preview.width} × {preview.height} px</figcaption>
+      </> : <p className="crop-help">{count ? `${count} images selected` : "Select a GIF or several still images."}</p>}
+    </figure>
+    <div className="workspace-settings image-settings">
+      {isGif ? <>
+        <p className="crop-help">Save every frame as a PNG in its own numbered file. ByteCraft creates the output folder after all frames are ready.</p>
+        <button className="primary" disabled={busy || !preview}>Extract GIF frames</button>
+      </> : <>
+        <fieldset className="editor-fields" disabled={busy}>
+          <label>Frame duration (ms)<input type="number" min="20" max="10000" step="10" required value={delay} onChange={(event) => setDelay(event.target.value)} /></label>
+          <label>Playback<select value={loop} onChange={(event) => setLoop(event.target.value as typeof loop)}><option value="forever">Loop forever</option><option value="once">Play once</option><option value="custom">Set number of plays</option></select></label>
+          {loop === "custom" && <label>Number of plays<input type="number" min="2" max="65535" required value={plays} onChange={(event) => setPlays(event.target.value)} /></label>}
+        </fieldset>
+        <p className="crop-help">Choose 2–120 equally sized images. Use the arrows in the source list to set the frame order.</p>
+        {valid && <p className="image-output-size">One play <strong>{(count * duration / 1000).toLocaleString()} seconds</strong></p>}
+        <button className="primary" disabled={busy || !valid}>Create animated GIF</button>
+      </>}
+    </div>
+  </form>;
+}

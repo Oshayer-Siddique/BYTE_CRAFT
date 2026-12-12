@@ -1,3 +1,5 @@
+mod gif;
+pub use gif::{GifFramesResult, GifLoop, create_gif, extract_gif_frames};
 mod svg;
 pub use svg::{SvgConversion, SvgPreview, convert_svg, is_svg, preview_svg};
 mod metadata;
@@ -32,7 +34,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"];
+pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "gif"];
 const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_SIDE: u32 = 16_384;
@@ -40,6 +42,7 @@ const MAX_PIXELS: u64 = 16_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RasterImageFormat {
+    Gif,
     Jpeg,
     Png,
     WebP,
@@ -55,6 +58,7 @@ impl RasterImageFormat {
             Self::WebP => "webp",
             Self::Bmp => "bmp",
             Self::Tiff => "tiff",
+            Self::Gif => "gif",
         }
     }
 
@@ -65,6 +69,7 @@ impl RasterImageFormat {
             Self::WebP => &["webp"],
             Self::Bmp => &["bmp"],
             Self::Tiff => &["tif", "tiff"],
+            Self::Gif => &["gif"],
         }
     }
 
@@ -75,6 +80,7 @@ impl RasterImageFormat {
             Self::WebP => ImageFormat::WebP,
             Self::Bmp => ImageFormat::Bmp,
             Self::Tiff => ImageFormat::Tiff,
+            Self::Gif => ImageFormat::Gif,
         }
     }
 
@@ -85,8 +91,9 @@ impl RasterImageFormat {
             Some(FileFormat::WebP) => Ok(Self::WebP),
             Some(FileFormat::Bmp) => Ok(Self::Bmp),
             Some(FileFormat::Tiff) => Ok(Self::Tiff),
+            Some(FileFormat::Gif) => Ok(Self::Gif),
             _ => Err(ImageJobError::Invalid(
-                "Choose a JPEG, PNG, WebP, BMP, or TIFF image.",
+                "Choose a JPEG, PNG, WebP, BMP, TIFF, or GIF image.",
             )),
         }
     }
@@ -669,6 +676,7 @@ fn encode(
             .write_with_encoder(WebPEncoder::new_lossless(output))?,
         RasterImageFormat::Bmp => image.to_rgba8().write_to(output, ImageFormat::Bmp)?,
         RasterImageFormat::Tiff => image.write_to(output, ImageFormat::Tiff)?,
+        RasterImageFormat::Gif => image.to_rgba8().write_to(output, ImageFormat::Gif)?,
     }
     Ok(())
 }

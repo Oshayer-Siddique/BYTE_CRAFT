@@ -3,21 +3,21 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { formatBytes, type SourceFile } from "./pdf-result";
-import { CropEditor, RotateEditor, WatermarkEditor, ImageMetadataEditor, SvgEditor } from "./image-editors";
+import { CropEditor, RotateEditor, WatermarkEditor, ImageMetadataEditor, SvgEditor, GifEditor } from "./image-editors";
 import { Icon } from "./studio-icon";
 
 import { formats, compressionFormats, type CompressionFormat, type Format, type ImageRequest, type ImageSummary, type Preview, type ResizeMode, type Size } from "./image-types";
 export type { ImageRequest, ImageSummary } from "./image-types";
 
 type Props = {
-  files: SourceFile[]; busy: boolean; run: (request: ImageRequest) => void;
+  files: SourceFile[]; order: number[]; busy: boolean; run: (request: ImageRequest) => void;
   result: ImageSummary | null; onUse: () => void; onOpen: (folder: boolean) => void;
 };
 
-export default function ImageStudio({ files, busy, run, result, onUse, onOpen }: Props) {
+export default function ImageStudio({ files, order, busy, run, result, onUse, onOpen }: Props) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
-  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target" | "crop" | "rotate" | "watermark" | "metadata" | "svg">(files[0]?.kind === "svg" ? "svg" : "convert");
+  const [tool, setTool] = useState<"convert" | "compress" | "resize" | "target" | "crop" | "rotate" | "watermark" | "metadata" | "svg" | "gif">(files[0]?.kind === "svg" ? "svg" : files[0]?.kind === "gif" || files.length > 1 ? "gif" : "convert");
   const [format, setFormat] = useState<Format>("png");
   const [compression, setCompression] = useState<CompressionFormat>("png");
   const [compressionQuality, setCompressionQuality] = useState("82");
@@ -35,7 +35,8 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
   const targetMode = tool === "target";
   const targetBytes = Math.round(Number(targetSize) * (targetUnit === "KB" ? 1000 : 1_000_000));
   const isSvg = files[0]?.kind === "svg";
-  const ready = files.length === 1 && (files[0].kind === "image" || isSvg);
+  const isGif = files[0]?.kind === "gif";
+  const ready = files.length === 1 && (files[0].kind === "image" || isSvg || isGif);
   useEffect(() => {
     if (!ready) return;
     let live = true;
@@ -71,6 +72,11 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
     {result?.kind === "no_savings" && <section className="result-panel" aria-label="Image result">
       <div className="result-heading"><h2>Original retained</h2></div>
       <p className="crop-help">The candidate was {formatBytes(result.candidate_bytes)}. The original is {formatBytes(result.input_bytes)}.</p>
+    </section>}
+    {result?.kind === "frames" && <section className="result-panel" aria-label="GIF frames result">
+      <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span><h2>{result.frames} PNG frames saved</h2></div>
+      <div className="result-destination"><span>Output folder · {formatBytes(result.output_bytes)}</span><p>{result.path}</p></div>
+      <button className="secondary" disabled={busy} onClick={() => onOpen(false)}>Open output folder</button>
     </section>}
     {result?.kind === "target_original" && <section className="result-panel" aria-label="Image result">
       <div className="result-heading"><h2>Original retained</h2></div>
@@ -108,9 +114,11 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
         <button type="button" className="secondary" aria-pressed={tool === "watermark"} disabled={busy || isSvg} onClick={() => setTool("watermark")}>Watermark</button>
         <button type="button" className="secondary" aria-pressed={tool === "metadata"} disabled={busy || isSvg} onClick={() => setTool("metadata")}>Metadata</button>
         <button type="button" className="secondary" aria-pressed={tool === "svg"} disabled={busy} onClick={() => setTool("svg")}>SVG Converter</button>
+        <button type="button" className="secondary" aria-pressed={tool === "gif"} disabled={busy || isSvg} onClick={() => setTool("gif")}>GIF Tools</button>
       </div>
-      <h2>{tool === "svg" ? "SVG Converter" : tool === "metadata" ? "Image Metadata Cleaner" : tool === "watermark" ? "Image Watermark" : tool === "rotate" ? "Rotate & Flip Image" : tool === "crop" ? "Crop Image" : targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
-      {tool === "svg" && !isSvg ? <p className="crop-help">Choose an SVG file to render it as PNG, JPEG, or WebP.</p>
+      <h2>{tool === "gif" ? "GIF Tools" : tool === "svg" ? "SVG Converter" : tool === "metadata" ? "Image Metadata Cleaner" : tool === "watermark" ? "Image Watermark" : tool === "rotate" ? "Rotate & Flip Image" : tool === "crop" ? "Crop Image" : targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
+      {tool === "gif" ? <GifEditor preview={preview} count={files.length} isGif={isGif} order={order} busy={busy} run={run} />
+        : tool === "svg" && !isSvg ? <p className="crop-help">Choose an SVG file to render it as PNG, JPEG, or WebP.</p>
         : tool === "svg" ? preview ? <SvgEditor preview={preview} busy={busy} run={run} />
           : error ? <p className="error-box" role="alert">{error}</p> : <p role="status">Rendering SVG preview…</p>
         : !ready ? <p className="crop-help">Choose one JPEG, PNG, WebP, BMP, or TIFF image.</p> : tool === "crop" && preview ? <CropEditor preview={preview} busy={busy} run={run} />
@@ -174,6 +182,7 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
             </fieldset>
             {targetMode ? <p className="crop-help">ByteCraft tests several quality settings and reports the actual file size.{targetFormat === "jpeg" ? " JPEG fills transparent areas with white." : " WebP requires cwebp."}</p> : compressionMode ? <p className="crop-help">ByteCraft saves a new file only when it is smaller. {compression === "jpeg" ? "Transparent areas are filled with white." : compression === "webp_lossy" ? "Lower quality can reduce fine detail. Requires cwebp." : "Image samples are preserved within the selected format’s color depth."}</p> : <p className="crop-help">{format === "jpeg"
               ? "JPEG uses lossy compression and fills transparent areas with white."
+              : format === "gif" ? "GIF uses a limited palette and on-or-off transparency."
               : format === "webp" || format === "bmp"
                 ? "The output uses 8-bit color channels."
                 : "The output preserves supported color depth and transparency."}</p>}

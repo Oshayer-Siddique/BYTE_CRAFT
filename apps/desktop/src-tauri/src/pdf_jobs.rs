@@ -39,6 +39,7 @@ use tauri_plugin_dialog::DialogExt;
 #[serde(rename_all = "snake_case")]
 enum SourceKind {
     Svg,
+    Gif,
     Pdf,
     Image,
     Document,
@@ -1008,7 +1009,7 @@ async fn pick_sources(app: AppHandle, kind: SourceKind) -> Result<Option<Vec<Sou
                 "Images",
                 &["png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif"],
             ),
-            SourceKind::Office | SourceKind::Document | SourceKind::Svg => {
+            SourceKind::Office | SourceKind::Document | SourceKind::Svg | SourceKind::Gif => {
                 unreachable!("documents use the single-file picker")
             }
         };
@@ -1051,6 +1052,7 @@ fn replace_selection(
             let detection = detect(file, Some(path)).map_err(|error| format!("{name}: {error}"))?;
             match detection.format {
                 Some(FileFormat::Pdf) => SourceKind::Pdf,
+                Some(FileFormat::Gif) => SourceKind::Gif,
                 Some(format) if PDF_IMAGE_FORMATS.contains(&format) => SourceKind::Image,
                 _ => {
                     return Err(format!(
@@ -1081,7 +1083,7 @@ fn replace_selection(
     }
     if matches!(
         kind,
-        Some(SourceKind::Document | SourceKind::Office | SourceKind::Svg)
+        Some(SourceKind::Document | SourceKind::Office | SourceKind::Svg | SourceKind::Gif)
     ) && paths.len() != 1
     {
         return Err("Choose one document at a time.".into());

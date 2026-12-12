@@ -130,7 +130,7 @@ export default function Home() {
         setSelectionVersion((version) => version + 1);
         setResult(null);
         setImageResult(null);
-        if (selection[0]?.kind === "svg") {
+        if (selection[0]?.kind === "svg" || selection[0]?.kind === "gif") {
           setStudio("image");
           navigate(null, null);
         } else if (studio === "image" && selection.length && selection[0].kind !== "image") {
@@ -217,7 +217,7 @@ export default function Home() {
     setStudio(next);
     setImageResult(null);
     navigate(null, null);
-    if (next === "image" && files.length && sourceKind !== "image" && sourceKind !== "svg") void selectFiles("clear_pdf_selection");
+    if (next === "image" && files.length && sourceKind !== "image" && sourceKind !== "svg" && sourceKind !== "gif") void selectFiles("clear_pdf_selection");
   }
 
   async function cancel() {
@@ -233,7 +233,7 @@ export default function Home() {
 
   const status = activity === "selecting" ? "Choose source files."
     : activity === "processing" ? cancelling ? "Cancelling job…" : batchProgress ? batchProgress.file ? `Processing ${batchProgress.file} · ${batchProgress.completed} of ${batchProgress.total} files complete` : `Saving results · ${batchProgress.completed} of ${batchProgress.total} files complete` : running ? studio === "image" ? "Processing image…" : "Processing PDF…" : "Choose an output location."
-    : imageResult ? imageResult.kind === "saved" ? "Saved the image copy." : imageResult.kind === "target_original" ? "Retained the original image." : "Compression could not produce a smaller copy."
+    : imageResult ? imageResult.kind === "saved" ? "Saved the image copy." : imageResult.kind === "frames" ? `Saved ${imageResult.frames} frames.` : imageResult.kind === "target_original" ? "Retained the original image." : "Compression could not produce a smaller copy."
     : result?.kind === "no_savings" ? result.target_bytes !== null && result.input_bytes <= result.target_bytes ? "The original already meets the target size." : "Compression could not produce a smaller copy."
     : result?.kind === "protected" ? "Saved the protected PDF."
     : result?.kind === "text" ? "Saved the text file."
@@ -250,7 +250,7 @@ export default function Home() {
         : { command: "pick_pdfs", label: "Choose PDFs", drop: "Drop your PDFs here" } as const;
   const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles(picker.command)}><Icon name="folder" size={17} />{files.length ? (sourceKind === "document" || sourceKind === "office") ? "Change document" : "Change files" : picker.label}</button>;
   const intake = !files.length ? <section className="intake" aria-label="Open files">
-    <div className="intake-copy"><h2>{picker.drop}</h2><p>{studio === "image" ? "JPEG, PNG, WebP, BMP, TIFF, and SVG" : tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
+    <div className="intake-copy"><h2>{picker.drop}</h2><p>{studio === "image" ? "JPEG, PNG, WebP, BMP, TIFF, SVG, and GIF" : tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
       {select}{!desktop && <small>File access requires the desktop app.</small>}
     </div>{studio === "pdf" && <PaperStack />}
   </section> : <section className="source-panel" aria-label={sourceKind === "image" ? "Selected images" : (sourceKind === "document" || sourceKind === "office") ? "Selected document" : "Selected PDFs"}>
@@ -291,7 +291,7 @@ export default function Home() {
         {result && <ResultPanel result={result} selectedBytes={files.reduce((total, file) => total + file.bytes, 0)} busy={busy} onUse={() => selectFiles("select_saved_pdf")} onOpen={openOutput} />}
         {running && <button className="secondary" disabled={cancelling} onClick={cancel}>Cancel job</button>}
         {error && <p className="error-box" role="alert">{error}</p>}
-        {studio === "image" ? <ImageStudio key={selectionVersion} files={files} busy={busy} run={processImage}
+        {studio === "image" ? <ImageStudio key={selectionVersion} files={files} order={order} busy={busy} run={processImage}
           result={imageResult} onUse={() => selectFiles("select_saved_image")} onOpen={openOutput} />
           : tool ? files.length > 0 && (acceptsFiles(tool.id, files.length, sourceKind)
           ? tool.id === "compare" ? <ComparePdf key={`${selectionVersion}-${order.join("-")}`} revision={selectionVersion} order={order} names={files.map((file) => file.name)} />

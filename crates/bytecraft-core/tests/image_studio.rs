@@ -481,3 +481,43 @@ fn renders_svg_without_running_scripts_or_fetching_resources()
     );
     Ok(())
 }
+
+#[test]
+fn creates_timed_gif_and_extracts_frames_atomically() -> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::raster_image::GifLoop;
+    use image::{AnimationDecoder, codecs::gif::GifDecoder};
+    let dir = tempfile::tempdir()?;
+    let paths = [dir.path().join("red.png"), dir.path().join("green.png")];
+    ImageBuffer::from_pixel(20, 15, Rgba([255u8, 0, 0, 255])).save(&paths[0])?;
+    ImageBuffer::from_pixel(20, 15, Rgba([0u8, 255, 0, 255])).save(&paths[1])?;
+    let output = dir.path().join("timed.gif");
+    raster_image::create_gif(&paths, &output, 170, GifLoop::Forever, || false)?;
+    let mut frames = GifDecoder::new(Cursor::new(fs::read(&output)?))?.into_frames();
+    let first = frames.next().unwrap()?;
+    let delay = first.delay().numer_denom_ms();
+    assert_eq!(delay.0, delay.1 * 170);
+    let folder = dir.path().join("frames");
+    let result = raster_image::extract_gif_frames(&output, &folder, || false)?;
+    assert_eq!((result.frames, result.width, result.height), (2, 20, 15));
+    assert_eq!(
+        image::open(folder.join("frame-001.png"))?
+            .into_rgba8()
+            .get_pixel(4, 4)
+            .0,
+        [255, 0, 0, 255]
+    );
+    assert_eq!(
+        image::open(folder.join("frame-002.png"))?
+            .into_rgba8()
+            .get_pixel(4, 4)
+            .0,
+        [0, 255, 0, 255]
+    );
+    let cancelled = dir.path().join("cancelled");
+    assert!(matches!(
+        raster_image::extract_gif_frames(&output, &cancelled, || true),
+        Err(ImageJobError::Cancelled)
+    ));
+    assert!(!cancelled.exists());
+    Ok(())
+}
