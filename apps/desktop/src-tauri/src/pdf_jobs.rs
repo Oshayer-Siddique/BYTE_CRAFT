@@ -17,6 +17,7 @@ use bytecraft_core::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
+    hash::{DefaultHasher, Hash, Hasher},
     io::Read,
     num::{NonZeroU16, NonZeroU32, NonZeroU64, NonZeroUsize},
     ops::RangeInclusive,
@@ -622,6 +623,7 @@ pub struct SourceFile {
     kind: SourceKind,
     name: String,
     bytes: u64,
+    reader_key: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -960,6 +962,17 @@ fn replace_selection(
             kind: found,
             name: name.into_owned(),
             bytes: metadata.len(),
+            reader_key: if found == SourceKind::Pdf {
+                let mut key = DefaultHasher::new();
+                path.canonicalize()
+                    .unwrap_or_else(|_| path.clone())
+                    .hash(&mut key);
+                metadata.len().hash(&mut key);
+                metadata.modified().ok().hash(&mut key);
+                Some(format!("{:016x}", key.finish()))
+            } else {
+                None
+            },
         });
     }
     if matches!(kind, Some(SourceKind::Document | SourceKind::Office)) && paths.len() != 1 {

@@ -1,7 +1,7 @@
 "use client";
 
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist/types/src/display/api";
 
 const MAX_PREVIEW_PAGES = 1000;
@@ -58,7 +58,7 @@ export function usePdfPreview(enabled: boolean, revision: number, comparisonInde
   return loaded?.request === request ? loaded : loading;
 }
 
-export function PageCanvas({ pdf, page, width = 136, height = 172 }: { pdf: PDFDocumentProxy; page: number; width?: number; height?: number }) {
+export function PageCanvas({ pdf, page, width = 136, height = 172, overlay }: { pdf: PDFDocumentProxy; page: number; width?: number; height?: number; overlay?: ReactNode }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
   useEffect(() => {
@@ -85,6 +85,7 @@ export function PageCanvas({ pdf, page, width = 136, height = 172 }: { pdf: PDFD
     }).catch(() => { if (live) setStatus("failed"); });
     return () => { live = false; task?.cancel(); };
   }, [pdf, page, width, height]);
-  return <><canvas ref={canvasRef} aria-label={`Preview of page ${page}`} hidden={status !== "ready"} />
+  const view = <canvas ref={canvasRef} aria-label={`Preview of page ${page}`} hidden={status !== "ready"} />;
+  return <>{overlay ? <div className="reader-render" hidden={status !== "ready"}>{view}{overlay}</div> : view}
     {status !== "ready" && <span className="thumb-placeholder">{status === "failed" ? "Preview unavailable" : "Loading page…"}</span>}</>;
 }

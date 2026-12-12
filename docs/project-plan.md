@@ -57,6 +57,10 @@ After the 32 v0.1 PDF tools, the owner approved continuous scrolling and six add
 - Batch processing reuses the existing compression, watermarking, and export operations across a file selection.
 - Watermark removal works on identifiable, separable watermarks and preserves the page beneath them.
 
+## PDF Studio usability update
+
+The owner approved five improvements for the existing tools. BYCR-64 extends the PDF.js reader with Fit Width, local text search, and a stored page per PDF. BYCR-65 shares the thumbnail, preview, and settings layout for placement tools. BYCR-66 adds affected-page and redaction review plus a disposable preview produced by the document export pipeline. BYCR-67 reports batch progress and exposes actions on verified outputs. BYCR-68 improves keyboard access and precise input. The update uses the existing desktop architecture and dependencies.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

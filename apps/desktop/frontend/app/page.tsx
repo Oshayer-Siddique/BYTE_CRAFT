@@ -201,7 +201,7 @@ export default function Home() {
 
   return <div className="studio-shell">
     {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop to open PDFs, images, or documents</strong>{files.length > 0 && <span>Replace the current selection</span>}</div></div>}
-    {reader && files.length === 1 && <PdfReader name={files[0].name} preview={preview} onClose={() => setReader(false)} />}
+    {reader && files.length === 1 && <PdfReader name={files[0].name} readerKey={files[0].reader_key} preview={preview} onClose={() => setReader(false)} />}
     <a className="skip-link" href="#content">Skip to workspace</a>
     <aside className={`rail ${menu ? "expanded" : ""}`}>
       <div className="brand-line"><Brand /><button className="menu-toggle icon-button" aria-expanded={menu} aria-controls="studio-nav" aria-label="Workspace navigation" onClick={() => setMenu(!menu)}><Icon name={menu ? "close" : "menu"} /></button></div>

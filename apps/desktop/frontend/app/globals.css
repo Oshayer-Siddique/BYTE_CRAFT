@@ -319,3 +319,13 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 .compare-text del { background: #ffc4c4; }
 .compare-text ins { background: #aee8bb; }
 @media (max-width: 42rem) { .compare-pages { grid-template-columns: 1fr; } }
+
+.reader-find { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .5rem .8rem; border-bottom: 1px solid var(--line); }
+.reader-find input { flex: 1; min-width: 8rem; border: 1px solid var(--input-line); border-radius: .35rem; padding: .35rem .5rem; background: var(--surface); }
+.reader-find [role=status] { color: var(--subtle); font-size: .8rem; }
+.reader-render { position: relative; width: max-content; }
+.reader-render canvas { display: block; }
+.reader-render[hidden], .reader-render canvas[hidden] { display: none; }
+.reader-highlights { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.reader-highlights span { position: absolute; background: #ffe05b80; border-radius: .1rem; }
+.reader-highlights .current { background: #ffa43c9c; outline: 1px solid #b65315; }

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Icon } from "./studio-icon";
 
-export type SourceFile = { kind: "pdf" | "image" | "document" | "office"; name: string; bytes: number };
+export type SourceFile = { kind: "pdf" | "image" | "document" | "office"; name: string; bytes: number; reader_key: string | null };
 export type PdfResult =
   | { kind: "protected"; path: string; pages: number; output_bytes: number }
   | { kind: "saved"; path: string; pages: number; output_bytes: number; compressed_from: number | null; jpeg_quality: number | null; target_bytes: number | null }
