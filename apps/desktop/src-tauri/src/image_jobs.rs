@@ -4,7 +4,8 @@ use super::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytecraft_core::raster_image::{
-    self, IMAGE_EXTENSIONS, ImageCompression, ImageCompressionResult, RasterImageFormat,
+    self, IMAGE_EXTENSIONS, ImageCompression, ImageCompressionResult, ImageSize, RasterImageFormat,
+    ResizeMode,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -49,8 +50,55 @@ pub enum CompressionFormat {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResizeFit {
+    Exact,
+    Fit,
+    Fill,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ResizeRequest {
+    Pixels {
+        width: u32,
+        height: u32,
+        mode: ResizeFit,
+    },
+    Percent {
+        percent: u16,
+    },
+}
+
+impl From<ResizeRequest> for ImageSize {
+    fn from(request: ResizeRequest) -> Self {
+        match request {
+            ResizeRequest::Pixels {
+                width,
+                height,
+                mode,
+            } => Self::Pixels {
+                width,
+                height,
+                mode: match mode {
+                    ResizeFit::Exact => ResizeMode::Exact,
+                    ResizeFit::Fit => ResizeMode::Fit,
+                    ResizeFit::Fill => ResizeMode::Fill,
+                },
+            },
+            ResizeRequest::Percent { percent } => Self::Percent(percent),
+        }
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ImageRequest {
+    Resize {
+        format: Format,
+        quality: u8,
+        size: ResizeRequest,
+    },
     Convert {
         format: Format,
         quality: u8,
@@ -139,10 +187,25 @@ pub async fn run_studio_image(
         } else {
             None
         };
-        let (format, quality, compression, suffix) = match request {
-            ImageRequest::Convert { format, quality } => {
-                (RasterImageFormat::from(format), quality, None, "converted")
-            }
+        let (format, quality, compression, resize, suffix) = match request {
+            ImageRequest::Resize {
+                format,
+                quality,
+                size,
+            } => (
+                RasterImageFormat::from(format),
+                quality,
+                None,
+                Some(ImageSize::from(size)),
+                "resized",
+            ),
+            ImageRequest::Convert { format, quality } => (
+                RasterImageFormat::from(format),
+                quality,
+                None,
+                None,
+                "converted",
+            ),
             ImageRequest::Compress { format, quality } => {
                 let compression = match format {
                     CompressionFormat::Png => ImageCompression::Png,
@@ -157,6 +220,7 @@ pub async fn run_studio_image(
                     compression.format(),
                     quality,
                     Some(compression),
+                    None,
                     "compressed",
                 )
             }
@@ -180,9 +244,13 @@ pub async fn run_studio_image(
         let cancel = Arc::new(AtomicBool::new(false));
         *jobs.image_cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
         let cancelled = || cancel.load(Ordering::Acquire);
-        let result = match compression {
-            Some(settings) => raster_image::compress(&source, &target, settings, cancelled),
-            None => raster_image::convert(&source, &target, format, quality, cancelled)
+        let result = match (compression, resize) {
+            (Some(settings), _) => raster_image::compress(&source, &target, settings, cancelled),
+            (None, Some(size)) => {
+                raster_image::resize(&source, &target, format, quality, size, cancelled)
+                    .map(ImageCompressionResult::Saved)
+            }
+            (None, None) => raster_image::convert(&source, &target, format, quality, cancelled)
                 .map(ImageCompressionResult::Saved),
         };
         *jobs.image_cancel.lock().map_err(lock_error)? = None;

@@ -9,6 +9,7 @@ use image::{
         png::{CompressionType, FilterType, PngEncoder},
         webp::WebPEncoder,
     },
+    imageops::FilterType::Lanczos3,
 };
 use std::{
     fmt,
@@ -312,6 +313,142 @@ pub fn compress(
     Ok(ImageCompressionResult::Saved(save_image(
         &job, staged, result,
     )?))
+}
+
+#[derive(Clone, Copy)]
+pub enum ResizeMode {
+    Exact,
+    Fit,
+    Fill,
+}
+
+#[derive(Clone, Copy)]
+pub enum ImageSize {
+    Pixels {
+        width: u32,
+        height: u32,
+        mode: ResizeMode,
+    },
+    Percent(u16),
+}
+
+pub fn resize(
+    source: &Path,
+    destination: &Path,
+    format: RasterImageFormat,
+    quality: u8,
+    size: ImageSize,
+    cancelled: impl Fn() -> bool,
+) -> Result<ImageResult, ImageJobError> {
+    let job = ImageJob::new(cancelled);
+    let encoding = ImageEncoding {
+        format,
+        quality,
+        compression: None,
+    };
+    let (staged, result) = candidate(&job, source, destination, encoding, |mut image| {
+        let (source_width, source_height) = (image.width(), image.height());
+        let (width, height) = match size {
+            ImageSize::Percent(percent) => {
+                if !(1..=1000).contains(&percent) {
+                    return Err(ImageJobError::Invalid(
+                        "Enter a scale between 1 and 1,000 percent.",
+                    ));
+                }
+                let scaled = |value: u32| ((value * u32::from(percent) + 50) / 100).max(1);
+                (scaled(source_width), scaled(source_height))
+            }
+            ImageSize::Pixels {
+                width,
+                height,
+                mode,
+            } => {
+                if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
+                    return Err(ImageJobError::Invalid(
+                        "Enter width and height from 1 to 16,384 pixels.",
+                    ));
+                }
+                match mode {
+                    ResizeMode::Fit => {
+                        let scale = (f64::from(width) / f64::from(source_width))
+                            .min(f64::from(height) / f64::from(source_height));
+                        let fitted = |value: u32| (f64::from(value) * scale).round().max(1.) as u32;
+                        (fitted(source_width), fitted(source_height))
+                    }
+                    ResizeMode::Fill => {
+                        let crop_width = ((u64::from(source_height) * u64::from(width)
+                            / u64::from(height))
+                        .clamp(1, u64::from(source_width)))
+                            as u32;
+                        let crop_height = ((u64::from(source_width) * u64::from(height)
+                            / u64::from(width))
+                        .clamp(1, u64::from(source_height)))
+                            as u32;
+                        if (crop_width, crop_height) != (source_width, source_height) {
+                            image = image.crop_imm(
+                                (source_width - crop_width) / 2,
+                                (source_height - crop_height) / 2,
+                                crop_width,
+                                crop_height,
+                            );
+                        }
+                        (width, height)
+                    }
+                    ResizeMode::Exact => (width, height),
+                }
+            }
+        };
+        check_dimensions(width, height)?;
+        job.check()?;
+        Ok(resample(image, width, height))
+    })?;
+    save_image(&job, staged, result)
+}
+
+fn resample(mut image: DynamicImage, width: u32, height: u32) -> DynamicImage {
+    if (image.width(), image.height()) == (width, height) {
+        return image;
+    }
+    let color = image.color();
+    if color.has_alpha() {
+        let mut premultiplied = image.into_rgba32f();
+        for pixel in premultiplied.pixels_mut() {
+            let [r, g, b, alpha] = pixel.0;
+            pixel.0 = [r * alpha, g * alpha, b * alpha, alpha];
+        }
+        image = DynamicImage::ImageRgba32F(premultiplied);
+    }
+    // The resize implementation filters vertically first. Rotating this pass
+    // caps its work buffer for unusually wide to unusually tall conversions.
+    let mut resized = if u64::from(image.width()) * u64::from(height) > MAX_PIXELS {
+        image
+            .rotate90()
+            .resize_exact(height, width, Lanczos3)
+            .rotate270()
+    } else {
+        image.resize_exact(width, height, Lanczos3)
+    };
+    if let Some(rgba) = resized.as_mut_rgba32f().filter(|_| color.has_alpha()) {
+        for pixel in rgba.pixels_mut() {
+            let [r, g, b, alpha] = pixel.0;
+            pixel.0 = if alpha > 0.000001 {
+                [
+                    (r / alpha).clamp(0., 1.),
+                    (g / alpha).clamp(0., 1.),
+                    (b / alpha).clamp(0., 1.),
+                    alpha.min(1.),
+                ]
+            } else {
+                [0.; 4]
+            };
+        }
+        resized = match color.bits_per_pixel() / u16::from(color.channel_count()) {
+            8 => DynamicImage::ImageRgba8(resized.into_rgba8()),
+            16 => DynamicImage::ImageRgba16(resized.into_rgba16()),
+            _ => resized,
+        };
+    }
+    resized
 }
 
 fn save_image<C: Fn() -> bool>(

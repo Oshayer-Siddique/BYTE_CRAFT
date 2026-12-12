@@ -15,8 +15,11 @@ const compressionFormats = [
 ] as const;
 type Format = typeof formats[number]["id"];
 type CompressionFormat = typeof compressionFormats[number]["id"];
+type ResizeMode = "fit" | "fill" | "exact";
+type Size = { kind: "percent"; percent: number } | { kind: "pixels"; width: number; height: number; mode: ResizeMode };
 export type ImageRequest = { kind: "convert"; format: Format; quality: number }
-  | { kind: "compress"; format: CompressionFormat; quality: number };
+  | { kind: "compress"; format: CompressionFormat; quality: number }
+  | { kind: "resize"; format: Format; quality: number; size: Size };
 export type ImageSummary = { kind: "saved"; path: string; format: string; width: number; height: number; input_bytes: number; output_bytes: number }
   | { kind: "no_savings"; input_bytes: number; candidate_bytes: number };
 type Preview = { format: string; width: number; height: number; png: string };
@@ -29,11 +32,16 @@ type Props = {
 export default function ImageStudio({ files, busy, run, result, onUse, onOpen }: Props) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
-  const [tool, setTool] = useState<"convert" | "compress">("convert");
+  const [tool, setTool] = useState<"convert" | "compress" | "resize">("convert");
   const [format, setFormat] = useState<Format>("png");
   const [compression, setCompression] = useState<CompressionFormat>("png");
   const [compressionQuality, setCompressionQuality] = useState("82");
   const [quality, setQuality] = useState("90");
+  const [resizeUnit, setResizeUnit] = useState<"pixels" | "percent">("pixels");
+  const [resizeMode, setResizeMode] = useState<ResizeMode>("fit");
+  const [width, setWidth] = useState("");
+  const [height, setHeight] = useState("");
+  const [percent, setPercent] = useState("50");
   const ready = files.length === 1 && files[0].kind === "image";
   useEffect(() => {
     if (!ready) return;
@@ -47,6 +55,23 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
   }, [ready]);
 
   const compressionMode = tool === "compress";
+  const resizing = tool === "resize";
+  const size: Size = resizeUnit === "percent" ? { kind: "percent", percent: Number(percent) } : {
+    kind: "pixels", width: Number(width || preview?.width), height: Number(height || preview?.height), mode: resizeMode,
+  };
+  let outputSize: [number, number] | null = null;
+  if (resizing && preview) {
+    if (size.kind === "percent" && size.percent >= 1 && size.percent <= 1000) {
+      outputSize = [preview.width, preview.height].map((dimension) => Math.max(1, Math.round(dimension * size.percent / 100))) as [number, number];
+    } else if (size.kind === "pixels" && size.width > 0 && size.height > 0) {
+      const scale = Math.min(size.width / preview.width, size.height / preview.height);
+      outputSize = size.mode === "fit"
+        ? [Math.max(1, Math.round(preview.width * scale)), Math.max(1, Math.round(preview.height * scale))]
+        : [size.width, size.height];
+    }
+  }
+  const sizeAllowed = !resizing || Boolean(outputSize && outputSize.every((dimension) => dimension <= 16384)
+    && outputSize[0] * outputSize[1] <= 16_000_000);
   const saved = result?.kind === "saved" ? result : null;
   const savings = saved ? saved.input_bytes - saved.output_bytes : 0;
   return <>
@@ -74,15 +99,18 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
       <div className="image-tool-list" role="group" aria-label="Image Studio tools">
         <button type="button" className="secondary" aria-pressed={tool === "convert"} disabled={busy} onClick={() => setTool("convert")}>Convert</button>
         <button type="button" className="secondary" aria-pressed={compressionMode} disabled={busy} onClick={() => setTool("compress")}>Compress</button>
+        <button type="button" className="secondary" aria-pressed={resizing} disabled={busy} onClick={() => setTool("resize")}>Resize</button>
       </div>
-      <h2>{compressionMode ? "Image Compressor" : "Universal Image Converter"}</h2>
+      <h2>{compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
       {!ready ? <p className="crop-help">Choose one JPEG, PNG, WebP, BMP, or TIFF image.</p> :
         <form className="image-workspace" onSubmit={(event) => {
           event.preventDefault();
-          if (preview && !busy) {
+          if (preview && !busy && sizeAllowed) {
             run(compressionMode
               ? { kind: "compress", format: compression, quality: Number(compressionQuality) }
-              : { kind: "convert", format, quality: Number(quality) });
+              : resizing
+                ? { kind: "resize", format, quality: Number(quality), size }
+                : { kind: "convert", format, quality: Number(quality) });
           }
         }}>
           <figure className="image-preview">
@@ -100,6 +128,23 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
                 </select></label>
                 {(compression === "jpeg" || compression === "webp_lossy") && <label>Quality<input type="number" min="1" max="100" value={compressionQuality} required onChange={(event) => setCompressionQuality(event.target.value)} /></label>}
               </> : <>
+              {resizing && <>
+                <label>Size by<select value={resizeUnit} onChange={(event) => setResizeUnit(event.target.value as typeof resizeUnit)}>
+                  <option value="pixels">Pixels</option><option value="percent">Percentage</option>
+                </select></label>
+                {resizeUnit === "percent"
+                  ? <label>Scale (%)<input type="number" min="1" max="1000" required value={percent} onChange={(event) => setPercent(event.target.value)} /></label>
+                  : <>
+                    <label>Width (px)<input type="number" min="1" max="16384" placeholder={String(preview?.width ?? "")} value={width} onChange={(event) => setWidth(event.target.value)} /></label>
+                    <label>Height (px)<input type="number" min="1" max="16384" placeholder={String(preview?.height ?? "")} value={height} onChange={(event) => setHeight(event.target.value)} /></label>
+                    <label>Fit mode<select value={resizeMode} onChange={(event) => setResizeMode(event.target.value as ResizeMode)}>
+                      <option value="fit">Fit inside · keep aspect ratio</option><option value="fill">Fill and crop · keep aspect ratio</option>
+                      <option value="exact">Exact size · allow stretching</option>
+                    </select></label>
+                  </>}
+                {outputSize && <p className="image-output-size">Output <strong>{outputSize[0]} × {outputSize[1]} px</strong></p>}
+                {!sizeAllowed && <p className="page-review">The output must fit within 16 megapixels and 16,384 pixels per side.</p>}
+              </>}
               <label>Output format<select value={format} onChange={(event) => setFormat(event.target.value as Format)}>
                 {formats.map((value) => <option key={value.id} value={value.id}>{value.name}</option>)}
               </select></label>
@@ -112,7 +157,7 @@ export default function ImageStudio({ files, busy, run, result, onUse, onOpen }:
                 ? "The output uses 8-bit color channels."
                 : "The output preserves supported color depth and transparency."}</p>}
             <p className="crop-help">The saved copy contains one still image with the displayed orientation. Source metadata is omitted.</p>
-            <button className="primary" type="submit" disabled={busy || !preview}>{compressionMode ? "Compress image" : "Save image copy"}<Icon name="arrow" size={16} /></button>
+            <button className="primary" type="submit" disabled={busy || !preview || !sizeAllowed}>{compressionMode ? "Compress image" : resizing ? "Save resized image" : "Save image copy"}<Icon name="arrow" size={16} /></button>
           </div>
         </form>}
     </section>

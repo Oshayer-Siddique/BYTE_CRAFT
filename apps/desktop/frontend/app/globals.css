@@ -377,3 +377,6 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 
 .image-tool-list { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin-bottom: .75rem; }
 .image-tool-list [aria-pressed=true] { background: var(--active-bg); color: var(--active-ink); border-color: var(--blue); }
+
+.image-output-size { padding: .55rem .65rem; background: var(--well); border-radius: .35rem; font-size: .85rem; }
+.image-output-size strong { margin-left: .25rem; color: var(--ink); }

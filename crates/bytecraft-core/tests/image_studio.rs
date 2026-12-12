@@ -151,3 +151,80 @@ fn compresses_image_with_lossy_webp_sidecar() -> Result<(), Box<dyn std::error::
     assert_eq!(decoded.get_pixel(30, 30).0[3], 130);
     Ok(())
 }
+
+#[test]
+fn resizes_to_exact_fit_fill_and_percentage_dimensions() -> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::raster_image::{ImageSize, ResizeMode};
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("source.png");
+    let pixels = ImageBuffer::from_fn(120, 60, |x, _| match x {
+        0..30 => Rgba([0u8, 0, 255, 255]),
+        30..90 => Rgba([255u8, 0, 0, 255]),
+        _ => Rgba([0u8, 0, 255, 255]),
+    });
+    pixels.save(&source)?;
+    let bytes = fs::read(&source)?;
+    for (name, size, expected) in [
+        (
+            "fit",
+            ImageSize::Pixels {
+                width: 50,
+                height: 50,
+                mode: ResizeMode::Fit,
+            },
+            (50, 25),
+        ),
+        (
+            "fill",
+            ImageSize::Pixels {
+                width: 50,
+                height: 50,
+                mode: ResizeMode::Fill,
+            },
+            (50, 50),
+        ),
+        (
+            "exact",
+            ImageSize::Pixels {
+                width: 100,
+                height: 25,
+                mode: ResizeMode::Exact,
+            },
+            (100, 25),
+        ),
+        ("half", ImageSize::Percent(50), (60, 30)),
+    ] {
+        let output = directory.path().join(format!("{name}.png"));
+        let result =
+            raster_image::resize(&source, &output, RasterImageFormat::Png, 90, size, || false)?;
+        assert_eq!((result.width, result.height), expected);
+        let decoded = image::open(output)?.into_rgba8();
+        assert_eq!(decoded.dimensions(), expected);
+        if name == "fill" {
+            assert!(
+                decoded
+                    .pixels()
+                    .all(|color| *color == Rgba([255, 0, 0, 255]))
+            );
+        }
+    }
+    let over_limit = directory.path().join("oversize.png");
+    assert!(
+        raster_image::resize(
+            &source,
+            &over_limit,
+            RasterImageFormat::Png,
+            90,
+            ImageSize::Pixels {
+                width: 16_384,
+                height: 16_384,
+                mode: ResizeMode::Exact
+            },
+            || false
+        )
+        .is_err()
+    );
+    assert!(!over_limit.exists());
+    assert_eq!(fs::read(source)?, bytes);
+    Ok(())
+}

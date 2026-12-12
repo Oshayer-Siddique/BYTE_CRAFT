@@ -32,6 +32,12 @@ Run `npm run build` followed by `npm test` to verify the static export. Use `npm
 The placement workspace shows thumbnails, a page preview, and settings for text, images, signatures, and watermarks. Focus the preview and use arrow keys to move an item, or enter coordinates in the settings. Use **Preview layout** in HTML, Markdown & Text to PDF to check the rendered pages before exporting.
 
 
+## Image Studio
+
+Open **Image Studio** and choose or drop one JPEG, PNG, WebP, BMP, or TIFF image. Use **Convert** to change the file format, **Compress** for PNG optimization, JPEG, or WebP, and **Resize** for exact dimensions, proportional fit, centered fill, or percentage scaling. The preview shows the displayed orientation. JPEG fills transparency with white. The editor saves one still image and omits source metadata.
+
+Lossy WebP uses the same local cwebp encoder as PDF Studio. Set `BYTECRAFT_CWEBP` if it is installed in a custom location. Compression saves a copy only when the verified output is smaller and reports the original size, output size, and savings. Use **Use saved image** to continue working with the result.
+
 ## Try PDF merging with a local QPDF installation
 
 Pass the path to a trusted QPDF executable, a new output path, and the input PDFs in the desired order.
