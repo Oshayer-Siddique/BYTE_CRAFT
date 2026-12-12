@@ -4,6 +4,7 @@ use super::{
     geometry::{OverlayPage, PageObjects},
     normalized_ranges,
     overlay::{compose_layers, image_data_uri, text_fragment},
+    watermark::tag_stamp,
 };
 use std::{fmt::Write as _, ops::RangeInclusive, path::Path};
 
@@ -213,7 +214,7 @@ impl Qpdf {
                     ranges,
                     browser,
                     destination,
-                    "",
+                    None,
                     |page, number, _, total| {
                         let mut body = String::new();
                         for (template, top, alignment) in
@@ -255,7 +256,7 @@ impl Qpdf {
                     ranges,
                     browser,
                     destination,
-                    "",
+                    None,
                     |page, _, index, _| {
                         let number = start.checked_add(index).ok_or(PdfError::InvalidInput(
                             "Page numbering exceeds the supported range",
@@ -278,7 +279,7 @@ impl Qpdf {
                     ranges,
                     browser,
                     destination,
-                    &template,
+                    Some(&template),
                     |page, _, _, _| {
                         let width = page.visible[2] * image.width_fraction;
                         Ok(placement.stamp(page, &format!(r#"<img class="watermark-image" style="display:block;width:{width:.6}pt;height:auto" alt="">"#)))
@@ -295,7 +296,7 @@ impl Qpdf {
                     ranges,
                     browser,
                     destination,
-                    "",
+                    Some(""),
                     |page, _, _, _| Ok(placement.stamp(page, &fragment)),
                 )
             }
@@ -309,7 +310,7 @@ fn apply(
     ranges: Option<&[RangeInclusive<u32>]>,
     browser: &Path,
     destination: &Path,
-    template: &str,
+    watermark_template: Option<&str>,
     content: impl Fn(&OverlayPage, u32, u32, u32) -> Result<String, PdfError>,
 ) -> Result<PdfResult, PdfError> {
     let output = StagedOutput::new(destination)?;
@@ -371,7 +372,7 @@ fn apply(
         }
     }
     html.push_str("</style></head><body>");
-    html.push_str(template);
+    html.push_str(watermark_template.unwrap_or_default());
     html.push_str(&body);
     html.push_str("</body></html>");
     let directory = output
@@ -393,5 +394,13 @@ fn apply(
     )?;
     operation.validate_pages(&stamp, index)?;
 
-    compose_layers(operation, &source, total, &stamp, &ranges, patched, output)
+    let tagged = if watermark_template.is_some() {
+        let tagged = tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
+        tag_stamp(operation, &stamp, index, &tagged)?;
+        Some(tagged)
+    } else {
+        None
+    };
+    let stamp = tagged.as_deref().unwrap_or(stamp.as_ref());
+    compose_layers(operation, &source, total, stamp, &ranges, patched, output)
 }

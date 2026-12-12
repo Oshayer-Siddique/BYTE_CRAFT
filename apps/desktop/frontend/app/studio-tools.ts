@@ -2,6 +2,7 @@ export const groups = ["Organize", "Edit pages", "Optimize", "Convert", "Securit
 export type Group = typeof groups[number];
 
 export const tools = [
+  { id: "remove-watermark", name: "Remove Watermark", description: "Remove separate watermark annotations or supported ByteCraft watermark layers.", group: "Edit pages" },
   { id: "batch", name: "Batch Processing", description: "Compress, watermark, or export several PDFs in one job.", group: "Organize" },
   { id: "compare", name: "Compare PDFs", description: "Review two versions side by side and find changed pages.", group: "Organize" },
   { id: "redact", name: "Permanent Redaction", description: "Remove selected areas and create a fresh PDF from the redacted pages.", group: "Security" },

@@ -18,6 +18,7 @@ const paths = {
   ocr: "M3 8V4h4 M17 4h4v4 M21 16v4h-4 M7 20H3v-4 M7 10h10 M7 14h7",
   "fill-sign": "M5 3h14v18H5z M8 8h8 M8 12h5 M8 17l2-2 2 2 4-2",
   redact: "M5 3h14v18H5z M8 8h8 M8 12h8v3H8z M8 18h5",
+  "remove-watermark": "M3 3l18 18 M4 13l4 6h10 M11 4l5 1 5 8-3 4",
   batch: "M7 3h13v14H7z M4 7H3v14h13v-1 M10 7h7 M10 11h7",
   compare: "M3 5h7v14H3z M14 5h7v14h-7z M5 9h3 M16 9h3 M5 13h3 M16 13h3",
   document: "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6",

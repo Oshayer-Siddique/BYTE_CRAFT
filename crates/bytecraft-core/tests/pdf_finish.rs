@@ -101,6 +101,16 @@ fn applies_text_watermark_only_to_selected_pages() -> Result<(), Box<dyn std::er
             "{page}: {text:?}"
         );
     }
+    let marked = fs::read(&result)?;
+    let clean = work.path().join("without-watermark.pdf");
+    engine.remove_watermarks(&result, &clean, || false)?;
+    for page in 1..=3 {
+        assert_eq!(extract_page(&clean, page)?, extract_page(&input, page)?);
+    }
+    assert_eq!(fs::read(&result)?, marked);
+    let no_op = work.path().join("no-watermark.pdf");
+    assert!(engine.remove_watermarks(&clean, &no_op, || false).is_err());
+    assert!(!no_op.exists());
     assert_eq!(fs::read(input)?, original);
     Ok(())
 }
@@ -271,5 +281,46 @@ fn applies_header_and_footer_tokens_with_physical_page_numbers()
             && text.contains("Original two"),
         "{text}"
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires QPDF"]
+fn removes_watermark_annotations_and_keeps_other_annotations()
+-> Result<(), Box<dyn std::error::Error>> {
+    let qpdf = PathBuf::from(env::var_os("BYTECRAFT_QPDF").expect("BYTECRAFT_QPDF"));
+    let engine = Qpdf::new(&qpdf, Duration::from_secs(45))?;
+    let work = tempfile::tempdir()?;
+    let base = work.path().join("base.pdf");
+    common::write_pdf(&base, "Original content")?;
+    let patch = work.path().join("patch.json");
+    fs::write(
+        &patch,
+        r#"{"qpdf":[{"jsonversion":2},{
+        "obj:3 0 R":{"value":{"/Type":"/Page","/Parent":"2 0 R","/MediaBox":[0,0,200,200],
+            "/Contents":"4 0 R","/Resources":{"/Font":{"/F1":"5 0 R"}},"/Annots":"6 0 R"}},
+        "obj:6 0 R":{"value":["7 0 R","8 0 R"]},
+        "obj:7 0 R":{"value":{"/Type":"/Annot","/Subtype":"/Watermark","/Rect":[10,10,190,80]}},
+        "obj:8 0 R":{"value":{"/Type":"/Annot","/Subtype":"/Text","/Rect":[10,100,30,120],
+            "/Contents":"u:Keep this note"}}
+    }]}"#,
+    )?;
+    let marked = work.path().join("marked.pdf");
+    let status = Command::new(&qpdf)
+        .arg(base)
+        .arg(&marked)
+        .arg(format!("--update-from-json={}", patch.display()))
+        .status()?;
+    assert!(status.success());
+    let result = work.path().join("result.pdf");
+    engine.remove_watermarks(&marked, &result, || false)?;
+    let inspected = Command::new(qpdf)
+        .args(["--json=2", "--json-key=qpdf"])
+        .arg(result)
+        .output()?;
+    assert!(inspected.status.success());
+    let content = String::from_utf8(inspected.stdout)?;
+    assert!(!content.contains("/Watermark"));
+    assert!(content.contains("Keep this note"));
     Ok(())
 }

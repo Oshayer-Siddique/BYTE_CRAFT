@@ -31,6 +31,7 @@ type OcrLanguage = "english" | "bangla" | "english_bangla";
 
 export type PdfAction =
   | { kind: "batch"; effect: BatchEffect }
+  | { kind: "remove_watermark" }
   | RedactionAction
   | FillAction
   | { kind: "ocr"; ranges: string | null; dpi: number; language: OcrLanguage }
@@ -142,6 +143,10 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
     case "extract-images":
       submit = "Extract images";
       action = { kind: "extract_images" };
+      break;
+    case "remove-watermark":
+      submit = "Save PDF copy";
+      action = { kind: "remove_watermark" };
       break;
     case "batch":
       submit = "Run batch";
@@ -313,6 +318,7 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
           <label>Orientation<select value={landscape ? "landscape" : "portrait"} onChange={(e) => setLandscape(e.target.value === "landscape")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         </>}
         {id === "extract-images" && <p>Embedded photos are saved as JPEG when possible. Other images and separate masks are saved as PNG.</p>}
+        {id === "remove-watermark" && <p>Removes PDF watermark annotations and watermarks added in this version of ByteCraft. Marks flattened into a page or scan stay visible.</p>}
         {id === "batch" && <>
           <label>Operation<select value={batchKind} onChange={(event) => setBatchKind(event.target.value as BatchEffect["kind"])}>
             <option value="compress">Lossless compression</option><option value="watermark">Add text watermark</option><option value="export_png">Export PNG pages</option>

@@ -149,21 +149,7 @@ impl Qpdf {
             }
         }
 
-        let directory = output
-            .path()
-            .parent()
-            .ok_or(PdfError::InvalidOutput("staging directory is missing"))?;
-        let mut patch = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(
-            patch.as_file_mut(),
-            &json!({"qpdf": [document.header, objects]}),
-        )
-        .map_err(io_error)?;
-        // Close the writer before QPDF opens the patch on Windows.
-        let patch = patch.into_temp_path();
-        let mut update = OsString::from("--update-from-json=");
-        update.push(qpdf_path(&patch)?);
-        operation.expect_success([qpdf_path(&source)?, qpdf_path(output.path())?, &update])?;
+        document.write_patch(&operation, &source, objects, output.path())?;
         let result = PageObjects::read(&operation, output.path(), pages)?;
         for (number, edits) in expected {
             operation.check_active()?;
@@ -191,8 +177,8 @@ fn io_error(error: serde_json::Error) -> PdfError {
 
 pub(super) struct PageObjects {
     header: Value,
-    objects: Map<String, Value>,
-    pages: Vec<String>,
+    pub(super) objects: Map<String, Value>,
+    pub(super) pages: Vec<String>,
 }
 
 impl PageObjects {
@@ -242,6 +228,28 @@ impl PageObjects {
         })
     }
 
+    pub(super) fn write_patch(
+        &self,
+        operation: &super::Operation<'_>,
+        source: &Path,
+        changes: Map<String, Value>,
+        destination: &Path,
+    ) -> Result<(), PdfError> {
+        let directory = destination.parent().ok_or(BOX_ERROR)?;
+        let mut patch = tempfile::NamedTempFile::new_in(directory)?;
+        serde_json::to_writer(
+            patch.as_file_mut(),
+            &json!({"qpdf": [self.header, changes]}),
+        )
+        .map_err(io_error)?;
+        let patch = patch.into_temp_path();
+        let mut update = OsString::from("--update-from-json=");
+        update.push(qpdf_path(&patch)?);
+        operation
+            .expect_success([qpdf_path(source)?, qpdf_path(destination)?, &update])
+            .map(|_| ())
+    }
+
     fn object(&self, reference: &str) -> Result<&Value, PdfError> {
         self.objects
             .get(&format!("obj:{reference}"))
@@ -249,11 +257,11 @@ impl PageObjects {
             .ok_or(BOX_ERROR)
     }
 
-    fn dictionary(&self, reference: &str) -> Result<&Map<String, Value>, PdfError> {
+    pub(super) fn dictionary(&self, reference: &str) -> Result<&Map<String, Value>, PdfError> {
         self.object(reference)?.as_object().ok_or(BOX_ERROR)
     }
 
-    fn resolve<'a>(&'a self, mut value: &'a Value) -> Result<&'a Value, PdfError> {
+    pub(super) fn resolve<'a>(&'a self, mut value: &'a Value) -> Result<&'a Value, PdfError> {
         for _ in 0..64 {
             match value.as_str() {
                 Some(reference) => value = self.object(reference)?,
@@ -263,7 +271,7 @@ impl PageObjects {
         Err(BOX_ERROR)
     }
 
-    fn inherited<'a>(
+    pub(super) fn inherited<'a>(
         &'a self,
         mut page: &'a str,
         key: &str,
@@ -436,16 +444,5 @@ pub(super) fn patch_trim_boxes(
         }
         dictionaries.insert(format!("obj:{page}"), json!({"value": dictionary}));
     }
-    let directory = destination.parent().ok_or(BOX_ERROR)?;
-    let mut patch = tempfile::NamedTempFile::new_in(directory)?;
-    serde_json::to_writer(
-        patch.as_file_mut(),
-        &json!({"qpdf": [document.header, dictionaries]}),
-    )
-    .map_err(io_error)?;
-    let patch = patch.into_temp_path();
-    let mut update = OsString::from("--update-from-json=");
-    update.push(qpdf_path(&patch)?);
-    operation.expect_success([qpdf_path(source)?, qpdf_path(destination)?, &update])?;
-    Ok(())
+    document.write_patch(operation, source, dictionaries, destination)
 }

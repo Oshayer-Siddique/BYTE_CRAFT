@@ -16,6 +16,7 @@ mod protection;
 mod raster;
 mod redaction;
 mod text_export;
+mod watermark;
 
 pub use compression::{CompressionMode, CompressionResult, CompressionTarget};
 pub use document::{DocumentPaper, DocumentRenderer, is_document_path};

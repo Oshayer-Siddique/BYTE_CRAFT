@@ -404,6 +404,7 @@ pub enum BatchRequest {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PdfAction {
+    RemoveWatermark,
     Batch {
         effect: BatchRequest,
     },
@@ -533,6 +534,7 @@ pub enum PdfAction {
 }
 
 enum Operation {
+    RemoveWatermark,
     Batch {
         effect: BatchRequest,
         program: Option<PathBuf>,
@@ -1192,6 +1194,17 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             selected.paths.clone()
         };
         let (tool, inputs, operation, output_name) = match action {
+            PdfAction::RemoveWatermark => {
+                if selection.len() != 1 {
+                    return Err("Select one PDF.".into());
+                }
+                (
+                    "pdf.remove-watermark",
+                    selection,
+                    Operation::RemoveWatermark,
+                    "watermark-removed.pdf",
+                )
+            }
             PdfAction::Batch { effect } => {
                 if !(2..=32).contains(&selection.len()) {
                     return Err("Choose 2 to 32 PDFs.".into());
@@ -1835,6 +1848,13 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         let cancelled = || started.cancellation.is_requested();
         let encrypted_output = matches!(operation, Operation::Protect(_));
         let result = match operation {
+            Operation::RemoveWatermark => engine
+                .remove_watermarks(
+                    &started.request.inputs[0],
+                    &started.request.output,
+                    cancelled,
+                )
+                .map(|pdf| ResultSummary::saved(pdf, None)),
             Operation::Batch { effect, program } => {
                 let effect = match &effect {
                     BatchRequest::Compress => BatchOperation::Compress,
