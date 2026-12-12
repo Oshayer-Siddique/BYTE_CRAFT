@@ -1,0 +1,382 @@
+use super::*;
+use crate::output::StagedDirectory;
+use std::io::Seek;
+use zip::{read::Config, unstable::read::ZipIterable};
+
+const MAX_TAR_METADATA: u64 = 16 * 1024;
+const MAX_DECODER_MEMORY: u64 = 64 * 1024 * 1024;
+
+pub struct ArchiveEntry {
+    pub path: String,
+    pub directory: bool,
+    pub bytes: Option<u64>,
+    pub compressed_bytes: Option<u64>,
+    pub modified: Option<String>,
+    pub method: String,
+    pub encrypted: bool,
+}
+
+pub struct ArchiveReport {
+    pub format: &'static str,
+    pub input_bytes: u64,
+    pub entries: Vec<ArchiveEntry>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Codec {
+    Gzip,
+    Bzip2,
+    Xz,
+    Zstd,
+}
+
+impl Codec {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Gzip => "GZIP",
+            Self::Bzip2 => "BZIP2",
+            Self::Xz => "XZ",
+            Self::Zstd => "Zstandard",
+        }
+    }
+
+    pub(super) fn decode(self, input: impl Read + 'static) -> io::Result<Box<dyn Read>> {
+        Ok(match self {
+            Self::Gzip => Box::new(flate2::read::MultiGzDecoder::new(input)),
+            Self::Bzip2 => Box::new(bzip2::read::MultiBzDecoder::new(input)),
+            Self::Xz => Box::new(xz2::read::XzDecoder::new_stream(
+                input,
+                xz2::stream::Stream::new_stream_decoder(
+                    MAX_DECODER_MEMORY,
+                    xz2::stream::CONCATENATED,
+                )?,
+            )),
+            Self::Zstd => {
+                let mut decoder = zstd::stream::read::Decoder::new(input)?;
+                decoder.window_log_max(26)?;
+                Box::new(decoder)
+            }
+        })
+    }
+}
+
+fn checked_path(path: &str, directory: bool) -> io::Result<String> {
+    let path = path.strip_prefix("./").unwrap_or(path);
+    let path = if directory {
+        path.strip_suffix('/').unwrap_or(path)
+    } else {
+        path
+    };
+    if path.len() > 4096 || path.split('/').count() > 33 {
+        return Err(invalid(
+            "An archive path exceeds the length or folder depth limit.",
+        ));
+    }
+    for component in path.split('/') {
+        check_component(component)?;
+    }
+    Ok(path.into())
+}
+
+fn copy_data(
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    limit: u64,
+    cancelled: &impl Fn() -> bool,
+) -> io::Result<u64> {
+    let input = Cancellable { input, cancelled };
+    let mut bounded = input.take(limit + 1);
+    // Write at most the budget. Read once more to detect excess and force checksum validation.
+    let copied = io::copy(&mut bounded.by_ref().take(limit), output)?;
+    if bounded.read(&mut [0])? != 0 {
+        return Err(invalid(
+            "The archive exceeds its declared size or the 2 GiB extraction limit.",
+        ));
+    }
+    Ok(copied)
+}
+
+fn zip_entries(
+    mut input: BufReader<File>,
+    read_data: bool,
+    password: Option<&str>,
+    visit: &mut impl FnMut(ArchiveEntry, Option<&mut dyn Read>) -> io::Result<()>,
+    cancelled: &impl Fn() -> bool,
+) -> io::Result<()> {
+    let preflight = ZipIterable::try_new(&mut input, Config::default())?;
+    if preflight.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(invalid("Archives support at most 4,096 entries."));
+    }
+    input.rewind()?;
+    let mut archive = ZipArchive::new(input)?;
+    if archive.has_duplicate_names() || archive.has_overlapping_entries()? {
+        return Err(invalid(
+            "The ZIP contains duplicate or overlapping entries.",
+        ));
+    }
+    for i in 0..archive.len() {
+        ensure_running(cancelled)?;
+        let info = archive.by_index_data(i)?;
+        let mode = info.unix_mode().unwrap_or_default() & 0o170000;
+        if info.is_symlink() || !matches!(mode, 0 | 0o100000 | 0o040000) {
+            return Err(invalid("The ZIP contains a link or special file."));
+        }
+        let directory = info.is_dir();
+        let metadata = ArchiveEntry {
+            path: checked_path(&info.name()?, directory)?,
+            directory,
+            bytes: Some(info.size()),
+            compressed_bytes: Some(info.compressed_size()),
+            modified: info.last_modified().map(|value| value.to_string()),
+            method: format!("{:?}", info.compression()),
+            encrypted: info.encrypted(),
+        };
+        if read_data && !directory {
+            let mut entry = archive.by_index_with_options(
+                i,
+                zip::ZipReadOptions::new()
+                    .password(password.map(str::as_bytes))
+                    .enforce_header_consistency(true),
+            )?;
+            visit(metadata, Some(&mut entry))?;
+        } else {
+            if directory && metadata.bytes != Some(0) {
+                return Err(invalid("A ZIP folder contains unexpected data."));
+            }
+            visit(metadata, None)?;
+        }
+    }
+    Ok(())
+}
+
+fn tar_entries(
+    input: impl Read,
+    method: &str,
+    visit: &mut impl FnMut(ArchiveEntry, Option<&mut dyn Read>) -> io::Result<()>,
+    cancelled: &impl Fn() -> bool,
+) -> io::Result<()> {
+    let input = Cancellable { input, cancelled };
+    let mut archive = tar::Archive::new(input);
+    let mut long_name = None;
+    let mut total = 0u64;
+    for (index, item) in archive.entries()?.raw(true).enumerate() {
+        ensure_running(cancelled)?;
+        if index >= MAX_ARCHIVE_ENTRIES * 2 {
+            return Err(invalid("The TAR contains too many headers."));
+        }
+        let mut entry = item?;
+        let kind = entry.header().entry_type();
+        if kind.is_gnu_longname()
+            || kind.is_pax_local_extensions()
+            || kind.is_pax_global_extensions()
+        {
+            if entry.size() > MAX_TAR_METADATA {
+                return Err(invalid("TAR metadata exceeds the size limit."));
+            }
+            if kind.is_gnu_longname() {
+                let mut name = Vec::new();
+                entry.read_to_end(&mut name)?;
+                long_name = Some(
+                    String::from_utf8(name)
+                        .map_err(io::Error::other)?
+                        .trim_end_matches('\0')
+                        .to_owned(),
+                );
+            } else {
+                let Some(extensions) = entry.pax_extensions()? else {
+                    continue;
+                };
+                for extension in extensions {
+                    let extension = extension?;
+                    let key = extension.key_bytes();
+                    if key.starts_with(b"GNU.sparse")
+                        || matches!(key, b"size" | b"linkpath")
+                        || (kind.is_pax_global_extensions() && key == b"path")
+                    {
+                        return Err(invalid("The TAR contains unsupported extended metadata."));
+                    }
+                    if key == b"path" {
+                        long_name = Some(extension.value().map_err(io::Error::other)?.to_owned());
+                    }
+                }
+            }
+            continue;
+        }
+        let directory = kind.is_dir();
+        if !directory && !kind.is_file() || directory && entry.size() != 0 {
+            return Err(invalid("The TAR contains a link or special file."));
+        }
+        total = total
+            .checked_add(entry.size())
+            .filter(|n| *n <= MAX_SOURCE_BYTES)
+            .ok_or_else(|| invalid("The TAR exceeds the 2 GiB expansion limit."))?;
+        let name = match long_name.take() {
+            Some(name) => name,
+            None => std::str::from_utf8(&entry.path_bytes())
+                .map_err(io::Error::other)?
+                .to_owned(),
+        };
+        if directory && matches!(name.as_str(), "." | "./") {
+            continue;
+        }
+        let metadata = ArchiveEntry {
+            path: checked_path(&name, directory)?,
+            directory,
+            bytes: Some(entry.size()),
+            compressed_bytes: None,
+            modified: entry
+                .header()
+                .mtime()
+                .ok()
+                .filter(|n| *n != 0)
+                .map(|n| n.to_string()),
+            method: method.to_owned(),
+            encrypted: false,
+        };
+        visit(metadata, if directory { None } else { Some(&mut entry) })?;
+    }
+    if long_name.is_some() {
+        return Err(invalid("An extended TAR header has no matching entry."));
+    }
+    // Drive compressed readers through the footer and bound trailing TAR padding.
+    let mut input = archive.into_inner();
+    let mut padding = Vec::new();
+    input
+        .by_ref()
+        .take(64 * 1024 + 1)
+        .read_to_end(&mut padding)?;
+    if padding.len() > 64 * 1024 || padding.iter().any(|byte| *byte != 0) {
+        return Err(invalid("Unexpected data after the TAR end marker."));
+    }
+    Ok(())
+}
+
+fn codec_from_header(header: &[u8]) -> Option<Codec> {
+    match header {
+        [0x1f, 0x8b, ..] => Some(Codec::Gzip),
+        [b'B', b'Z', b'h', ..] => Some(Codec::Bzip2),
+        [0xfd, b'7', b'z', b'X', b'Z', 0, ..] => Some(Codec::Xz),
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => Some(Codec::Zstd),
+        _ => None,
+    }
+}
+
+fn visit_archive(
+    path: &Path,
+    read_data: bool,
+    password: Option<&str>,
+    mut visit: impl FnMut(ArchiveEntry, Option<&mut dyn Read>) -> io::Result<()>,
+    cancelled: &impl Fn() -> bool,
+) -> io::Result<(&'static str, u64)> {
+    ensure_running(cancelled)?;
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() || is_link(&metadata) || metadata.len() > MAX_SOURCE_BYTES {
+        return Err(invalid(
+            "Choose a regular archive file no larger than 2 GiB.",
+        ));
+    }
+    let file = File::open(path)?;
+    let mut input = BufReader::new(file);
+    let mut header = [0; 6];
+    input.read_exact(&mut header)?;
+    input.rewind()?;
+    let name = portable_name(path)?;
+    let lower = name.to_ascii_lowercase();
+    if header.starts_with(b"PK\x03\x04")
+        || header.starts_with(b"PK\x05\x06")
+        || lower.ends_with(".zip")
+    {
+        zip_entries(input, read_data, password, &mut visit, cancelled)?;
+        return Ok(("ZIP", metadata.len()));
+    }
+    if let Some(codec) = codec_from_header(&header) {
+        let input = Cancellable { input, cancelled };
+        // The decoder owns a local file. Cancellation is applied by its callers during reads.
+        let mut decoder = codec.decode(input.input)?;
+        let archive_type = match codec {
+            Codec::Gzip => "TAR.GZ",
+            Codec::Bzip2 => "TAR.BZ2",
+            Codec::Xz => "TAR.XZ",
+            Codec::Zstd => "TAR.ZST",
+        };
+        if lower.ends_with(&format!(".{}", archive_type.to_ascii_lowercase()))
+            || [".tgz", ".tbz2", ".txz", ".tzst"]
+                .iter()
+                .any(|suffix| lower.ends_with(suffix))
+        {
+            tar_entries(decoder, codec.label(), &mut visit, cancelled)?;
+            return Ok((archive_type, metadata.len()));
+        }
+        let name = name.rsplit_once('.').map_or("contents", |(stem, _)| stem);
+        visit(
+            ArchiveEntry {
+                path: checked_path(name, false)?,
+                directory: false,
+                bytes: None,
+                compressed_bytes: Some(metadata.len()),
+                modified: None,
+                method: codec.label().into(),
+                encrypted: false,
+            },
+            Some(&mut decoder),
+        )?;
+        return Ok((codec.label(), metadata.len()));
+    }
+    if lower.ends_with(".tar") {
+        tar_entries(input, "Stored", &mut visit, cancelled)?;
+        return Ok(("TAR", metadata.len()));
+    }
+    Err(invalid(
+        "Choose a supported ZIP, TAR, or compressed stream.",
+    ))
+}
+
+pub fn extract_archive(
+    source: &Path,
+    destination: &Path,
+    password: Option<&str>,
+    cancelled: impl Fn() -> bool,
+) -> io::Result<CreatedArchive> {
+    let staged = StagedDirectory::new(destination)?;
+    let mut names = HashSet::new();
+    let mut output_bytes = 0;
+    let (_, input_bytes) = visit_archive(
+        source,
+        true,
+        password,
+        |entry, data| {
+            if names.len() == MAX_ARCHIVE_ENTRIES || !names.insert(entry.path.to_lowercase()) {
+                return Err(invalid(
+                    "The archive has too many entries or duplicate paths.",
+                ));
+            }
+            let path = staged.path().join(&entry.path);
+            if entry.directory {
+                fs::create_dir_all(path)?;
+            } else if let Some(data) = data {
+                let limit = MAX_SOURCE_BYTES - output_bytes;
+                if entry.bytes.is_some_and(|bytes| bytes > limit) {
+                    return Err(invalid("The archive exceeds the 2 GiB extraction limit."));
+                }
+                fs::create_dir_all(path.parent().expect("validated path has a parent"))?;
+                let mut output = BufWriter::new(File::create_new(path)?);
+                let copied =
+                    copy_data(data, &mut output, entry.bytes.unwrap_or(limit), &cancelled)?;
+                if entry.bytes.is_some_and(|bytes| bytes != copied) {
+                    return Err(invalid("An archive entry ended early."));
+                }
+                output.flush()?;
+                output_bytes += copied;
+            }
+            Ok(())
+        },
+        &cancelled,
+    )?;
+    ensure_running(&cancelled)?;
+    Ok(CreatedArchive {
+        path: staged.publish()?,
+        entries: names.len(),
+        input_bytes,
+        output_bytes,
+    })
+}

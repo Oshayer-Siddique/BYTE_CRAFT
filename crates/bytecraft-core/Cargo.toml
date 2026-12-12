@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 ammonia = "=4.2.6"
 base64 = "=0.22.1"
+bzip2 = "=0.6.1"
 flate2 = "=1.1.11"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp", "bmp", "tiff", "gif"] }
 pulldown-cmark = { version = "=0.13.6", default-features = false, features = ["html"] }
@@ -14,7 +15,9 @@ tar = { version = "=0.4.46", default-features = false }
 tempfile = "3.27.0"
 tungstenite = "=0.30.0"
 url = "=2.5.9"
+xz2 = { version = "=0.1.7", features = ["static"] }
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zstd = { version = "=0.13.3", default-features = false }
 
 [target."cfg(windows)".dependencies]
 dunce = "1.0.5"

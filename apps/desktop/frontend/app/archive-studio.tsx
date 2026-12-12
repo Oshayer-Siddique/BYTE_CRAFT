@@ -6,7 +6,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatBytes } from "./pdf-result";
 import { Icon } from "./studio-icon";
 
-type Selection = "files" | "folder" | "drop";
+type Selection = "files" | "folder" | "drop" | "archive";
 type Format = "zip" | "tar" | "tar_gz";
 type Source = { name: string; directory: boolean };
 type Result = { path: string; entries: number; input_bytes: number; output_bytes: number };
@@ -14,6 +14,8 @@ type Result = { path: string; entries: number; input_bytes: number; output_bytes
 export default function ArchiveStudio({ desktop, onBusy }: {
   desktop: boolean; onBusy: (value: boolean) => void;
 }) {
+  const [tool, setTool] = useState<"create" | "extract">("create");
+  const [password, setPassword] = useState("");
   const [files, setFiles] = useState<Source[]>([]);
   const [format, setFormat] = useState<Format>("zip");
   const [result, setResult] = useState<Result | null>(null);
@@ -41,7 +43,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
 
   function select(selection: Selection) {
     return run(async () => {
-      const next = await invoke<Source[] | null>("select_archive_sources", { selection });
+      const next = await invoke<Source[] | null>("select_archive_sources", { selection, singleArchive: tool === "extract" });
       if (next) {
         setFiles(next);
         setResult(null);
@@ -74,7 +76,9 @@ export default function ArchiveStudio({ desktop, onBusy }: {
     await run(async () => {
       setRunning(true);
       try {
-        const saved = await invoke<Result | null>("run_archive_create", { format });
+        const saved = tool === "extract"
+          ? await invoke<Result | null>("run_archive_extract", { password: password || null })
+          : await invoke<Result | null>("run_archive_create", { format });
         if (saved) setResult(saved);
       } finally {
         setRunning(false);
@@ -83,8 +87,23 @@ export default function ArchiveStudio({ desktop, onBusy }: {
     });
   }
 
+  function switchTool(next: typeof tool) {
+    if (next === tool) return;
+    void run(async () => {
+      await invoke("clear_archive_sources");
+      setFiles([]);
+      setResult(null);
+      setPassword("");
+      setTool(next);
+    });
+  }
+
   return <>
-    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop to add files and folders</strong></div></div>}
+    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>{tool === "extract" ? "Drop an archive" : "Drop to add files and folders"}</strong></div></div>}
+    <div className="archive-actions" role="group" aria-label="Archive tools">
+      <button className="secondary" aria-pressed={tool === "create"} disabled={working || !desktop} onClick={() => switchTool("create")}>Create</button>
+      <button className="secondary" aria-pressed={tool === "extract"} disabled={working || !desktop} onClick={() => switchTool("extract")}>Extract</button>
+    </div>
     <div className="archive-layout">
       <section className="archive-input source-panel" aria-labelledby="archive-input-title">
         <div className="section-line"><h2 id="archive-input-title">Contents</h2>
@@ -97,25 +116,29 @@ export default function ArchiveStudio({ desktop, onBusy }: {
         {files.length ? <ul className="source-list">
           {files.map((file, index) => <li key={index}><Icon name={file.directory ? "folder" : "file"} size={18} />
             <span className="filename" title={file.name}>{file.name}</span></li>)}
-        </ul> : <div className="archive-drop-well"><Icon name="layers" size={28} /><p>Drop files and folders here</p></div>}
-        <div className="archive-actions">
+        </ul> : <div className="archive-drop-well"><Icon name="layers" size={28} /><p>{tool === "extract" ? "Drop an archive here" : "Drop files and folders here"}</p></div>}
+        <div className="archive-actions">{tool === "extract"
+          ? <button type="button" className="secondary" disabled={!desktop || working} onClick={() => select("archive")}><Icon name="archive" size={16} />Choose archive</button>
+          : <>
           <button type="button" className="secondary" disabled={!desktop || working} onClick={() => select("files")}><Icon name="file" size={16} />Add files</button>
           <button type="button" className="secondary" disabled={!desktop || working} onClick={() => select("folder")}><Icon name="folder" size={16} />Add folder</button>
-        </div>
+          </>}</div>
       </section>
       <form className="archive-settings source-panel" onSubmit={event => { event.preventDefault(); void create(); }}>
-        <div className="section-line"><h2>Create archive</h2></div>
+        <div className="section-line"><h2>{tool === "extract" ? "Extract archive" : "Create archive"}</h2></div>
         <fieldset className="editor-fields" disabled={working}>
-          <label>Archive format<select value={format} onChange={event => {
+          {tool === "extract"
+            ? <label>Password (if needed)<input type="password" value={password} onChange={event => setPassword(event.target.value)} maxLength={256} /></label>
+            : <label>Archive format<select value={format} onChange={event => {
             setFormat(event.target.value as Format);
             setResult(null);
           }}>
             <option value="zip">ZIP</option><option value="tar">TAR</option><option value="tar_gz">TAR.GZ</option>
-          </select></label>
+          </select></label>}
         </fieldset>
-        <p className="crop-help">{format === "zip" ? "Compressed archive for sharing across platforms." :
+        <p className="crop-help">{tool === "extract" ? "Save the contents to a new folder." : format === "zip" ? "Compressed archive for sharing across platforms." :
           format === "tar" ? "Uncompressed archive for Unix and Linux workflows." : "GZIP-compressed TAR archive."}</p>
-        <button className="primary" type="submit" disabled={!desktop || !files.length || working}>Save archive <Icon name="arrow" size={16} /></button>
+        <button className="primary" type="submit" disabled={!desktop || !files.length || working}>{tool === "extract" ? "Extract to folder" : "Save archive"} <Icon name="arrow" size={16} /></button>
         {running && <button type="button" className="secondary" disabled={cancelling} onClick={async () => {
           try { setCancelling(await invoke<boolean>("cancel_archive_create")); }
           catch (cause) { setError(String(cause)); }
@@ -125,7 +148,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
     <div className="feedback" role="status">{running ? cancelling ? "Cancelling…" : "Choose a destination or wait for archive verification." : ""}</div>
     {error && <p className="error-box" role="alert">{error}</p>}
     {result && <section className="result-panel" aria-label="Saved archive">
-      <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span><h2>Archive saved</h2></div>
+      <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span><h2>{tool === "extract" ? "Archive extracted" : "Archive saved"}</h2></div>
       <dl className="result-measures">
         <div><dt>Entries</dt><dd>{result.entries.toLocaleString()}</dd></div>
         <div><dt>Source size</dt><dd>{formatBytes(result.input_bytes)}</dd></div>

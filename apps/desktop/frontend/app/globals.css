@@ -485,3 +485,5 @@ html[data-theme=dark] .image-shell { --photo-accent: #e8b591; --photo-tint: #392
 @media (max-width: 760px) {
   .archive-layout { grid-template-columns: minmax(0, 1fr); }
 }
+.archive-actions[role=group] { margin-bottom: 16px; }
+.archive-actions button[aria-pressed=true] { background: var(--active-bg); color: var(--active-ink); border-color: var(--blue); }

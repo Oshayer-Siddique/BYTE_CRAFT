@@ -1,5 +1,7 @@
+mod reader;
 use crate::output::StagedOutput;
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+pub use reader::{ArchiveEntry, ArchiveReport, extract_archive};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -48,7 +50,7 @@ fn ensure_running(cancelled: &impl Fn() -> bool) -> io::Result<()> {
     if cancelled() {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
-            "Archive creation cancelled.",
+            "Archive job cancelled.",
         ));
     }
     Ok(())
@@ -72,6 +74,11 @@ fn portable_name(path: &Path) -> io::Result<&str> {
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| invalid("An input name cannot be stored as UTF-8."))?;
+    check_component(name)?;
+    Ok(name)
+}
+
+fn check_component(name: &str) -> io::Result<()> {
     let basename = name
         .split('.')
         .next()
@@ -89,7 +96,9 @@ fn portable_name(path: &Path) -> io::Result<&str> {
             )
         })
     });
-    if name.ends_with(['.', ' '])
+    if name.is_empty()
+        || name.len() > 255
+        || name.ends_with(['.', ' '])
         || name
             .chars()
             .any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c))
@@ -99,7 +108,7 @@ fn portable_name(path: &Path) -> io::Result<&str> {
             "The name {name} cannot be stored safely on Windows and Linux."
         )));
     }
-    Ok(name)
+    Ok(())
 }
 
 fn collect_sources(
@@ -198,7 +207,7 @@ impl<R: Read, F: Fn() -> bool> Read for Cancellable<'_, R, F> {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
         // Read::read_exact and io::copy retry Interrupted. A cancelled read must terminate.
         if (self.cancelled)() {
-            return Err(io::Error::other("Archive creation cancelled."));
+            return Err(io::Error::other("Archive job cancelled."));
         }
         let limit = data.len().min(64 * 1024);
         self.input.read(&mut data[..limit])

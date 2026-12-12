@@ -1,5 +1,7 @@
 use super::{Interaction, PdfJobs, SavedOutput, lock_error};
-use bytecraft_core::archive::{ArchiveFormat, MAX_ARCHIVE_ENTRIES, create_archive};
+use bytecraft_core::archive::{
+    ArchiveFormat, MAX_ARCHIVE_ENTRIES, create_archive, extract_archive,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,6 +20,7 @@ pub struct ArchiveJobs {
 #[serde(rename_all = "snake_case")]
 pub enum ArchiveSelection {
     Files,
+    Archive,
     Folder,
     Drop,
 }
@@ -60,6 +63,7 @@ fn source(path: &Path) -> Result<ArchiveSource, String> {
 pub async fn select_archive_sources(
     app: AppHandle,
     selection: ArchiveSelection,
+    single_archive: Option<bool>,
 ) -> Result<Option<Vec<ArchiveSource>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let workspace = app.state::<PdfJobs>();
@@ -71,6 +75,15 @@ pub async fn select_archive_sources(
                 .lock()
                 .map_err(lock_error)?
                 .take()
+                .transpose()?,
+            ArchiveSelection::Archive => dialog
+                .set_title("Choose archive")
+                .blocking_pick_file()
+                .map(|file| {
+                    file.into_path()
+                        .map(|path| vec![path])
+                        .map_err(|error| error.to_string())
+                })
                 .transpose()?,
             ArchiveSelection::Files => dialog
                 .set_title("Add files to the archive")
@@ -96,7 +109,14 @@ pub async fn select_archive_sources(
         let Some(paths) = paths else { return Ok(None) };
         let state = app.state::<ArchiveJobs>();
         let mut selected = state.paths.lock().map_err(lock_error)?;
-        let mut next = selected.clone();
+        let mut next = if single_archive == Some(true) {
+            if paths.len() != 1 || source(&paths[0])?.directory {
+                return Err("Choose one archive file.".into());
+            }
+            Vec::new()
+        } else {
+            selected.clone()
+        };
         for path in paths {
             if !next.contains(&path) {
                 next.push(path);
@@ -175,6 +195,55 @@ pub async fn run_archive_create(
         *workspace.last_output.lock().map_err(lock_error)? = Some(SavedOutput {
             path: result.path.clone(),
             extension: Some(if suffix == "tar.gz" { "gz" } else { suffix }),
+        });
+        Ok(Some(ArchiveResult {
+            path: result.path.to_string_lossy().into_owned(),
+            entries: result.entries,
+            input_bytes: result.input_bytes,
+            output_bytes: result.output_bytes,
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn run_archive_extract(
+    app: AppHandle,
+    password: Option<String>,
+) -> Result<Option<ArchiveResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&workspace.interaction)?;
+        let jobs = app.state::<ArchiveJobs>();
+        let paths = jobs.paths.lock().map_err(lock_error)?.clone();
+        let [path] = paths.as_slice() else {
+            return Err("Choose one archive file.".into());
+        };
+        let Some(folder) = app
+            .dialog()
+            .file()
+            .set_title("Choose where to extract")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let folder = folder.into_path().map_err(|error| error.to_string())?;
+        let mut name = path
+            .file_stem()
+            .ok_or("The archive needs a file name.")?
+            .to_os_string();
+        name.push("-files");
+        let cancel = Arc::new(AtomicBool::new(false));
+        *jobs.cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
+        let result = extract_archive(path, &folder.join(name), password.as_deref(), || {
+            cancel.load(Ordering::Acquire)
+        });
+        *jobs.cancel.lock().map_err(lock_error)? = None;
+        let result = result.map_err(|error| error.to_string())?;
+        *workspace.last_output.lock().map_err(lock_error)? = Some(SavedOutput {
+            path: result.path.clone(),
+            extension: None,
         });
         Ok(Some(ArchiveResult {
             path: result.path.to_string_lossy().into_owned(),
