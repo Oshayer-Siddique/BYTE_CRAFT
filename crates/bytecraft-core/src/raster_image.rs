@@ -1,7 +1,9 @@
 mod edit;
 pub use edit::{CropRect, OrientationEdit, Rotation, crop, rotate_flip};
 mod target;
+mod watermark;
 pub use target::{ImageTarget, TargetEncoding, TargetResult, compress_to_target};
+pub use watermark::{ImageWatermark, WatermarkContent, watermark};
 
 use crate::{
     format::{FileFormat, detect},
@@ -90,6 +92,7 @@ impl RasterImageFormat {
 pub enum ImageJobError {
     Io(io::Error),
     Codec(image::ImageError),
+    Browser(String),
     Invalid(&'static str),
     Cancelled,
     Timeout,
@@ -102,6 +105,7 @@ impl fmt::Display for ImageJobError {
             Self::Codec(error) => {
                 write!(f, "Image codec could not read or write this file. {error}")
             }
+            Self::Browser(message) => f.write_str(message),
             Self::Invalid(message) => f.write_str(message),
             Self::Cancelled => f.write_str("Image job cancelled."),
             Self::Timeout => f.write_str("Image job timed out."),

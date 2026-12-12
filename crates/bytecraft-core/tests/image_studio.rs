@@ -343,3 +343,69 @@ fn rotates_and_flips_pixels_in_screen_order() -> Result<(), Box<dyn std::error::
     }
     Ok(())
 }
+
+#[test]
+fn watermarks_with_a_logo_and_preserves_the_original() -> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::raster_image::{ImageWatermark, WatermarkContent};
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("image.png");
+    ImageBuffer::from_pixel(100, 60, Rgba([0u8, 0, 255, 255])).save(&source)?;
+    let original = fs::read(&source)?;
+    let mut stamp = Cursor::new(Vec::new());
+    ImageBuffer::from_pixel(20, 20, Rgba([255u8, 0, 0, 255]))
+        .write_to(&mut stamp, ImageFormat::Png)?;
+    let output = directory.path().join("marked.png");
+    raster_image::watermark(
+        &source,
+        &output,
+        RasterImageFormat::Png,
+        ImageWatermark {
+            content: WatermarkContent::Logo(stamp.get_ref()),
+            x_percent: 50.,
+            y_percent: 50.,
+            width_percent: 20.,
+            opacity: 50,
+        },
+        || false,
+    )?;
+    let image = image::open(output)?.into_rgba8();
+    assert_eq!(image.get_pixel(0, 0).0, [0, 0, 255, 255]);
+    let [red, _, blue, alpha] = image.get_pixel(50, 30).0;
+    assert!((125..=130).contains(&red) && (125..=130).contains(&blue) && alpha == 255);
+    assert_eq!(fs::read(source)?, original);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires BYTECRAFT_CHROMIUM"]
+fn renders_text_watermark_locally() -> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::raster_image::{ImageWatermark, WatermarkContent};
+    let chromium = std::path::PathBuf::from(
+        std::env::var_os("BYTECRAFT_CHROMIUM").expect("BYTECRAFT_CHROMIUM"),
+    );
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("image.png");
+    ImageBuffer::from_pixel(250, 160, Rgba([0u8, 0, 255, 255])).save(&source)?;
+    let output = directory.path().join("marked.png");
+    raster_image::watermark(
+        &source,
+        &output,
+        RasterImageFormat::Png,
+        ImageWatermark {
+            content: WatermarkContent::Text {
+                text: "Draft & review",
+                color: [255, 255, 255],
+                browser: &chromium,
+            },
+            x_percent: 50.,
+            y_percent: 50.,
+            width_percent: 80.,
+            opacity: 80,
+        },
+        || false,
+    )?;
+    let image = image::open(output)?.into_rgba8();
+    assert!(image.pixels().any(|pixel| pixel.0[0] > 100));
+    assert_eq!(image.get_pixel(0, 0).0, [0, 0, 255, 255]);
+    Ok(())
+}

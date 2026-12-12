@@ -1,6 +1,6 @@
 use super::{
-    Interaction, PdfJobs, SavedOutput, SourceFile, SourceKind, lock_error, pick_conversion_source,
-    replace_selection, webp_program,
+    Interaction, PdfJobs, SavedOutput, SourceFile, SourceKind, find_document_browser, lock_error,
+    pick_conversion_source, replace_selection, webp_program,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytecraft_core::raster_image::{
@@ -101,7 +101,22 @@ pub enum TargetFormat {
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WatermarkRequest {
+    Text { text: String, color: [u8; 3] },
+    Logo { base64: String },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ImageRequest {
+    Watermark {
+        format: Format,
+        content: WatermarkRequest,
+        x_percent: f64,
+        y_percent: f64,
+        width_percent: f64,
+        opacity: u8,
+    },
     Rotate {
         format: Format,
         degrees: u16,
@@ -225,6 +240,7 @@ pub async fn run_studio_image(
             None
         };
         let (format, suffix) = match &request {
+            ImageRequest::Watermark { format, .. } => ((*format).into(), "watermarked"),
             ImageRequest::Rotate { format, .. } => ((*format).into(), "transformed"),
             ImageRequest::Crop { format, .. } => ((*format).into(), "cropped"),
             ImageRequest::Convert { format, .. } => ((*format).into(), "converted"),
@@ -264,8 +280,63 @@ pub async fn run_studio_image(
         let cancel = Arc::new(AtomicBool::new(false));
         *jobs.image_cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
         let cancelled = || cancel.load(Ordering::Acquire);
+        let browser = if matches!(
+            &request,
+            ImageRequest::Watermark {
+                content: WatermarkRequest::Text { .. },
+                ..
+            }
+        ) {
+            find_document_browser().map(Some)
+        } else {
+            Ok(None)
+        };
         let result = (|| {
             let image = match request {
+                ImageRequest::Watermark {
+                    content,
+                    x_percent,
+                    y_percent,
+                    width_percent,
+                    opacity,
+                    ..
+                } => {
+                    use raster_image::{ImageJobError, ImageWatermark, WatermarkContent};
+                    let logo;
+                    let content = match &content {
+                        WatermarkRequest::Text { text, color } => WatermarkContent::Text {
+                            text,
+                            color: *color,
+                            browser: browser
+                                .as_ref()
+                                .map_err(|error| ImageJobError::Browser(error.clone()))?
+                                .as_deref()
+                                .ok_or(ImageJobError::Invalid("Chromium is unavailable."))?,
+                        },
+                        WatermarkRequest::Logo { base64 } => {
+                            if base64.len() > 11_184_812 {
+                                return Err(ImageJobError::Invalid("Choose a logo up to 8 MiB."));
+                            }
+                            logo = STANDARD.decode(base64).map_err(|_| {
+                                ImageJobError::Invalid("Could not decode the logo.")
+                            })?;
+                            WatermarkContent::Logo(&logo)
+                        }
+                    };
+                    raster_image::watermark(
+                        &source,
+                        &target,
+                        format,
+                        ImageWatermark {
+                            content,
+                            x_percent,
+                            y_percent,
+                            width_percent,
+                            opacity,
+                        },
+                        cancelled,
+                    )?
+                }
                 ImageRequest::Rotate {
                     degrees,
                     horizontal,

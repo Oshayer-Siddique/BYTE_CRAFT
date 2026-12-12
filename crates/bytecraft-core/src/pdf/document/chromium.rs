@@ -26,21 +26,11 @@ pub(in crate::pdf) fn render(
     output: &Path,
 ) -> Result<(), PdfError> {
     let mut browser = Browser::launch(executable, profile)?;
-    let mut cdp = browser.connect(operation, profile)?;
-    let target = cdp.request("Target.createTarget", json!({"url": "about:blank"}))?;
-    let target_id = string(&target, "targetId")?;
-    let session = cdp.request(
-        "Target.attachToTarget",
-        json!({"targetId": target_id, "flatten": true}),
-    )?;
-    cdp.session = Some(string(&session, "sessionId")?.to_owned());
+    let check = || operation.check_active();
+    let mut cdp = browser.connect(&check, profile, 1024 * 1024)?;
+    cdp.open_tab()?;
     cdp.request("Emulation.setEmulatedMedia", json!({"media": "print"}))?;
-    let tree = cdp.request("Page.getFrameTree", json!({}))?;
-    let frame = string(&tree["frameTree"]["frame"], "id")?;
-    cdp.request(
-        "Page.setDocumentContent",
-        json!({"frameId": frame, "html": html}),
-    )?;
+    cdp.set_document(html)?;
     if let Some(source) = mermaid {
         cdp.evaluate(source, false)?;
     }
@@ -96,6 +86,81 @@ pub(in crate::pdf) fn render(
     Ok(())
 }
 
+pub(crate) struct CapturedSvg {
+    pub natural_size: (u32, u32),
+    pub png: Vec<u8>,
+}
+
+pub(crate) fn capture_svg(
+    executable: &Path,
+    input: &[u8],
+    size: Option<(u32, u32)>,
+    check: &dyn Fn() -> Result<(), PdfError>,
+) -> Result<CapturedSvg, PdfError> {
+    check()?;
+    let profile = tempfile::Builder::new()
+        .prefix("bytecraft-image-browser-")
+        .tempdir()?;
+    let mut browser = Browser::launch(executable, profile.path())?;
+    let mut cdp = browser.connect(check, profile.path(), 96 * 1024 * 1024)?;
+    cdp.open_tab()?;
+    cdp.request("Network.enable", json!({}))?;
+    cdp.request(
+        "Network.setBlockedURLs",
+        json!({"urls": ["http://*", "https://*", "file://*", "ftp://*"]}),
+    )?;
+    let encoded = STANDARD.encode(input);
+    cdp.set_document(&format!(
+        r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+        <style>html,body{{margin:0;overflow:hidden}}img{{display:block;width:100vw;height:100vh;object-fit:contain}}</style>
+        <img src="data:image/svg+xml;base64,{encoded}" alt="">"#
+    ))?;
+    let natural = cdp.evaluate("(async()=>{const image=document.images[0];await image.decode();return [image.naturalWidth,image.naturalHeight]})()", true)?;
+    let dimension = |value: &Value| {
+        value
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| *value > 0)
+            .ok_or(PdfError::InvalidInput(
+                "Could not decode the SVG dimensions",
+            ))
+    };
+    let natural_size = (dimension(&natural[0])?, dimension(&natural[1])?);
+    let (width, height) = size.unwrap_or(natural_size);
+    if width == 0
+        || height == 0
+        || width > 16_384
+        || height > 16_384
+        || u64::from(width) * u64::from(height) > 16_000_000
+    {
+        return Err(PdfError::InvalidInput(
+            "SVG output must fit within 16 megapixels and 16,384 pixels per side",
+        ));
+    }
+    cdp.request(
+        "Emulation.setDeviceMetricsOverride",
+        json!({
+            "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false
+        }),
+    )?;
+    cdp.request(
+        "Emulation.setDefaultBackgroundColorOverride",
+        json!({
+            "color": {"r": 0, "g": 0, "b": 0, "a": 0}
+        }),
+    )?;
+    let result = cdp.request(
+        "Page.captureScreenshot",
+        json!({"format": "png", "captureBeyondViewport": false}),
+    )?;
+    let png = STANDARD
+        .decode(string(&result, "data")?)
+        .map_err(io::Error::other)?;
+    cdp.session = None;
+    cdp.send("Browser.close", json!({}))?;
+    Ok(CapturedSvg { natural_size, png })
+}
+
 struct Browser(Child);
 
 impl Browser {
@@ -131,12 +196,13 @@ impl Browser {
 
     fn connect<'a>(
         &mut self,
-        operation: &'a Operation<'a>,
+        check: &'a dyn Fn() -> Result<(), PdfError>,
         profile: &Path,
+        message_limit: usize,
     ) -> Result<Cdp<'a>, PdfError> {
         let endpoint = profile.join("DevToolsActivePort");
         loop {
-            operation.check_active()?;
+            check()?;
             if self.0.try_wait()?.is_some() {
                 return Err(PdfError::InvalidInput(
                     "Chromium could not start in headless mode. Check the browser installation.",
@@ -157,14 +223,16 @@ impl Browser {
                         socket.set_read_timeout(Some(Duration::from_secs(2)))?;
                         socket.set_write_timeout(Some(Duration::from_secs(2)))?;
                         let request = format!("ws://127.0.0.1:{port}{path}");
-                        let config = WebSocketConfig::default().max_message_size(Some(1024 * 1024));
+                        let config = WebSocketConfig::default()
+                            .max_message_size(Some(message_limit))
+                            .max_frame_size(Some(message_limit));
                         let (socket, _) = client_with_config(request, socket, Some(config))
                             .map_err(io::Error::other)?;
                         socket
                             .get_ref()
                             .set_read_timeout(Some(Duration::from_millis(100)))?;
                         return Ok(Cdp {
-                            operation,
+                            check,
                             socket,
                             next_id: 0,
                             session: None,
@@ -202,15 +270,36 @@ impl Drop for Browser {
 }
 
 struct Cdp<'a> {
-    operation: &'a Operation<'a>,
+    check: &'a dyn Fn() -> Result<(), PdfError>,
     socket: WebSocket<TcpStream>,
     next_id: u64,
     session: Option<String>,
 }
 
 impl Cdp<'_> {
+    fn open_tab(&mut self) -> Result<(), PdfError> {
+        let target = self.request("Target.createTarget", json!({"url": "about:blank"}))?;
+        let target_id = string(&target, "targetId")?;
+        let session = self.request(
+            "Target.attachToTarget",
+            json!({"targetId": target_id, "flatten": true}),
+        )?;
+        self.session = Some(string(&session, "sessionId")?.to_owned());
+        Ok(())
+    }
+
+    fn set_document(&mut self, html: &str) -> Result<(), PdfError> {
+        let tree = self.request("Page.getFrameTree", json!({}))?;
+        let frame = string(&tree["frameTree"]["frame"], "id")?;
+        self.request(
+            "Page.setDocumentContent",
+            json!({"frameId": frame, "html": html}),
+        )?;
+        Ok(())
+    }
+
     fn send(&mut self, method: &str, params: Value) -> Result<u64, PdfError> {
-        self.operation.check_active()?;
+        (self.check)()?;
         self.next_id += 1;
         let mut request = json!({"id": self.next_id, "method": method, "params": params});
         if let Some(session) = &self.session {
@@ -225,7 +314,7 @@ impl Cdp<'_> {
     fn request(&mut self, method: &str, params: Value) -> Result<Value, PdfError> {
         let id = self.send(method, params)?;
         loop {
-            self.operation.check_active()?;
+            (self.check)()?;
             let text = match self.socket.read() {
                 Ok(Message::Text(text)) => text,
                 Ok(Message::Close(_)) => {

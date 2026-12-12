@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type PointerEvent } from "react";
+import { acceptedTypes, readGraphic } from "./pdf-image-placement";
 import { formats, type Format, type ImageRequest, type Preview } from "./image-types";
 
 type EditorProps = { preview: Preview; busy: boolean; run: (request: ImageRequest) => void };
@@ -134,6 +135,99 @@ export function RotateEditor({ preview, busy, run }: EditorProps) {
         <button className="primary" disabled={busy || (!degrees && !horizontal && !vertical)}>Save transformed image</button>
         <button type="button" className="secondary" disabled={busy} onClick={() => { setDegrees(0); setHorizontal(false); setVertical(false); }}>Reset</button>
       </div>
+    </div>
+  </form>;
+}
+
+export function WatermarkEditor({ preview, busy, run }: EditorProps) {
+  const [mode, setMode] = useState<"text" | "logo">("text");
+  const [text, setText] = useState("");
+  const [color, setColor] = useState("#ffffff");
+  const [logo, setLogo] = useState<Awaited<ReturnType<typeof readGraphic>> | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [format, setFormat] = useState<Format>("png");
+  const [position, setPosition] = useState({ x: 50, y: 50 });
+  const [width, setWidth] = useState("35");
+  const [opacity, setOpacity] = useState("70");
+  const available = mode === "text" ? Boolean(text.trim()) : Boolean(logo);
+  const locked = busy || loading;
+  const clamp = (value: number) => Math.max(0, Math.min(100, value));
+
+  async function choose(file?: File) {
+    if (!file) return;
+    setLoading(true);
+    setError("");
+    setLogo(null);
+    try { setLogo(await readGraphic(file)); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setLoading(false); }
+  }
+
+  function place(event: PointerEvent<HTMLDivElement>) {
+    const box = event.currentTarget.getBoundingClientRect();
+    setPosition({
+      x: Math.round(clamp((event.clientX - box.left) / box.width * 100) * 10) / 10,
+      y: Math.round(clamp((event.clientY - box.top) / box.height * 100) * 10) / 10,
+    });
+  }
+
+  return <form className="image-workspace" onSubmit={(event) => {
+    event.preventDefault();
+    if (locked || !available) return;
+    const channel = (index: number) => Number.parseInt(color.slice(index, index + 2), 16);
+    const content = mode === "text"
+      ? { kind: "text" as const, text: text.trim(), color: [channel(1), channel(3), channel(5)] as [number, number, number] }
+      : { kind: "logo" as const, base64: logo!.url.split(",")[1] };
+    run({ kind: "watermark", format, content, x_percent: position.x, y_percent: position.y, width_percent: Number(width), opacity: Number(opacity) });
+  }}>
+    <figure className="image-preview">
+      <div className="image-interactive">
+        {/* eslint-disable-next-line @next/next/no-img-element -- bounded local source preview */}
+        <img src={`data:image/png;base64,${preview.png}`} alt="Watermark placement preview" draggable={false} />
+        <div className="image-crop-surface image-watermark-surface" tabIndex={locked ? -1 : 0} role="group" aria-label="Place watermark"
+          onPointerDown={(event) => {
+            if (locked || event.button !== 0 || !event.isPrimary) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            place(event);
+          }}
+          onPointerMove={(event) => { if (!locked && event.currentTarget.hasPointerCapture(event.pointerId)) place(event); }}
+          onKeyDown={(event) => {
+            const delta = event.shiftKey ? 5 : 1;
+            const x = event.key === "ArrowLeft" ? -delta : event.key === "ArrowRight" ? delta : 0;
+            const y = event.key === "ArrowUp" ? -delta : event.key === "ArrowDown" ? delta : 0;
+            if (locked || (!x && !y)) return;
+            event.preventDefault();
+            setPosition((current) => ({ x: clamp(current.x + x), y: clamp(current.y + y) }));
+          }}>
+          <div className="image-watermark-graphic" style={{
+            left: `${position.x}%`, top: `${position.y}%`, opacity: Number(opacity) / 100,
+            width: `${width}%`,
+          }}>
+            {mode === "logo" && logo ? (
+              // eslint-disable-next-line @next/next/no-img-element -- validated local image preview
+              <img src={logo.url} alt="" />
+            ) : mode === "text" && <span style={{ color, fontSize: `${Number(width) * 95 / (Array.from(text).length * 68 + 30)}cqw` }}>{text.trim()}</span>}
+          </div>
+        </div>
+      </div>
+      <figcaption>Drag to position the mark. Arrow keys move it by 1%.</figcaption>
+    </figure>
+    <div className="workspace-settings image-settings">
+      <fieldset className="editor-fields image-coordinate-fields" disabled={locked}>
+        <label>Watermark type<select value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}><option value="text">Text</option><option value="logo">Image or logo</option></select></label>
+        {mode === "text" ? <>
+          <label className="placement-text">Text<input value={text} onChange={(event) => setText(event.target.value)} maxLength={100} required /></label>
+          <label>Color<input type="color" value={color} onChange={(event) => setColor(event.target.value)} /></label>
+        </> : <label className="placement-text">Logo<input type="file" accept={acceptedTypes.join(",")} onChange={(event) => { void choose(event.target.files?.[0]); }} /></label>}
+        <label>Left (%)<input type="number" min="0" max="100" step="any" value={position.x} onChange={(event) => setPosition({ ...position, x: clamp(Number(event.target.value)) })} /></label>
+        <label>Top (%)<input type="number" min="0" max="100" step="any" value={position.y} onChange={(event) => setPosition({ ...position, y: clamp(Number(event.target.value)) })} /></label>
+        <label>Width (%)<input type="number" min="1" max="100" step="any" required value={width} onChange={(event) => setWidth(event.target.value)} /></label>
+        <label>Opacity (%)<input type="number" min="1" max="100" required value={opacity} onChange={(event) => setOpacity(event.target.value)} /></label>
+        <OutputFormat format={format} setFormat={setFormat} />
+      </fieldset>
+      {error && <p className="error-box" role="alert">{error}</p>}
+      <button className="primary" disabled={locked || !available}>Save watermarked image</button>
     </div>
   </form>;
 }
