@@ -52,7 +52,7 @@ export default function Home() {
   const [reader, setReader] = useState(false);
   const [thumbnails, setThumbnails] = useState(false);
   const sourceKind = files[0]?.kind;
-  const preview = usePdfPreview(reader || thumbnails || ((tool?.id === "crop" || tool?.id === "add-text" || tool?.id === "add-image" || tool?.id === "fill-sign" || tool?.id === "redact") && sourceKind === "pdf" && files.length === 1), selectionVersion);
+  const preview = usePdfPreview(reader || thumbnails || ((tool?.id === "crop" || tool?.id === "add-text" || tool?.id === "add-image" || tool?.id === "fill-sign" || tool?.id === "redact" || tool?.id === "text-watermark" || tool?.id === "image-watermark") && sourceKind === "pdf" && files.length === 1), selectionVersion);
   const title = useRef<HTMLHeadingElement>(null);
   const busy = activity !== "idle";
   const compatible = tools.filter((item) => !files.length || acceptsFiles(item.id, files.length, sourceKind));

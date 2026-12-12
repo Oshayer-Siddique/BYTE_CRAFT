@@ -130,6 +130,7 @@ export default function ImagePlacement({ preview, busy, run, signatureOnly = fal
       if (busy || loading || !graphic) return;
       run({ kind: "add_image", position: placement.position, base64: graphic.url.split(",")[1], width_fraction: Number(size) / 100 });
     }}>
+      <PlacementEditor {...placement} preview={preview} busy={busy || loading} settings={<>
       <fieldset disabled={busy || loading} className="editor-fields">
         <label>Source<select value={mode} onChange={(event) => {
           setMode(event.target.value === "signature" ? "signature" : "image");
@@ -144,13 +145,14 @@ export default function ImagePlacement({ preview, busy, run, signatureOnly = fal
       {mode === "signature" && <SignaturePad busy={busy} onUse={setGraphic} />}
       {graphic && <p className="crop-help" role="status">{graphic.name} ready to place.</p>}
       {error && <p className="error-box" role="alert">{error}</p>}
-      <PlacementEditor {...placement} preview={preview} busy={busy || loading}>{() => graphic && (
+      <div className="form-actions"><button className="primary" type="submit" disabled={busy || loading || !graphic}>{signatureOnly ? "Save filled and signed copy" : "Save PDF copy"}<Icon name="arrow" size={16} /></button></div>
+      </>}>{() => graphic && (
         <span className="placed-photo" style={{
           width: `${Number(size)}cqw`, aspectRatio: `${graphic.width} / ${graphic.height}`,
           backgroundImage: `url("${graphic.url}")`,
         }} />
       )}</PlacementEditor>
-      <div className="form-actions"><button className="primary" type="submit" disabled={busy || loading || !graphic}>{signatureOnly ? "Save filled and signed copy" : "Save PDF copy"}<Icon name="arrow" size={16} /></button></div>
+
     </form>
   </section>;
 }

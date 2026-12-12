@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { acceptedTypes, readGraphic } from "./pdf-image-placement";
-import type { PlacementFont } from "./pdf-placement";
+import { fonts, PlacementEditor, usePlacement, type PlacementFont } from "./pdf-placement";
+import type { Preview } from "./pdf-preview";
 import { Icon } from "./studio-icon";
 
 type WatermarkPlacement = { x: number; y: number; degrees: number; opacity: number };
@@ -16,11 +17,11 @@ type Effect = { kind: "header_footer"; header: string; footer: string; header_al
 export type FinishAction = { kind: "finish"; ranges: string | null; effect: Effect };
 export type FinishTool = "text-watermark" | "image-watermark" | "page-numbers" | "header-footer";
 
-export default function FinishEditor({ id, busy, run }: { id: FinishTool; busy: boolean; run: (action: FinishAction) => void }) {
+export default function FinishEditor({ id, busy, run, preview }: { id: FinishTool; busy: boolean; preview: Preview; run: (action: FinishAction) => void }) {
   const headerMode = id === "header-footer";
   const numberMode = id === "page-numbers";
   const imageMode = id === "image-watermark";
-  const [image, setImage] = useState<{ name: string; base64: string } | null>(null);
+  const [image, setImage] = useState<Awaited<ReturnType<typeof readGraphic>> | null>(null);
   const [width, setWidth] = useState("30");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -39,9 +40,7 @@ export default function FinishEditor({ id, busy, run }: { id: FinishTool; busy: 
   const [size, setSize] = useState(numberMode || headerMode ? "12" : "36");
   const [color, setColor] = useState("#374151");
   const [ranges, setRanges] = useState("");
-  const [x, setX] = useState("50");
-  const [y, setY] = useState("50");
-  const [rotation, setRotation] = useState("-35");
+  const placementEditor = usePlacement({ page: 1, x: 0.5, y: 0.5, degrees: -35 });
   const [opacity, setOpacity] = useState("30");
   const title = headerMode ? "Header and footer" : numberMode ? "Page numbering" : imageMode ? "Image watermark" : "Text watermark";
   const range = ranges.trim();
@@ -55,8 +54,7 @@ export default function FinishEditor({ id, busy, run }: { id: FinishTool; busy: 
     setError("");
     setImage(null);
     try {
-      const graphic = await readGraphic(file);
-      setImage({ name: graphic.name, base64: graphic.url.split(",")[1] });
+      setImage(await readGraphic(file));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -64,23 +62,7 @@ export default function FinishEditor({ id, busy, run }: { id: FinishTool; busy: 
     }
   }
 
-  return <section className="editor-panel" aria-label={title}>
-    <h2>{title}</h2>
-    <form onSubmit={(event) => {
-      event.preventDefault();
-      if (disabled) return;
-      const channel = (at: number) => Number.parseInt(color.slice(at, at + 2), 16);
-      const placement = { x: Number(x) / 100, y: Number(y) / 100, degrees: Number(rotation), opacity: Number(opacity) / 100 };
-      const edge = { font, size_points: Number(size), alignment, top, margin_points: Number(margin) };
-      const effect: Effect = headerMode
-        ? { kind: "header_footer", header, footer, header_align: alignment, footer_align: footerAlign, font, size_points: Number(size), margin_points: Number(margin) }
-        : numberMode
-        ? { kind: "page_numbers", start: Number(start), format: numberFormat, prefix, suffix, ...edge }
-        : imageMode
-        ? { kind: "image_watermark", base64: image!.base64, width_fraction: Number(width) / 100, placement }
-        : { kind: "text_watermark", text, font, size_points: Number(size), color: [channel(1), channel(3), channel(5)], placement };
-      run({ kind: "finish", ranges: range || null, effect });
-    }}>
+  const settings = <>
       <fieldset disabled={busy || loading} className="editor-fields">
         {headerMode ? <>
           <label className="placement-text">Header<textarea rows={2} maxLength={1000} value={header} onChange={(event) => setHeader(event.target.value)} /></label>
@@ -114,14 +96,41 @@ export default function FinishEditor({ id, busy, run }: { id: FinishTool; busy: 
         </>}
         {!numberMode && !headerMode && <>
         <label>Opacity (%)<input type="number" min="1" max="100" value={opacity} onChange={(event) => setOpacity(event.target.value)} required /></label>
-        <label>From left (%)<input type="number" min="0" max="100" step="any" value={x} onChange={(event) => setX(event.target.value)} required /></label>
-        <label>From top (%)<input type="number" min="0" max="100" step="any" value={y} onChange={(event) => setY(event.target.value)} required /></label>
-        <label>Rotation (°)<input type="number" min="-180" max="180" value={rotation} onChange={(event) => setRotation(event.target.value)} required /></label>
+
         </>}
         <label>Pages<input value={ranges} onChange={(event) => setRanges(event.target.value)} placeholder="1, 3-5" /><small>Leave blank to use every page.</small></label>
       </fieldset>
       {error && <p className="error-box" role="alert">{error}</p>}
       <div className="form-actions"><button className="primary" disabled={disabled} type="submit">Save PDF copy<Icon name="arrow" size={16} /></button></div>
+  </>;
+  return <section className="editor-panel" aria-label={title}>
+    <h2>{title}</h2>
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      if (disabled) return;
+      const channel = (at: number) => Number.parseInt(color.slice(at, at + 2), 16);
+      const { x, y, degrees } = placementEditor.position;
+      const placement = { x, y, degrees, opacity: Number(opacity) / 100 };
+      const edge = { font, size_points: Number(size), alignment, top, margin_points: Number(margin) };
+      const effect: Effect = headerMode
+        ? { kind: "header_footer", header, footer, header_align: alignment, footer_align: footerAlign, font, size_points: Number(size), margin_points: Number(margin) }
+        : numberMode
+        ? { kind: "page_numbers", start: Number(start), format: numberFormat, prefix, suffix, ...edge }
+        : imageMode
+        ? { kind: "image_watermark", base64: image!.url.split(",")[1], width_fraction: Number(width) / 100, placement }
+        : { kind: "text_watermark", text, font, size_points: Number(size), color: [channel(1), channel(3), channel(5)], placement };
+      run({ kind: "finish", ranges: range || null, effect });
+    }}>
+      {headerMode || numberMode ? settings : (
+        <PlacementEditor {...placementEditor} preview={preview} busy={busy || loading} settings={settings}>
+          {(pageWidth) => imageMode ? image && <span className="placed-photo" style={{
+            width: `${Number(width)}cqw`, aspectRatio: `${image.width} / ${image.height}`,
+            backgroundImage: `url("${image.url}")`, opacity: Number(opacity) / 100,
+          }} /> : <span className="placed-text" style={{
+            fontFamily: fonts[font], fontSize: `${Number(size) / pageWidth * 100}cqw`, color, opacity: Number(opacity) / 100,
+          }}>{text}</span>}
+        </PlacementEditor>
+      )}
     </form>
   </section>;
 }

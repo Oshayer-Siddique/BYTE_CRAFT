@@ -3,20 +3,22 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { PageCanvas, type Preview } from "./pdf-preview";
 import type { PdfAction } from "./pdf-editor";
+import { PageWorkspace } from "./pdf-workspace";
 import { Icon } from "./studio-icon";
 
 export type Position = { page: number; x: number; y: number; degrees: number };
 export type PlacementFont = "sans" | "serif" | "mono";
 const initialPosition: Position = { page: 1, x: 0.5, y: 0.5, degrees: 0 };
-const fonts: Record<PlacementFont, string> = { sans: "sans-serif", serif: "serif", mono: "monospace" };
+export const fonts: Record<PlacementFont, string> = { sans: "sans-serif", serif: "serif", mono: "monospace" };
 
-export function PlacementEditor({ preview, busy, position, setPosition, undo, children }: {
+export function PlacementEditor({ preview, busy, position, setPosition, undo, settings, children }: {
   preview: Preview;
   busy: boolean;
   position: Position;
   setPosition: (next: Position, remember?: boolean) => void;
   undo: () => void;
   children: (pageWidth: number) => ReactNode;
+  settings: ReactNode;
 }) {
   const { pdf, error } = preview;
   const [geometry, setGeometry] = useState<{ page: number; width: number } | null>(null);
@@ -46,12 +48,20 @@ export function PlacementEditor({ preview, busy, position, setPosition, undo, ch
     }, remember);
   }
 
-  return <div className="placement-editor">
-    {pdf && <div className="crop-toolbar">
-      <button type="button" className="secondary small" disabled={busy || page <= 1} onClick={() => setPosition({ ...position, page: page - 1 }, true)}>Previous page</button>
-      <span>Page {page} of {pdf.numPages}</span>
-      <button type="button" className="secondary small" disabled={busy || page >= pdf.numPages} onClick={() => setPosition({ ...position, page: page + 1 }, true)}>Next page</button>
-    </div>}
+  return <PageWorkspace pdf={pdf} page={page} busy={busy} onPage={(page) => setPosition({ ...position, page }, true)} settings={<>
+    {settings}
+    <fieldset disabled={busy} className="editor-fields placement-fields">
+      {<label>Page<input type="number" min="1" max={pdf?.numPages ?? 4294967295} value={page}
+        onChange={(event) => setPosition({ ...position, page: Math.min(pdf?.numPages ?? 4294967295, Math.max(1, event.target.valueAsNumber || 1)) }, true)} required /></label>}
+      <label>From left (%)<input type="number" min="0" max="100" step="any" value={Math.round(position.x * 10000) / 100}
+        onChange={(event) => setPosition({ ...position, x: event.target.valueAsNumber / 100 || 0 }, true)} required /></label>
+      <label>From top (%)<input type="number" min="0" max="100" step="any" value={Math.round(position.y * 10000) / 100}
+        onChange={(event) => setPosition({ ...position, y: event.target.valueAsNumber / 100 || 0 }, true)} required /></label>
+      <label>Rotation (°)<input type="number" min="-180" max="180" value={position.degrees}
+        onChange={(event) => setPosition({ ...position, degrees: event.target.valueAsNumber || 0 }, true)} required /></label>
+    </fieldset>
+    <button className="secondary small" type="button" disabled={busy} onClick={undo}>Undo position</button>
+  </>}>
     {error || failed === page ? <p className="crop-help">{error || "Preview unavailable for this page."} You can still set the position below.</p>
       : pdf && width ? <div className="crop-stage">
         <p className="crop-help">Click or drag on the page to position the item.</p>
@@ -73,22 +83,11 @@ export function PlacementEditor({ preview, busy, position, setPosition, undo, ch
           </div>
         </div>
       </div> : <p className="crop-help">Loading page preview…</p>}
-    <fieldset disabled={busy} className="editor-fields placement-fields">
-      {!pdf && <label>Page<input type="number" min="1" max="4294967295" value={page}
-        onChange={(event) => setPosition({ ...position, page: event.target.valueAsNumber || 1 }, true)} required /></label>}
-      <label>From left (%)<input type="number" min="0" max="100" step="any" value={Math.round(position.x * 10000) / 100}
-        onChange={(event) => setPosition({ ...position, x: event.target.valueAsNumber / 100 || 0 }, true)} required /></label>
-      <label>From top (%)<input type="number" min="0" max="100" step="any" value={Math.round(position.y * 10000) / 100}
-        onChange={(event) => setPosition({ ...position, y: event.target.valueAsNumber / 100 || 0 }, true)} required /></label>
-      <label>Rotation (°)<input type="number" min="-180" max="180" value={position.degrees}
-        onChange={(event) => setPosition({ ...position, degrees: event.target.valueAsNumber || 0 }, true)} required /></label>
-    </fieldset>
-    <button className="secondary small" type="button" disabled={busy} onClick={undo}>Undo position</button>
-  </div>;
+  </PageWorkspace>;
 }
 
-export function usePlacement() {
-  const [position, update] = useState(initialPosition);
+export function usePlacement(initial: Position = initialPosition) {
+  const [position, update] = useState(initial);
   const history = useRef<Position[]>([]);
   function setPosition(next: Position, remember = false) {
     if (remember) history.current = [...history.current.slice(-19), position];
@@ -118,6 +117,7 @@ export function TextPlacement({ preview, busy, run }: { preview: Preview; busy: 
         color: [channel(1), channel(3), channel(5)],
       });
     }}>
+      <PlacementEditor {...placement} preview={preview} busy={busy} settings={<>
       <fieldset disabled={busy} className="editor-fields">
         <label className="placement-text">Text<textarea rows={3} maxLength={2000} value={text} onChange={(event) => setText(event.target.value)} required /></label>
         <label>Font<select value={font} onChange={(event) => setFont(event.target.value as PlacementFont)}>
@@ -126,10 +126,11 @@ export function TextPlacement({ preview, busy, run }: { preview: Preview; busy: 
         <label>Size (pt)<input type="number" min="6" max="144" step="any" value={size} onChange={(event) => setSize(event.target.value)} required /></label>
         <label>Color<input type="color" value={color} onChange={(event) => setColor(event.target.value)} /></label>
       </fieldset>
-      <PlacementEditor {...placement} preview={preview} busy={busy}>{(width) =>
+      <div className="form-actions"><button className="primary" type="submit" disabled={busy || !text.trim()}>Save PDF copy<Icon name="arrow" size={16} /></button></div>
+      </>}>{(width) =>
         <span className="placed-text" style={{ fontFamily: fonts[font], fontSize: `${Number(size) / width * 100}cqw`, color }}>{text}</span>
       }</PlacementEditor>
-      <div className="form-actions"><button className="primary" type="submit" disabled={busy || !text.trim()}>Save PDF copy<Icon name="arrow" size={16} /></button></div>
+
     </form>
   </section>;
 }
