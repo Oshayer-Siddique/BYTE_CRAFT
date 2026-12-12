@@ -158,3 +158,113 @@ pub fn cancel_data_job(jobs: State<'_, DataJobs>) -> Result<bool, String> {
     }
     Ok(cancel.is_some())
 }
+
+use super::SavedOutput;
+use bytecraft_core::data::{Conversion, TableFormat, TableOptions, convert_table};
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum DataTableFormat {
+    Csv,
+    Tsv,
+    Json,
+}
+
+impl From<DataTableFormat> for TableFormat {
+    fn from(format: DataTableFormat) -> Self {
+        match format {
+            DataTableFormat::Csv => Self::Csv,
+            DataTableFormat::Tsv => Self::Tsv,
+            DataTableFormat::Json => Self::Json,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TableRequest {
+    from: DataTableFormat,
+    to: DataTableFormat,
+    header: bool,
+    input_delimiter: Option<char>,
+    output_delimiter: Option<char>,
+    quote: char,
+}
+
+#[derive(Serialize)]
+pub struct DataConversion {
+    path: String,
+    bytes: u64,
+    note: Option<&'static str>,
+}
+
+async fn run_conversion(
+    app: AppHandle,
+    extension: &'static str,
+    convert: impl FnOnce(&Path, &Path, &AtomicBool) -> std::io::Result<Conversion> + Send + 'static,
+) -> Result<Option<DataConversion>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&workspace.interaction)?;
+        let jobs = app.state::<DataJobs>();
+        let input = jobs
+            .path
+            .lock()
+            .map_err(lock_error)?
+            .clone()
+            .ok_or("Choose a source file first.")?;
+        let name = input.file_stem().unwrap_or_default().to_string_lossy();
+        let Some(destination) = app
+            .dialog()
+            .file()
+            .set_title("Save converted file")
+            .set_file_name(format!("{name}-converted.{extension}"))
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let mut destination = destination.into_path().map_err(|error| error.to_string())?;
+        if destination.extension().is_none() {
+            destination.set_extension(extension);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *jobs.cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
+        let converted = convert(&input, &destination, &cancel);
+        *jobs.cancel.lock().map_err(lock_error)? = None;
+        let converted = converted.map_err(|error| error.to_string())?;
+        *workspace.last_output.lock().map_err(lock_error)? = Some(SavedOutput {
+            path: converted.path.clone(),
+            extension: Some(extension),
+        });
+        Ok(Some(DataConversion {
+            path: converted.path.to_string_lossy().into_owned(),
+            bytes: converted.bytes,
+            note: converted.note,
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn run_data_table(
+    app: AppHandle,
+    request: TableRequest,
+) -> Result<Option<DataConversion>, String> {
+    let to = TableFormat::from(request.to);
+    run_conversion(app, to.extension(), move |input, output, cancel| {
+        convert_table(
+            input,
+            output,
+            request.from.into(),
+            to,
+            TableOptions {
+                header: request.header,
+                input_delimiter: request.input_delimiter,
+                output_delimiter: request.output_delimiter,
+                quote: request.quote,
+            },
+            || cancel.load(Ordering::Acquire),
+        )
+    })
+    .await
+}

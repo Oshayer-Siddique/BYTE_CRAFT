@@ -20,6 +20,7 @@ fn main() {
             pdf_jobs::data_jobs::data_source,
             pdf_jobs::data_jobs::clear_data_source,
             pdf_jobs::data_jobs::run_data_checksum,
+            pdf_jobs::data_jobs::run_data_table,
             pdf_jobs::data_jobs::cancel_data_job,
             pdf_jobs::archive_jobs::select_archive_sources,
             pdf_jobs::archive_jobs::remove_archive_sources,

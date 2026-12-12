@@ -665,3 +665,5 @@ html[data-theme=dark] .archive-studio {
   background: var(--surface);
   font: .85rem ui-monospace, monospace;
 }
+.data-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 550px) { .data-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
