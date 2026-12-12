@@ -18,6 +18,11 @@ import { acceptsFiles, groups, selectionHint, tools, type Group, type ToolId, ty
 type BatchProgress = { completed: number; total: number; file: string | null };
 
 type Filter = Group | "Favorites" | null;
+const previewTools = new Set<ToolId>([
+  "crop", "add-text", "add-image", "fill-sign", "redact", "text-watermark", "image-watermark",
+  "rotate", "resize", "reverse", "remove", "extract", "duplicate", "split", "ocr",
+  "pdf-jpg", "pdf-png", "pdf-webp", "page-numbers", "header-footer",
+]);
 const FAVORITES_KEY = "bytecraft.favorite-tools.v1";
 
 function FavoriteButton({ item, saved, toggle }: { item: StudioTool; saved: boolean; toggle: () => void }) {
@@ -56,9 +61,8 @@ export default function Home() {
   const [reader, setReader] = useState(false);
   const [thumbnails, setThumbnails] = useState(false);
   const sourceKind = files[0]?.kind;
-  const preview = usePdfPreview(reader || thumbnails || ((tool?.id === "crop" || tool?.id === "add-text" || tool?.id === "add-image" || tool?.id === "fill-sign" || tool?.id === "redact" || tool?.id === "text-watermark" || tool?.id === "image-watermark" || tool?.id === "rotate" || tool?.id === "resize" || tool?.id === "reverse"
-    || tool?.id === "remove" || tool?.id === "extract" || tool?.id === "duplicate" || tool?.id === "split" || tool?.id === "ocr"
-    || tool?.id === "pdf-jpg" || tool?.id === "pdf-png" || tool?.id === "pdf-webp" || tool?.id === "page-numbers" || tool?.id === "header-footer") && sourceKind === "pdf" && files.length === 1), selectionVersion);
+  const reviewPages = Boolean(tool && sourceKind === "pdf" && files.length === 1 && previewTools.has(tool.id));
+  const preview = usePdfPreview(reader || thumbnails || reviewPages, selectionVersion);
   const title = useRef<HTMLHeadingElement>(null);
   const busy = activity !== "idle";
   const compatible = tools.filter((item) => !files.length || acceptsFiles(item.id, files.length, sourceKind));

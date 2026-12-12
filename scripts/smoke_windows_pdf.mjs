@@ -284,9 +284,19 @@ try {
   await openTool("Compare PDFs");
   await poll(() => evaluate('document.querySelector(".compare-changes")?.textContent.includes("1 changed page") && document.querySelectorAll(".compare-pages canvas:not([hidden])").length === 2'), "The PDF comparison did not find the changed page.");
   await switchTool("Batch Processing");
+  await evaluate(`(() => {
+    window.batchUpdates = [];
+    const observer = new MutationObserver(() => {
+      const status = document.querySelector(".progress-box")?.textContent;
+      if (status?.includes("files complete")) window.batchUpdates.push(status);
+    });
+    observer.observe(document.querySelector(".feedback"), { childList: true, subtree: true, characterData: true });
+  })()`);
   await click("Run batch");
   await nativeDialog(app.pid);
   await waitForResult("Batch Processing");
+  assert(await evaluate('window.batchUpdates.some(status => status.includes(".pdf") && status.includes("files complete"))'), "The current batch file was not reported.");
+  assert(await evaluate('[...document.querySelectorAll(".result-actions button")].some(button => button.textContent === "Open output")'), "The batch result was missing its Open output action.");
   const batch = join(directory, "second-batch");
   assert.deepEqual((await readdir(batch)).sort(), ["01-second-output", "02-input-output"]);
   await switchTool("Merge PDFs");
@@ -318,8 +328,24 @@ try {
   await click("Next page", true);
   await poll(() => evaluate('document.querySelector(".reader-tools input").value === "2" && document.querySelector(".reader-area").scrollTop > 100'), "Next did not scroll to page 2.");
   await selectOption('[aria-label="Page view"]', "page");
+  await selectOption(".reader-zoom select", "width");
+  await poll(() => evaluate(`(() => {
+    const canvas = document.querySelector(${JSON.stringify(pageCanvas)});
+    const area = document.querySelector(".reader-area");
+    return canvas && canvas.getBoundingClientRect().width > area.clientWidth * 0.85;
+  })()`), "Fit Width did not fill the reader horizontally.");
+  await key("f", "KeyF", 70, 2);
+  await poll(() => evaluate('document.activeElement?.getAttribute("aria-label") === "Find in PDF"'), "Find did not receive keyboard focus.");
+  await command("Input.insertText", { text: "Input marker." });
+  await click("Search");
+  await poll(() => evaluate('document.querySelector(".reader-find [role=status]")?.textContent === "1 of 1" && Boolean(document.querySelector(".reader-highlights .current"))'), "Find did not highlight the matching text.");
+  await click("Close Find", true);
   await key("Escape", "Escape", 27);
   await poll(() => evaluate('!document.querySelector(".reader[open]")'), "Escape did not close the reader.");
+  await click("Preview PDF");
+  await poll(() => evaluate('document.querySelector(".reader-tools input")?.value === "2"'), "The reader did not reopen at the last page.");
+  await key("Escape", "Escape", 27);
+  await poll(() => evaluate('!document.querySelector(".reader[open]")'), "The restored reader did not close.");
   await openTool("Split PDF");
   await click("Split PDF");
   await nativeDialog(app.pid);
@@ -529,6 +555,10 @@ try {
   await writeFile(markdown, markdownSource);
   await click("Choose document");
   await nativeDialog(app.pid, markdown);
+  await click("Preview layout");
+  await poll(() => evaluate('Boolean(document.querySelector(".reader-area canvas:not([hidden])"))'), "The document layout preview did not render.", 35_000);
+  await key("Escape", "Escape", 27);
+  await poll(() => evaluate('!document.querySelector(".reader[open]")'), "The export preview did not close.");
   const documentPdf = join(directory, "document.pdf");
   await save("Export PDF", documentPdf, 1);
   await click("Use saved PDF");
@@ -538,6 +568,10 @@ try {
   await key("Escape", "Escape", 27);
   await openTool("Add Text to PDF");
   await poll(() => evaluate('Boolean(document.querySelector(".placement-paper canvas:not([hidden])"))'), "Text placement preview did not render.");
+  assert(await evaluate('Boolean(document.querySelector(".workspace-filmstrip") && document.querySelector(".workspace-settings"))'), "The placement workspace did not show its thumbnails and settings.");
+  await evaluate('document.querySelector("[aria-label=\"Placement preview\"]").focus()');
+  await key("ArrowRight", "ArrowRight", 39);
+  await poll(() => evaluate('[...document.querySelectorAll(".placement-fields label")].find(label => label.textContent.includes("From left")).querySelector("input").value === "51"'), "Arrow keys did not move the placement.");
   await evaluate('document.querySelector(".placement-text textarea").focus()');
   await command("Input.insertText", { text: "Placed from the desktop" });
   await evaluate('document.querySelector(".crop-surface").scrollIntoView({ block: "center" })');
@@ -707,6 +741,15 @@ try {
   await save("Save filled copy", filled, 1);
   assert.match((await execute(qpdf, ["--json=2", "--json-key=acroform", filled])).stdout, /Desktop form value/);
 
+  await changeFiles(input);
+  await openTool("Permanent Redaction");
+  await click("Add mark");
+  await poll(() => evaluate('document.querySelector(".redaction-list")?.textContent.includes("Page 1 · Mark 1")'), "A precise redaction mark did not appear in the review list.");
+  const redacted = join(directory, "reviewed-redaction.pdf");
+  await save("Save redacted copy", redacted, 1);
+  const inspection = await execute(qpdf, ["--qdf", "--stream-data=uncompress", redacted, join(directory, "redacted.qdf")]);
+  assert.equal(inspection.stderr.trim(), "");
+  assert(!(await readFile(join(directory, "redacted.qdf"))).includes("Input marker."));
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readFile(second), secondOriginal);
   console.log(`Desktop native dialogs, PDF jobs and thumbnail drag-and-drop passed (${original.length} → ${output.length} bytes).`);

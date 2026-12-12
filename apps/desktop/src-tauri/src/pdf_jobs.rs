@@ -1235,7 +1235,6 @@ async fn preview_source(
 
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
-        let _interaction = index.is_none().then(|| Interaction::acquire(&jobs.interaction)).transpose()?;
         let path = {
             let selection = jobs.selection.lock().map_err(lock_error)?;
             let path = match (index, selection.paths.as_slice()) {

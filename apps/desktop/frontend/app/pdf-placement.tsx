@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { PageCanvas, type Preview } from "./pdf-preview";
 import type { PdfAction } from "./pdf-editor";
 import { PageWorkspace } from "./pdf-workspace";
@@ -10,6 +10,25 @@ export type Position = { page: number; x: number; y: number; degrees: number };
 export type PlacementFont = "sans" | "serif" | "mono";
 const initialPosition: Position = { page: 1, x: 0.5, y: 0.5, degrees: 0 };
 export const fonts: Record<PlacementFont, string> = { sans: "sans-serif", serif: "serif", mono: "monospace" };
+
+function PositionField({ label, value, min, max, step = "any", change }: {
+  label: string; value: number; min: number; max: number; step?: number | "any";
+  change: (value: number, remember: boolean) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const recorded = useRef(false);
+  return <label>{label}<input type="number" min={min} max={max} step={step} value={draft ?? value} required
+    onFocus={() => { recorded.current = false; }}
+    onChange={(event) => {
+      setDraft(event.target.value);
+      const parsed = event.target.valueAsNumber;
+      if (event.target.validity.valid && Number.isFinite(parsed) && parsed !== value) {
+        change(parsed, !recorded.current);
+        recorded.current = true;
+      }
+    }}
+    onBlur={() => setDraft(null)} /></label>;
+}
 
 export function PlacementEditor({ preview, busy, position, setPosition, undo, settings, children }: {
   preview: Preview;
@@ -26,6 +45,7 @@ export function PlacementEditor({ preview, busy, position, setPosition, undo, se
   const { page } = position;
   const width = page === geometry?.page ? geometry.width : null;
   const dragging = useRef(false);
+  const hint = useId();
 
   useEffect(() => {
     if (!pdf) return;
@@ -48,26 +68,38 @@ export function PlacementEditor({ preview, busy, position, setPosition, undo, se
     }, remember);
   }
 
+  function nudge(event: KeyboardEvent<HTMLDivElement>) {
+    if (busy || event.ctrlKey || event.metaKey || event.altKey) return;
+    const distance = event.shiftKey ? 0.05 : 0.01;
+    const x = event.key === "ArrowLeft" ? -distance : event.key === "ArrowRight" ? distance : 0;
+    const y = event.key === "ArrowUp" ? -distance : event.key === "ArrowDown" ? distance : 0;
+    if (!x && !y) return;
+    event.preventDefault();
+    const clamp = (value: number) => Math.min(1, Math.max(0, Math.round(value * 10000) / 10000));
+    setPosition({ ...position, x: clamp(position.x + x), y: clamp(position.y + y) }, !event.repeat);
+  }
+
   return <PageWorkspace pdf={pdf} page={page} busy={busy} onPage={(page) => setPosition({ ...position, page }, true)} settings={<>
     {settings}
     <fieldset disabled={busy} className="editor-fields placement-fields">
-      {<label>Page<input type="number" min="1" max={pdf?.numPages ?? 4294967295} value={page}
-        onChange={(event) => setPosition({ ...position, page: Math.min(pdf?.numPages ?? 4294967295, Math.max(1, event.target.valueAsNumber || 1)) }, true)} required /></label>}
-      <label>From left (%)<input type="number" min="0" max="100" step="any" value={Math.round(position.x * 10000) / 100}
-        onChange={(event) => setPosition({ ...position, x: event.target.valueAsNumber / 100 || 0 }, true)} required /></label>
-      <label>From top (%)<input type="number" min="0" max="100" step="any" value={Math.round(position.y * 10000) / 100}
-        onChange={(event) => setPosition({ ...position, y: event.target.valueAsNumber / 100 || 0 }, true)} required /></label>
-      <label>Rotation (°)<input type="number" min="-180" max="180" value={position.degrees}
-        onChange={(event) => setPosition({ ...position, degrees: event.target.valueAsNumber || 0 }, true)} required /></label>
+      <PositionField label="Page" value={page} min={1} max={pdf?.numPages ?? 4294967295} step={1}
+        change={(page, remember) => setPosition({ ...position, page }, remember)} />
+      <PositionField label="From left (%)" value={Math.round(position.x * 10000) / 100} min={0} max={100}
+        change={(x, remember) => setPosition({ ...position, x: x / 100 }, remember)} />
+      <PositionField label="From top (%)" value={Math.round(position.y * 10000) / 100} min={0} max={100}
+        change={(y, remember) => setPosition({ ...position, y: y / 100 }, remember)} />
+      <PositionField label="Rotation (°)" value={position.degrees} min={-180} max={180}
+        change={(degrees, remember) => setPosition({ ...position, degrees }, remember)} />
     </fieldset>
     <button className="secondary small" type="button" disabled={busy} onClick={undo}>Undo position</button>
   </>}>
     {error || failed === page ? <p className="crop-help">{error || "Preview unavailable for this page."} You can still set the position below.</p>
       : pdf && width ? <div className="crop-stage">
-        <p className="crop-help">Click or drag on the page to position the item.</p>
+        <p className="crop-help" id={hint}>Drag to place the item, or focus the preview and use arrow keys. Hold Shift to move 5% at a time.</p>
         <div className="crop-paper placement-paper">
           <PageCanvas key={page} pdf={pdf} page={page} width={460} height={490} />
-          <div className="crop-surface" aria-hidden="true"
+          <div className="crop-surface" role="group" tabIndex={busy ? -1 : 0} aria-label="Placement preview" aria-describedby={hint} aria-disabled={busy}
+            onKeyDown={nudge}
             onPointerDown={(event) => {
               if (busy || !event.isPrimary || event.button !== 0) return;
               dragging.current = true;
@@ -79,7 +111,7 @@ export function PlacementEditor({ preview, busy, position, setPosition, undo, se
             <div className="placed-item" style={{
               left: `${position.x * 100}%`, top: `${position.y * 100}%`,
               transform: `translate(-50%, -50%) rotate(${position.degrees}deg)`,
-            }}>{children(width)}</div>
+            }} aria-hidden="true">{children(width)}</div>
           </div>
         </div>
       </div> : <p className="crop-help">Loading page preview…</p>}

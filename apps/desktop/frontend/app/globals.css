@@ -46,7 +46,7 @@ html[data-theme=dark] {
 * { box-sizing: border-box; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .52; }
-:where(button, a, input, select):focus-visible { outline: 3px solid #6379e7; outline-offset: 3px; }
+:where(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 3px solid #6379e7; outline-offset: 3px; }
 h1:focus { outline: none; }
 .skip-link { position: fixed; left: 12px; top: -100px; z-index: 3; background: var(--surface); padding: 10px; }
 .skip-link:focus { top: 10px; }
@@ -360,3 +360,9 @@ html[data-theme=dark] .drop-overlay > div { color: #c7d3ff; }
 
 .batch-progress { width: 100%; height: .5rem; accent-color: var(--blue); }
 .result-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+
+.placement-paper .crop-surface:focus-visible { outline-offset: -4px; }
+.precise-redaction { display: grid; gap: .55rem; }
+.precise-redaction legend { font-size: .82rem; font-weight: 600; padding-bottom: .35rem; }
+.precise-redaction > button { justify-self: start; }

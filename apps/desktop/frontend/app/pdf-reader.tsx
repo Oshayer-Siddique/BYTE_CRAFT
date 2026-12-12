@@ -124,7 +124,11 @@ export default function PdfReader({ name, readerKey, preview: { pdf, error }, on
     if (!Number.isInteger(next) || next < 1 || next > total) return;
     activePage.current = next;
     setStoredPage(next);
-    area.current?.scrollTo(0, mode === "scroll" ? offsets[next - 1] : 0);
+    const element = area.current;
+    if (!element) return;
+    const slot = element.querySelector(`[data-reader-page="${next}"]`);
+    const top = slot ? element.scrollTop + slot.getBoundingClientRect().top - element.getBoundingClientRect().top : 0;
+    element.scrollTo(0, top);
   }
 
   function goThumbnail(event: MouseEvent<HTMLButtonElement>) { go(Number(event.currentTarget.value)); }
@@ -249,7 +253,7 @@ export default function PdfReader({ name, readerKey, preview: { pdf, error }, on
         {mode === "scroll" && pdf && space.width > 0
           ? <div className="reader-scroll">
             {heights.map((height, index) => (
-              <div className="reader-slot" key={index + 1} style={{ height: height + GAP }} aria-label={`Page ${index + 1}`}>
+              <div className="reader-slot" key={index + 1} style={{ height: height + GAP }} data-reader-page={index + 1} aria-label={`Page ${index + 1}`}>
                 {Math.abs(page - index - 1) <= 2 && renderPage(index + 1)}
               </div>
             ))}

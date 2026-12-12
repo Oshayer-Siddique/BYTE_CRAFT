@@ -8,6 +8,37 @@ type Point = { x: number; y: number };
 type Area = Point & { page: number; width: number; height: number };
 export type RedactionAction = { kind: "redact"; areas: Area[] };
 
+const edges = [["x", "From left (%)"], ["y", "From top (%)"], ["width", "Width (%)"], ["height", "Height (%)"]] as const;
+
+function PreciseMark({ page, disabled, add }: { page: number; disabled: boolean; add: (area: Area) => void }) {
+  const [values, setValues] = useState({ x: "10", y: "10", width: "20", height: "10" });
+  const [error, setError] = useState("");
+  return <form className="precise-redaction" aria-label="Enter redaction coordinates" onSubmit={(event) => {
+    event.preventDefault();
+    const x = Number(values.x);
+    const y = Number(values.y);
+    const width = Number(values.width);
+    const height = Number(values.height);
+    if (disabled || Object.values(values).some((value) => value === "")) return;
+    if (x + width > 100.000001 || y + height > 100.000001) {
+      setError("The rectangle must fit inside the page.");
+      return;
+    }
+    add({ page, x: x / 100, y: y / 100, width: width / 100, height: height / 100 });
+    setError("");
+  }}>
+    <fieldset disabled={disabled} className="editor-fields">
+      <legend>Enter a mark on page {page}</legend>
+      {edges.map(([key, label]) => <label key={key}>{label}<input value={values[key]}
+        type="number" min={key === "width" || key === "height" ? 0.2 : 0} max="100" step="any" required
+        onChange={(event) => { setValues((previous) => ({ ...previous, [key]: event.target.value })); setError(""); }}
+      /></label>)}
+    </fieldset>
+    {error && <p className="error-box" role="alert">{error}</p>}
+    <button type="submit" className="secondary small" disabled={disabled}>Add mark</button>
+  </form>;
+}
+
 export default function RedactionEditor({ busy, preview, run }: { busy: boolean; preview: Preview; run: (action: RedactionAction) => void }) {
   const [page, setPage] = useState(1);
   const [areas, setAreas] = useState<Area[]>([]);
@@ -28,6 +59,11 @@ export default function RedactionEditor({ busy, preview, run }: { busy: boolean;
     return { page, x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
   }
 
+  function addMark(area: Area) {
+    setAreas((previous) => previous.length >= 500 ? previous : [...previous, area]);
+    setSelected(null);
+  }
+
   function removeMark(index: number) {
     setAreas((previous) => previous.filter((_, position) => position !== index));
     setSelected(null);
@@ -39,7 +75,8 @@ export default function RedactionEditor({ busy, preview, run }: { busy: boolean;
     {error ? <p className="error-box" role="alert">{error}</p> : !pdf ? <p role="status">Loading page preview…</p> : <>
       <PageWorkspace pdf={pdf} page={page} onPage={setPage} busy={busy} settings={<>
         <h3>Redaction marks</h3>
-        {!areas.length && <p className="crop-help">Marks appear here as you draw them.</p>}
+        <PreciseMark page={page} disabled={busy || areas.length >= 500} add={addMark} />
+        {!areas.length && <p className="crop-help">Marks appear here as you add them.</p>}
         {areas.length > 0 && <ol className="redaction-list">
           {areas.map((area, index) => <li key={index}>
             <button type="button" className="secondary small" aria-pressed={index === selected} disabled={busy} onClick={() => {
@@ -68,7 +105,7 @@ export default function RedactionEditor({ busy, preview, run }: { busy: boolean;
             onPointerMove={(event) => { if (start.current) setDraft(rectangle(event)); }}
             onPointerUp={(event) => {
               const area = rectangle(event);
-              if (area && area.width >= 0.002 && area.height >= 0.002) setAreas((previous) => [...previous, area]);
+              if (area && area.width >= 0.002 && area.height >= 0.002) addMark(area);
               start.current = null;
               setDraft(null);
             }}

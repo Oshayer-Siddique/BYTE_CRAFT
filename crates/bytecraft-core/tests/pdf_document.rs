@@ -52,6 +52,18 @@ fn paginates_wide_documents_and_keeps_the_source() -> Result<(), Box<dyn std::er
     let result = render(&md, &md_pdf, DocumentPaper::A4)?;
     assert!(result.pages >= 5);
     let sizes = page_sizes(Path::new(&qpdf), &md_pdf)?;
+    let preview = engine.preview_document(
+        &md,
+        DocumentPaper::A4,
+        DocumentRenderer {
+            executable: Path::new(&chrome),
+            mermaid: Some(&mermaid),
+        },
+        || false,
+    )?;
+    let inspected_preview = dir.join("preview-copy.pdf");
+    fs::write(&inspected_preview, preview)?;
+    assert_eq!(page_sizes(Path::new(&qpdf), &inspected_preview)?, sizes);
     assert!(sizes[0].0 < sizes[0].1, "{sizes:?}");
     assert!(
         sizes.last().unwrap().0 < sizes.last().unwrap().1,
