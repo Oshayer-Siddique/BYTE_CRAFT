@@ -14,7 +14,9 @@ fn ensure_running(cancelled: &impl Fn() -> bool) -> io::Result<()> {
     Ok(())
 }
 
+mod structured;
 mod table;
+pub use structured::{StructuredFormat, convert_structured};
 mod value;
 pub use table::{TableFormat, TableOptions, convert_table};
 

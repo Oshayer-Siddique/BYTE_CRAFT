@@ -11,7 +11,9 @@ type ChecksumResult = { value: string; bytes: number; matches: boolean | null };
 const algorithms = { sha256: "SHA-256", sha512: "SHA-512", blake3: "BLAKE3", md5: "MD5" };
 type Algorithm = keyof typeof algorithms;
 
-type Tool = "table" | "checksum";
+type Tool = "structured" | "table" | "checksum";
+type StructuredFormat = "json" | "yaml" | "toml" | "xml";
+const structuredFormats: StructuredFormat[] = ["json", "yaml", "toml", "xml"];
 type TableFormat = "csv" | "tsv" | "json";
 type ConvertedFile = { path: string; bytes: number; note: string | null };
 const tableFormats: TableFormat[] = ["csv", "tsv", "json"];
@@ -21,12 +23,19 @@ function tableFormat(file: Source | null): TableFormat {
   return tableFormats.find(format => format === extension) ?? "csv";
 }
 
+function structuredFormat(file: Source | null): StructuredFormat {
+  const extension = file?.name.split(".").at(-1)?.toLowerCase();
+  return extension === "yml" ? "yaml" : structuredFormats.find(format => format === extension) ?? "json";
+}
+
 export default function DataStudio({ desktop, onBusy }: {
   desktop: boolean;
   onBusy: (value: boolean) => void;
 }) {
   const [source, setSource] = useState<Source | null>(null);
-  const [tool, setTool] = useState<Tool>("checksum");
+  const [tool, setTool] = useState<Tool>("structured");
+  const [structuredFrom, setStructuredFrom] = useState<StructuredFormat>("json");
+  const [structuredTo, setStructuredTo] = useState<StructuredFormat>("yaml");
   const [from, setFrom] = useState<TableFormat>("csv");
   const [to, setTo] = useState<TableFormat>("json");
   const [header, setHeader] = useState(true);
@@ -67,6 +76,9 @@ export default function DataStudio({ desktop, onBusy }: {
       if (next) {
         setSource(next);
         setFrom(tableFormat(next));
+        const format = structuredFormat(next);
+        setStructuredFrom(format);
+        setStructuredTo(previous => previous === format ? (format === "json" ? "yaml" : "json") : previous);
         if (tableFormat(next) === "json") setTo(previous => previous === "json" ? "csv" : previous);
         setConverted(null);
         setChecksum(null);
@@ -84,7 +96,16 @@ export default function DataStudio({ desktop, onBusy }: {
     if (!desktop) return;
     let live = true;
     void invoke<Source | null>("data_source").then(
-      file => { if (live && !interaction.current) { setSource(file); setFrom(tableFormat(file)); if (tableFormat(file) === "json") setTo(previous => previous === "json" ? "csv" : previous); } },
+      file => {
+        if (live && !interaction.current) {
+          setSource(file);
+          setFrom(tableFormat(file));
+          if (tableFormat(file) === "json") setTo(previous => previous === "json" ? "csv" : previous);
+          const format = structuredFormat(file);
+          setStructuredFrom(format);
+          setStructuredTo(previous => previous === format ? (format === "json" ? "yaml" : "json") : previous);
+        }
+      },
       cause => { if (live) setError(String(cause)); },
     );
     const subscription = listen<string>("studio-file-drag", ({ payload }) => {
@@ -112,6 +133,8 @@ export default function DataStudio({ desktop, onBusy }: {
           setConverted(await invoke<ConvertedFile | null>("run_data_table", {
             request: { from, to, header, input_delimiter: inputDelimiter || null, output_delimiter: outputDelimiter || null, quote },
           }));
+        } else if (tool === "structured") {
+          setConverted(await invoke<ConvertedFile | null>("run_data_structured", { from: structuredFrom, to: structuredTo }));
         } else {
           setChecksum(await invoke<ChecksumResult>("run_data_checksum", { algorithm, expected: expected.trim() || null }));
         }
@@ -132,12 +155,13 @@ export default function DataStudio({ desktop, onBusy }: {
   return <div className="archive-studio data-studio">
     {dragging && <div className="drop-overlay"><div><Icon name="file" size={32} /><strong>Drop one file into Data Studio</strong></div></div>}
     <nav className="archive-tools data-tools" aria-label="Data tools">
+      <button type="button" aria-pressed={tool === "structured"} disabled={working} onClick={() => switchTool("structured")}><span className="archive-tool-icon"><Icon name="document" size={19} /></span><span><strong>Structured data</strong><small>JSON, YAML, TOML, XML</small></span></button>
       <button type="button" aria-pressed={tool === "table"} disabled={working} onClick={() => switchTool("table")}><span className="archive-tool-icon"><Icon name="grid" size={19} /></span><span><strong>CSV, TSV &amp; JSON</strong><small>Convert rows and records</small></span></button>
       <button type="button" aria-pressed={tool === "checksum"} disabled={working} onClick={() => switchTool("checksum")}><span className="archive-tool-icon"><Icon name="shield" size={19} /></span><span><strong>Checksum</strong><small>Calculate or verify a digest</small></span></button>
     </nav>
     <section className="archive-workbench" aria-labelledby="data-tool-title">
-      <header className="archive-workflow"><span className="archive-tool-icon"><Icon name={tool === "table" ? "grid" : "shield"} size={22} /></span>
-        <div><h2 id="data-tool-title">{tool === "table" ? "Convert tabular data" : "File checksum"}</h2><p>{tool === "table" ? "Convert UTF-8 tables between CSV, TSV, and JSON." : "Calculate a digest or compare it with an expected value."}</p></div>
+      <header className="archive-workflow"><span className="archive-tool-icon"><Icon name={tool === "table" ? "grid" : tool === "structured" ? "document" : "shield"} size={22} /></span>
+        <div><h2 id="data-tool-title">{tool === "table" ? "Convert tabular data" : tool === "structured" ? "Convert structured data" : "File checksum"}</h2><p>{tool === "table" ? "Convert UTF-8 tables between CSV, TSV, and JSON." : tool === "structured" ? "Convert configuration files and structured documents." : "Calculate a digest or compare it with an expected value."}</p></div>
       </header>
       <div className="archive-layout">
         <section className="archive-input" aria-labelledby="data-input-title">
@@ -158,8 +182,20 @@ export default function DataStudio({ desktop, onBusy }: {
           </div>}
         </section>
         <form className="archive-settings" onSubmit={event => { event.preventDefault(); submit(); }}>
-          <div className="archive-panel-heading"><h3>{tool === "table" ? "Conversion options" : "Checksum options"}</h3></div>
-          {tool === "table" ? <fieldset className="editor-fields" disabled={working} onChange={() => setConverted(null)}>
+          <div className="archive-panel-heading"><h3>{tool !== "checksum" ? "Conversion options" : "Checksum options"}</h3></div>
+          {tool === "structured" ? <fieldset className="editor-fields" disabled={working} onChange={() => setConverted(null)}>
+            <label>Input format<select value={structuredFrom} onChange={event => {
+              const format = event.target.value as StructuredFormat;
+              setStructuredFrom(format);
+              if (structuredTo === format) setStructuredTo(format === "json" ? "yaml" : "json");
+            }}>{structuredFormats.map(format => <option key={format} value={format}>{format.toUpperCase()}</option>)}</select></label>
+            <label>Output format<select value={structuredTo} onChange={event => setStructuredTo(event.target.value as StructuredFormat)}>
+              {structuredFormats.filter(format => format !== structuredFrom).map(format => <option key={format} value={format}>{format.toUpperCase()}</option>)}</select></label>
+            {structuredFrom === "xml" && <p className="archive-option-note">XML becomes a tree of element names, attributes, and children. Comments are omitted.</p>}
+            {structuredTo === "xml" && <p className="archive-option-note">Ordinary records become XML elements. Numbers and booleans become text.</p>}
+            {structuredFrom === "toml" && <p className="archive-option-note">TOML dates and times are converted to text.</p>}
+            {structuredTo === "toml" && <p className="archive-option-note">TOML requires a top-level object and has no null value.</p>}
+          </fieldset> : tool === "table" ? <fieldset className="editor-fields" disabled={working} onChange={() => setConverted(null)}>
             <label>Input format<select value={from} onChange={event => {
               const format = event.target.value as TableFormat;
               setFrom(format);
@@ -188,7 +224,7 @@ export default function DataStudio({ desktop, onBusy }: {
               onChange={event => { setExpected(event.target.value); setChecksum(null); setCopied(false); }} /></label>
           </fieldset>}
           <div className="archive-submit">
-            <button className="primary" type="submit" disabled={!desktop || working || !source}>{tool === "table" ? "Save converted table" : expected.trim() ? "Verify checksum" : "Calculate checksum"}<Icon name="arrow" size={16} /></button>
+            <button className="primary" type="submit" disabled={!desktop || working || !source}>{tool === "structured" ? "Save converted file" : tool === "table" ? "Save converted table" : expected.trim() ? "Verify checksum" : "Calculate checksum"}<Icon name="arrow" size={16} /></button>
             {running && <button type="button" className="secondary" disabled={cancelling} onClick={async () => {
               try { setCancelling(await invoke<boolean>("cancel_data_job")); }
               catch (cause) { setError(String(cause)); }

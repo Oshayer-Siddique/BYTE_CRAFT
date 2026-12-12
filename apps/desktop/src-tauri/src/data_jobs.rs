@@ -268,3 +268,40 @@ pub async fn run_data_table(
     })
     .await
 }
+
+use bytecraft_core::data::{StructuredFormat, convert_structured};
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum DataStructuredFormat {
+    Json,
+    Yaml,
+    Toml,
+    Xml,
+}
+
+impl From<DataStructuredFormat> for StructuredFormat {
+    fn from(format: DataStructuredFormat) -> Self {
+        match format {
+            DataStructuredFormat::Json => Self::Json,
+            DataStructuredFormat::Yaml => Self::Yaml,
+            DataStructuredFormat::Toml => Self::Toml,
+            DataStructuredFormat::Xml => Self::Xml,
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn run_data_structured(
+    app: AppHandle,
+    from: DataStructuredFormat,
+    to: DataStructuredFormat,
+) -> Result<Option<DataConversion>, String> {
+    let to = StructuredFormat::from(to);
+    run_conversion(app, to.extension(), move |input, output, cancel| {
+        convert_structured(input, output, from.into(), to, || {
+            cancel.load(Ordering::Acquire)
+        })
+    })
+    .await
+}

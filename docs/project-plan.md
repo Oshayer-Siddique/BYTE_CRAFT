@@ -75,6 +75,10 @@ BYCR-85 organizes Archive Studio around the five tasks. File selections for pack
 
 The owner approved previews for supported text and image entries, batch extraction, and ZIP editing. BYCR-86 previews entries from Inspector. BYCR-87 extracts up to 32 archives with per-file results. BYCR-88 lets users add, remove, and rename entries in unencrypted ZIP archives by saving a new copy. These extend the existing Archive Studio tools.
 
+## Data Studio
+
+The owner approved starting Data Studio. BYCR-89 calculates and verifies streaming file checksums. BYCR-90 converts UTF-8 CSV, TSV, and compatible JSON tables. BYCR-91 converts JSON, YAML, TOML, and XML. The structured converter accepts a compatible subset, rejects duplicate keys and unsafe XML document types, and explains how dates, XML trees, and scalar values map between formats.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |
