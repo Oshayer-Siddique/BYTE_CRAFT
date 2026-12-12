@@ -1,3 +1,5 @@
+mod batch;
+pub use batch::{BatchItem, MAX_BATCH_ARCHIVES, extract_batch};
 mod reader;
 use crate::output::StagedOutput;
 use flate2::{Compression, write::GzEncoder};

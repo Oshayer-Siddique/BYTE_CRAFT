@@ -643,3 +643,7 @@ html[data-theme=dark] .archive-studio {
 .archive-preview-dialog figure { display: grid; gap: 10px; justify-items: center; padding: 18px; }
 .archive-preview-dialog img { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; }
 .archive-preview-dialog figcaption { font-size: .8rem; color: var(--muted); }
+.archive-extract-mode { padding: 10px 18px; border-bottom: 1px solid var(--line); }
+.archive-extract-mode [aria-pressed=true] { color: var(--archive-accent); background: var(--archive-tint); border-color: var(--archive-accent); }
+.archive-batch-report > li { display: grid; gap: 3px; padding: 9px 0; border-top: 1px solid var(--line); font-size: .83rem; overflow-wrap: anywhere; }
+.archive-batch-report > li span { color: var(--muted); }

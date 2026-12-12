@@ -21,6 +21,7 @@ fn main() {
             pdf_jobs::archive_jobs::archive_sources,
             pdf_jobs::archive_jobs::run_archive_create,
             pdf_jobs::archive_jobs::run_archive_extract,
+            pdf_jobs::archive_jobs::run_archive_batch,
             pdf_jobs::archive_jobs::run_archive_inspect,
             pdf_jobs::archive_jobs::run_archive_preview,
             pdf_jobs::archive_jobs::cancel_archive_create,

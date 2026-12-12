@@ -11,6 +11,9 @@ type Format = "zip" | "tar" | "tar_gz" | "tar_bz2" | "tar_xz" | "tar_zst" | "sev
 type Source = { name: string; directory: boolean; bytes: number | null };
 type Result = { path: string; entries: number; input_bytes: number; output_bytes: number };
 
+type BatchResult = { destination: string; total: number; items: { name: string; path: string | null; error: string | null }[] };
+type BatchProgress = { completed: number; total: number; name: string };
+
 const tools = {
   create: { label: "Create", icon: "archive", hint: "Pack files and folders", heading: "Create archive", action: "Save archive" },
   extract: { label: "Extract", icon: "extract", hint: "Unpack an archive", heading: "Extract archive", action: "Extract to folder" },
@@ -86,6 +89,9 @@ export default function ArchiveStudio({ desktop, onBusy }: {
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [entryQuery, setEntryQuery] = useState("");
   const [integrity, setIntegrity] = useState(false);
+  const [batch, setBatch] = useState(false);
+  const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
+  const [batchProgress, setBatchProgress] = useState<BatchProgress | null>(null);
   const [files, setFiles] = useState<Source[]>([]);
   const [format, setFormat] = useState<Format>("zip");
   const [result, setResult] = useState<Result | null>(null);
@@ -118,9 +124,10 @@ export default function ArchiveStudio({ desktop, onBusy }: {
 
   function select(selection: Selection) {
     return run(async () => {
-      const next = await invoke<Source[] | null>("select_archive_sources", { selection, singleArchive });
+      const next = await invoke<Source[] | null>("select_archive_sources", { selection, singleArchive, batch });
       if (next) {
         setFiles(next);
+        setBatchResult(null);
         setResult(null);
         setInspection(null);
         setEntryQuery("");
@@ -150,10 +157,19 @@ export default function ArchiveStudio({ desktop, onBusy }: {
   }, [desktop]);
 
   useEffect(() => {
-    if (!result && !inspection) return;
+    if (!desktop) return;
+    let active = true;
+    const subscription = listen<BatchProgress>("archive-batch-progress", ({ payload }) => {
+      if (active) setBatchProgress(payload);
+    }, { target: "main" }).catch(() => undefined);
+    return () => { active = false; void subscription.then(stop => stop?.()); };
+  }, [desktop]);
+
+  useEffect(() => {
+    if (!result && !inspection && !batchResult) return;
     resultRegion.current?.focus({ preventScroll: true });
     resultRegion.current?.scrollIntoView({ block: "nearest" });
-  }, [result, inspection]);
+  }, [result, inspection, batchResult]);
 
   async function runTool() {
     await run(async () => {
@@ -163,6 +179,12 @@ export default function ArchiveStudio({ desktop, onBusy }: {
           setInspection(null);
           setEntryQuery("");
           setInspection(await invoke<Inspection>("run_archive_inspect", { password: password || null, integrity }));
+          return;
+        }
+        if (batch) {
+          setBatchProgress(null);
+          const saved = await invoke<BatchResult | null>("run_archive_batch", { password: password || null });
+          if (saved) setBatchResult(saved);
           return;
         }
         const saved = tool === "extract"
@@ -175,6 +197,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       } finally {
         setRunning(false);
         setCancelling(false);
+        setBatchProgress(null);
       }
     });
   }
@@ -199,7 +222,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       const nextSingle = usesArchive(next);
       if (loadSaved) {
         setFiles(await invoke<Source[]>("use_saved_archive"));
-      } else if (singleArchive !== nextSingle) {
+      } else if (batch || singleArchive !== nextSingle) {
         setFiles(await invoke<Source[]>("archive_sources", { singleArchive: nextSingle }));
       }
       setResult(null);
@@ -209,13 +232,27 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       setInspection(null);
       setEntryQuery("");
       setIntegrity(false);
+      setBatch(false);
+      setBatchResult(null);
       setTool(next);
+    });
+  }
+
+  function switchExtractionMode(next: boolean) {
+    if (next === batch) return;
+    void run(async () => {
+      setFiles(await invoke<Source[]>("archive_sources", { singleArchive: true, batch: next }));
+      setBatch(next);
+      setPassword("");
+      setResult(null);
+      setBatchResult(null);
     });
   }
 
   function remove(index: number | null) {
     void run(async () => {
-      setFiles(await invoke<Source[]>("remove_archive_sources", { singleArchive, index }));
+      setFiles(await invoke<Source[]>("remove_archive_sources", { singleArchive, index, batch }));
+      setBatchResult(null);
       setResult(null);
       setInspection(null);
       setEntryQuery("");
@@ -227,7 +264,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
   const extract = tool === "extract";
   const formatInfo = formats.find(item => item.id === format);
   const canChoose = desktop && !working;
-  const inputActions = singleArchive
+  const inputActions = batch ? <button type="button" className="secondary" disabled={!canChoose} onClick={() => select("archive")}><Icon name="folder" size={16} />Add archives</button> : singleArchive
     ? <button type="button" className="secondary" disabled={!canChoose} onClick={() => select("archive")}><Icon name="folder" size={16} />{files.length ? "Change archive" : "Choose archive"}</button>
     : <>
       <button type="button" className="secondary" disabled={!canChoose} onClick={() => select("files")}><Icon name="file" size={16} />Add files</button>
@@ -239,7 +276,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
       setPreview(null);
       requestAnimationFrame(() => previewTrigger.current?.focus());
     }} />}
-    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>{singleArchive ? "Drop an archive" : "Drop to add files and folders"}</strong></div></div>}
+    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>{batch ? "Drop archives to extract" : singleArchive ? "Drop an archive" : "Drop to add files and folders"}</strong></div></div>}
     <nav className="archive-tools" aria-label="Archive tools">
       {toolEntries.map(([id, item]) => <button key={id} type="button" aria-pressed={tool === id} disabled={!canChoose} onClick={() => switchTool(id)}>
         <span className="archive-tool-icon"><Icon name={item.icon} size={19} /></span>
@@ -249,17 +286,21 @@ export default function ArchiveStudio({ desktop, onBusy }: {
     <section className="archive-workbench" aria-labelledby="archive-workflow-title">
       <header className="archive-workflow">
         <span className="archive-tool-icon"><Icon name={current.icon} size={22} /></span>
-        <div><h2 id="archive-workflow-title">{current.heading}</h2>
+        <div><h2 id="archive-workflow-title">{batch ? "Batch extraction" : current.heading}</h2>
           <p>{protect ? "Encrypt the contents of a new ZIP or 7Z archive."
             : inspect ? "See what’s inside and check for damage."
-              : extract ? "Unpack an archive into a new folder."
+              : batch ? "Unpack each archive into its own folder." : extract ? "Unpack an archive into a new folder."
                 : tool === "convert" ? "Save a copy in a different archive format."
                   : "Combine files and folders into one archive."}</p></div>
       </header>
+      {extract && <div className="archive-extract-mode archive-actions" role="group" aria-label="Extraction mode">
+        <button type="button" className="secondary" disabled={!canChoose} aria-pressed={!batch} onClick={() => switchExtractionMode(false)}>One archive</button>
+        <button type="button" className="secondary" disabled={!canChoose} aria-pressed={batch} onClick={() => switchExtractionMode(true)}>Batch</button>
+      </div>}
       <div className="archive-layout">
         <section className="archive-input" aria-labelledby="archive-input-title">
-          <div className="archive-panel-heading"><h3 id="archive-input-title">{singleArchive ? "Source archive" : "Files to include"}</h3>
-            {!singleArchive && files.length > 0 && <button type="button" className="clear-files" disabled={working} onClick={() => remove(null)}>Clear all</button>}
+          <div className="archive-panel-heading"><h3 id="archive-input-title">{batch ? "Source archives" : singleArchive ? "Source archive" : "Files to include"}</h3>
+            {(!singleArchive || batch) && files.length > 0 && <button type="button" className="clear-files" disabled={working} onClick={() => remove(null)}>Clear all</button>}
           </div>
           {files.length > 0 ? <>
             <ul className="source-list" aria-label="Selected items">
@@ -273,7 +314,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
             <div className="archive-actions">{inputActions}</div>
           </> : <div className="archive-drop-well">
             <span className="archive-tool-icon"><Icon name={singleArchive ? "archive" : "folder"} size={27} /></span>
-            <div><strong>{singleArchive ? "Drop an archive here" : "Drop files and folders here"}</strong>
+            <div><strong>{batch ? "Drop up to 32 archives here" : singleArchive ? "Drop an archive here" : "Drop files and folders here"}</strong>
               <p>{singleArchive ? "ZIP, 7Z, TAR and compressed files" : "Choose individual files or an entire folder."}</p></div>
             <div className="archive-actions">{inputActions}</div>
             {!desktop && <small>Open the desktop app to select local files.</small>}
@@ -301,11 +342,11 @@ export default function ArchiveStudio({ desktop, onBusy }: {
             </>}
             {inspect && <label className="check-option"><input type="checkbox" checked={integrity}
               onChange={event => { setIntegrity(event.target.checked); setInspection(null); }} /><span>Test integrity<small>Read entry data and check available checksums.</small></span></label>}
-            {extract && <p className="archive-option-note">Choose a destination next. ByteCraft creates a separate folder for the contents.</p>}
+            {extract && <p className="archive-option-note">{batch ? "Choose a shared destination. The optional password applies to all archives." : "Choose a destination next. ByteCraft creates a separate folder for the contents."}</p>}
           </fieldset>
           <div className="archive-submit">
             {!files.length && <p className="archive-option-note">{singleArchive ? "Choose an archive to continue." : "Add files or folders to continue."}</p>}
-            <button className="primary" type="submit" disabled={!canChoose || !files.length || (protect && !usablePassword)}>{current.action}<Icon name="arrow" size={16} /></button>
+            <button className="primary" type="submit" disabled={!canChoose || !files.length || (protect && !usablePassword)}>{batch ? "Extract archives" : current.action}<Icon name="arrow" size={16} /></button>
             {running && <button type="button" className="secondary" disabled={cancelling} onClick={async () => {
               try { setCancelling(await invoke<boolean>("cancel_archive_create")); }
               catch (cause) { setError(String(cause)); }
@@ -313,7 +354,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
           </div>
         </form>
       </div>
-      <div className="archive-feedback" role="status">{running ? cancelling ? "Cancelling…" : inspect ? "Reading archive…" : "Choose a destination or wait for verification." : ""}</div>
+      <div className="archive-feedback" role="status">{running ? cancelling ? "Cancelling…" : batchProgress ? `Archive ${batchProgress.completed + 1} of ${batchProgress.total} · ${batchProgress.name}` : inspect ? "Reading archive…" : "Choose a destination or wait for verification." : ""}</div>
       {error && <p className="error-box" role="alert">{error}</p>}
     </section>
     {inspection && <section ref={resultRegion} tabIndex={-1} className="result-panel archive-result" aria-label="Archive contents">
@@ -338,6 +379,17 @@ export default function ArchiveStudio({ desktop, onBusy }: {
           </tbody>
         </table>
       </div>
+    </section>}
+    {batchResult && <section ref={resultRegion} tabIndex={-1} className="result-panel archive-result" aria-label="Batch extraction result">
+      <div className="archive-panel-heading"><div><h3>Batch report</h3>
+        <p>{batchResult.items.filter(item => item.path).length} of {batchResult.total} extracted
+          {batchResult.total > batchResult.items.length && ` · ${batchResult.total - batchResult.items.length} skipped`}</p></div>
+        <button className="secondary" disabled={working} onClick={() => run(() => invoke("open_pdf_output", { containingFolder: true }))}><Icon name="folder" size={16} />Open destination</button>
+      </div>
+      <ul className="archive-batch-report">
+        {batchResult.items.map((item, index) => <li key={index}><strong>{item.name}</strong>
+          <span>{item.path ?? item.error}</span></li>)}
+      </ul>
     </section>}
     {result && <section ref={resultRegion} tabIndex={-1} className="result-panel archive-result" aria-label={extract ? "Extracted files" : "Saved archive"}>
       <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span><h2>{extract ? "Archive extracted" : "Archive saved"}</h2></div>

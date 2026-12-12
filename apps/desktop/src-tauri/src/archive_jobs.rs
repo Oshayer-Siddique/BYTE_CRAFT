@@ -1,27 +1,30 @@
 use super::{Interaction, PdfJobs, SavedOutput, lock_error};
 use bytecraft_core::archive::{
-    ArchiveFormat, MAX_ARCHIVE_ENTRIES, convert_archive, create_archive, create_protected_archive,
-    extract_archive, inspect_archive,
+    ArchiveFormat, MAX_ARCHIVE_ENTRIES, MAX_BATCH_ARCHIVES, convert_archive, create_archive,
+    create_protected_archive, extract_archive, extract_batch, inspect_archive,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
 pub struct ArchiveJobs {
     contents: Mutex<Vec<PathBuf>>,
     archive: Mutex<Vec<PathBuf>>,
+    batch: Mutex<Vec<PathBuf>>,
     saved_archive: Mutex<Option<PathBuf>>,
     cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl ArchiveJobs {
-    fn selection(&self, single_archive: bool) -> &Mutex<Vec<PathBuf>> {
-        if single_archive {
+    fn selection(&self, single_archive: bool, batch: bool) -> &Mutex<Vec<PathBuf>> {
+        if batch {
+            &self.batch
+        } else if single_archive {
             &self.archive
         } else {
             &self.contents
@@ -83,17 +86,29 @@ pub async fn select_archive_sources(
     app: AppHandle,
     selection: ArchiveSelection,
     single_archive: Option<bool>,
+    batch: Option<bool>,
 ) -> Result<Option<Vec<ArchiveSource>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let workspace = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&workspace.interaction)?;
         let dialog = app.dialog().file();
+        let batch = batch.unwrap_or_default();
         let paths = match selection {
             ArchiveSelection::Drop => workspace
                 .dropped
                 .lock()
                 .map_err(lock_error)?
                 .take()
+                .transpose()?,
+            ArchiveSelection::Archive if batch => dialog
+                .set_title("Choose archives for batch extraction")
+                .blocking_pick_files()
+                .map(|files| {
+                    files
+                        .into_iter()
+                        .map(|file| file.into_path().map_err(|error| error.to_string()))
+                        .collect()
+                })
                 .transpose()?,
             ArchiveSelection::Archive => dialog
                 .set_title("Choose archive")
@@ -128,10 +143,17 @@ pub async fn select_archive_sources(
         let Some(paths) = paths else { return Ok(None) };
         let state = app.state::<ArchiveJobs>();
         let mut selected = state
-            .selection(single_archive.unwrap_or_default())
+            .selection(single_archive.unwrap_or_default(), batch)
             .lock()
             .map_err(lock_error)?;
-        let mut next = if single_archive == Some(true) {
+        if batch {
+            for path in &paths {
+                if source(path)?.directory {
+                    return Err("Batch extraction accepts archive files.".into());
+                }
+            }
+        }
+        let mut next = if single_archive == Some(true) && !batch {
             if paths.len() != 1 || source(&paths[0])?.directory {
                 return Err("Choose one archive file.".into());
             }
@@ -143,6 +165,9 @@ pub async fn select_archive_sources(
             if !next.contains(&path) {
                 next.push(path);
             }
+        }
+        if batch && next.len() > MAX_BATCH_ARCHIVES {
+            return Err("Choose up to 32 archives.".into());
         }
         if next.len() > MAX_ARCHIVE_ENTRIES {
             return Err("Choose up to 4,096 files and folders.".into());
@@ -168,9 +193,13 @@ pub fn remove_archive_sources(
     jobs: State<'_, ArchiveJobs>,
     single_archive: bool,
     index: Option<usize>,
+    batch: Option<bool>,
 ) -> Result<Vec<ArchiveSource>, String> {
     let _interaction = Interaction::acquire(&workspace.interaction)?;
-    let mut paths = jobs.selection(single_archive).lock().map_err(lock_error)?;
+    let mut paths = jobs
+        .selection(single_archive, batch.unwrap_or_default())
+        .lock()
+        .map_err(lock_error)?;
     let mut next = paths.clone();
     if let Some(index) = index {
         if index >= next.len() {
@@ -189,9 +218,13 @@ pub fn remove_archive_sources(
 pub fn archive_sources(
     jobs: State<'_, ArchiveJobs>,
     single_archive: Option<bool>,
+    batch: Option<bool>,
 ) -> Result<Vec<ArchiveSource>, String> {
     let paths = jobs
-        .selection(single_archive.unwrap_or_default())
+        .selection(
+            single_archive.unwrap_or_default(),
+            batch.unwrap_or_default(),
+        )
         .lock()
         .map_err(lock_error)?;
     sources(&paths)
@@ -229,7 +262,7 @@ pub async fn run_archive_create(
         let _interaction = Interaction::acquire(&workspace.interaction)?;
         let jobs = app.state::<ArchiveJobs>();
         let paths = jobs
-            .selection(convert_password.is_some())
+            .selection(convert_password.is_some(), false)
             .lock()
             .map_err(lock_error)?
             .clone();
@@ -461,6 +494,103 @@ pub async fn run_archive_preview(
                 height: image.height,
             },
         })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(Clone, Serialize)]
+struct ArchiveBatchProgress<'a> {
+    completed: usize,
+    total: usize,
+    name: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct ArchiveBatchResult {
+    destination: String,
+    total: usize,
+    items: Vec<ArchiveBatchItem>,
+}
+
+#[derive(Serialize)]
+struct ArchiveBatchItem {
+    name: String,
+    path: Option<String>,
+    error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn run_archive_batch(
+    app: AppHandle,
+    password: Option<String>,
+) -> Result<Option<ArchiveBatchResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&workspace.interaction)?;
+        let jobs = app.state::<ArchiveJobs>();
+        let paths = jobs.batch.lock().map_err(lock_error)?.clone();
+        let Some(first) = paths.first() else {
+            return Err("Choose archives for batch extraction.".into());
+        };
+        let Some(folder) = app
+            .dialog()
+            .file()
+            .set_title("Choose a destination for all archives")
+            .set_directory(first.parent().unwrap_or(first))
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let destination = folder
+            .into_path()
+            .map_err(|error| error.to_string())?
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        *jobs.cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
+        let items = extract_batch(
+            &paths,
+            &destination,
+            password.as_deref(),
+            || cancel.load(Ordering::Acquire),
+            |completed, total, name| {
+                let _ = app.emit_to(
+                    "main",
+                    "archive-batch-progress",
+                    ArchiveBatchProgress {
+                        completed,
+                        total,
+                        name,
+                    },
+                );
+            },
+        );
+        *jobs.cancel.lock().map_err(lock_error)? = None;
+        let items = items.map_err(|error| error.to_string())?;
+        *workspace.last_output.lock().map_err(lock_error)? = Some(SavedOutput {
+            path: destination.clone(),
+            extension: None,
+        });
+        Ok(Some(ArchiveBatchResult {
+            destination: destination.to_string_lossy().into_owned(),
+            total: paths.len(),
+            items: items
+                .into_iter()
+                .map(|item| match item.result {
+                    Ok(result) => ArchiveBatchItem {
+                        name: item.name,
+                        path: Some(result.path.to_string_lossy().into_owned()),
+                        error: None,
+                    },
+                    Err(error) => ArchiveBatchItem {
+                        name: item.name,
+                        path: None,
+                        error: Some(error.to_string()),
+                    },
+                })
+                .collect(),
+        }))
     })
     .await
     .map_err(|error| error.to_string())?

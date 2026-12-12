@@ -438,6 +438,16 @@ pub fn extract_archive(
     password: Option<&str>,
     cancelled: impl Fn() -> bool,
 ) -> io::Result<CreatedArchive> {
+    extract_with_budget(source, destination, password, MAX_SOURCE_BYTES, cancelled)
+}
+
+pub(super) fn extract_with_budget(
+    source: &Path,
+    destination: &Path,
+    password: Option<&str>,
+    budget: u64,
+    cancelled: impl Fn() -> bool,
+) -> io::Result<CreatedArchive> {
     let staged = StagedDirectory::new(destination)?;
     let mut names = HashSet::new();
     let mut output_bytes = 0;
@@ -455,9 +465,9 @@ pub fn extract_archive(
             if entry.directory {
                 fs::create_dir_all(path)?;
             } else if let Some(data) = data {
-                let limit = MAX_SOURCE_BYTES - output_bytes;
+                let limit = budget - output_bytes;
                 if entry.bytes.is_some_and(|bytes| bytes > limit) {
-                    return Err(invalid("The archive exceeds the 2 GiB extraction limit."));
+                    return Err(invalid("The archive exceeds the extraction size limit."));
                 }
                 fs::create_dir_all(path.parent().expect("validated path has a parent"))?;
                 let mut output = BufWriter::new(File::create_new(path)?);
