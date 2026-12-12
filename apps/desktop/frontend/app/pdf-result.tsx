@@ -23,7 +23,7 @@ function Measurement({ label, bytes }: { label: string; bytes: number }) {
   return <div><dt>{label}</dt><dd title={`${bytes.toLocaleString()} bytes`}>{formatBytes(bytes)}</dd></div>;
 }
 
-export default function ResultPanel({ result, selectedBytes, busy, onUse }: { result: PdfResult; selectedBytes: number; busy: boolean; onUse: () => void }) {
+export default function ResultPanel({ result, selectedBytes, busy, onUse, onOpen }: { result: PdfResult; selectedBytes: number; busy: boolean; onUse: () => void; onOpen: (containingFolder: boolean) => void }) {
   const panel = useRef<HTMLElement>(null);
   useEffect(() => { panel.current?.scrollIntoView({ block: "nearest" }); }, [result]);
   const compressed = result.kind === "saved" && result.compressed_from !== null;
@@ -51,6 +51,10 @@ export default function ResultPanel({ result, selectedBytes, busy, onUse }: { re
       ? "Lossless compression"
       : `JPEG quality ${result.jpeg_quality} for eligible images`}</p>}
     {result.kind !== "no_savings" && <div className="result-destination"><span>{result.kind === "split" || result.kind === "files" ? "Output folder" : "Saved file"}</span><p>{result.path}</p></div>}
-    {result.kind === "saved" && <button className="secondary" disabled={busy} onClick={onUse}>Use saved PDF<Icon name="arrow" size={15} /></button>}
+    {result.kind !== "no_savings" && <div className="result-actions">
+      <button className="secondary" disabled={busy} onClick={() => onOpen(false)}>Open output</button>
+      {result.kind !== "split" && result.kind !== "files" && <button className="secondary" disabled={busy} onClick={() => onOpen(true)}>Show in folder</button>}
+      {result.kind === "saved" && <button className="secondary" disabled={busy} onClick={onUse}>Use saved PDF<Icon name="arrow" size={15} /></button>}
+    </div>}
   </section>;
 }

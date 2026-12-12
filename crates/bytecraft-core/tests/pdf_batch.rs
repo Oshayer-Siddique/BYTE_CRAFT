@@ -18,7 +18,25 @@ fn batch_publishes_two_valid_pdfs_and_rolls_back_on_failure()
     common::write_pdf(&inputs[1], "SECOND")?;
     let original = fs::read(&inputs[0])?;
     let destination = work.path().join("batch");
-    let result = engine.batch(&inputs, BatchOperation::Compress, &destination, || false)?;
+    let mut updates = Vec::new();
+    let result = engine.batch_with_progress(
+        &inputs,
+        BatchOperation::Compress,
+        &destination,
+        || false,
+        |completed, item| {
+            assert!(!destination.exists());
+            updates.push((completed, item.map(Path::to_path_buf)));
+        },
+    )?;
+    assert_eq!(
+        updates,
+        vec![
+            (0, Some(inputs[0].clone())),
+            (1, Some(inputs[1].clone())),
+            (2, None)
+        ]
+    );
     assert_eq!(result.files, 2);
     assert!(
         result

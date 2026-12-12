@@ -22,6 +22,7 @@ use std::{
     num::{NonZeroU16, NonZeroU32, NonZeroU64, NonZeroUsize},
     ops::RangeInclusive,
     path::PathBuf,
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -49,6 +50,7 @@ struct Selection {
 pub struct PdfJobs {
     selection: Mutex<Selection>,
     last_saved_pdf: Mutex<Option<PathBuf>>,
+    last_output: Mutex<Option<SavedOutput>>,
     document_preview: Mutex<Option<Arc<AtomicBool>>>,
     dropped: Mutex<Option<Result<Vec<PathBuf>, String>>>,
     queue: Mutex<(JobQueue, Option<JobId>)>,
@@ -61,11 +63,25 @@ impl Default for PdfJobs {
             selection: Mutex::default(),
             dropped: Mutex::default(),
             last_saved_pdf: Mutex::default(),
+            last_output: Mutex::default(),
             document_preview: Mutex::default(),
             queue: Mutex::new((JobQueue::new(NonZeroUsize::MIN, NonZeroUsize::MIN), None)),
             interaction: AtomicBool::new(false),
         }
     }
+}
+
+#[derive(Clone)]
+struct SavedOutput {
+    path: PathBuf,
+    extension: Option<&'static str>,
+}
+
+#[derive(Clone, Serialize)]
+struct BatchProgress {
+    completed: usize,
+    total: usize,
+    file: Option<String>,
 }
 
 struct Interaction<'a>(&'a AtomicBool);
@@ -1062,6 +1078,7 @@ fn replace_selection(
         ));
     }
     *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
+    *jobs.last_output.lock().map_err(lock_error)? = None;
     *jobs.selection.lock().map_err(lock_error)? = Selection { paths, kind };
     Ok(names)
 }
@@ -1117,6 +1134,7 @@ pub async fn take_pdf_drop(app: AppHandle) -> Result<Option<Vec<SourceFile>>, St
 pub fn clear_pdf_selection(jobs: State<'_, PdfJobs>) -> Result<(), String> {
     let _interaction = Interaction::acquire(&jobs.interaction)?;
     *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
+    *jobs.last_output.lock().map_err(lock_error)? = None;
     *jobs.selection.lock().map_err(lock_error)? = Selection::default();
     Ok(())
 }
@@ -1136,6 +1154,64 @@ pub async fn select_saved_pdf(app: AppHandle) -> Result<Vec<SourceFile>, String>
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn open_pdf_output(jobs: State<'_, PdfJobs>, containing_folder: bool) -> Result<(), String> {
+    let _interaction = Interaction::acquire(&jobs.interaction)?;
+    let output = jobs
+        .last_output
+        .lock()
+        .map_err(lock_error)?
+        .clone()
+        .ok_or("There is no saved output to open.")?;
+    let metadata = fs::symlink_metadata(&output.path).map_err(|error| error.to_string())?;
+    if !output.path.is_absolute()
+        || (metadata.is_dir() && output.extension.is_some())
+        || (metadata.is_file() && output.extension.is_none())
+        || !(metadata.is_file() || metadata.is_dir())
+    {
+        return Err("The saved output is no longer available at its original location.".into());
+    }
+    let folder = containing_folder && metadata.is_file();
+    let target = if folder {
+        output
+            .path
+            .parent()
+            .ok_or("The output folder could not be found.")?
+    } else {
+        if let Some(extension) = output.extension
+            && !output
+                .path
+                .extension()
+                .and_then(|name| name.to_str())
+                .is_some_and(|found| found.eq_ignore_ascii_case(extension))
+        {
+            return Err(format!(
+                "Show the file in its folder to inspect its extension. Expected .{extension}."
+            ));
+        }
+        &output.path
+    };
+    #[cfg(windows)]
+    let program = std::env::var_os("WINDIR")
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .ok_or("Windows File Explorer is unavailable.")?
+        .join("explorer.exe");
+    #[cfg(not(windows))]
+    let program = PathBuf::from("/usr/bin/xdg-open");
+    let mut child = Command::new(program)
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Could not open the saved output: {error}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -1268,6 +1344,7 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
         let jobs = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&jobs.interaction)?;
         *jobs.last_saved_pdf.lock().map_err(lock_error)? = None;
+        *jobs.last_output.lock().map_err(lock_error)? = None;
         let selection = {
             let selected = jobs.selection.lock().map_err(lock_error)?;
             let (expected, hint) = match action {
@@ -1943,11 +2020,25 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
                     },
                 };
                 engine
-                    .batch(
+                    .batch_with_progress(
                         &started.request.inputs,
                         effect,
                         &started.request.output,
                         cancelled,
+                        |completed, current| {
+                            let file = current
+                                .and_then(|path| path.file_name())
+                                .map(|name| name.to_string_lossy().into_owned());
+                            let _ = app.emit_to(
+                                "main",
+                                "pdf-batch-progress",
+                                BatchProgress {
+                                    completed,
+                                    total: started.request.inputs.len(),
+                                    file,
+                                },
+                            );
+                        },
                     )
                     .map(|result| ResultSummary::Files {
                         path: result.directory.to_string_lossy().into_owned(),
@@ -2452,6 +2543,19 @@ pub async fn run_pdf(app: AppHandle, action: PdfAction) -> Result<Option<ResultS
             .finish(started.id, outcome)
             .map_err(|error| format!("Could not finish PDF job: {error:?}"))?;
         state.1 = None;
+        if let Ok(summary) = &result {
+            let extension = match summary {
+                ResultSummary::Saved { .. } | ResultSummary::Protected { .. } => Some("pdf"),
+                ResultSummary::Text { .. } => Some("txt"),
+                _ => None,
+            };
+            if !matches!(summary, ResultSummary::NoSavings { .. }) {
+                *jobs.last_output.lock().map_err(lock_error)? = Some(SavedOutput {
+                    path: started.request.output.clone(),
+                    extension,
+                });
+            }
+        }
         if !encrypted_output && matches!(&result, Ok(ResultSummary::Saved { .. })) {
             *jobs.last_saved_pdf.lock().map_err(lock_error)? = Some(started.request.output);
         }

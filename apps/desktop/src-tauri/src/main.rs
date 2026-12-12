@@ -21,6 +21,7 @@ fn main() {
             pdf_jobs::take_pdf_drop,
             pdf_jobs::clear_pdf_selection,
             pdf_jobs::select_saved_pdf,
+            pdf_jobs::open_pdf_output,
             pdf_jobs::preview_pdf,
             pdf_jobs::preview_document_pdf,
             pdf_jobs::cancel_document_preview,

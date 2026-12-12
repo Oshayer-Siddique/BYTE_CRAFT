@@ -26,6 +26,19 @@ impl Qpdf {
         destination: &Path,
         cancelled: impl Fn() -> bool,
     ) -> Result<ExportedFiles, PdfError> {
+        self.batch_with_progress(inputs, effect, destination, cancelled, |_, _| {})
+    }
+
+    /// Report the completed input count and the next file before it is processed.
+    /// A missing next file means the validated batch is ready for publication.
+    pub fn batch_with_progress(
+        &self,
+        inputs: &[PathBuf],
+        effect: BatchOperation<'_>,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+        mut progress: impl FnMut(usize, Option<&Path>),
+    ) -> Result<ExportedFiles, PdfError> {
         if !(2..=MAX_FILES).contains(&inputs.len()) {
             return Err(PdfError::InvalidInput("Choose 2 to 32 PDFs"));
         }
@@ -37,6 +50,8 @@ impl Qpdf {
         let mut files = 0;
         let mut output_bytes = 0;
         for (index, input) in inputs.iter().enumerate() {
+            operation.check_active()?;
+            progress(index, Some(input));
             let number = index + 1;
             let result = (|| {
                 let (source, size) = operation.snapshot_with_limit(
@@ -131,6 +146,8 @@ impl Qpdf {
                 return Err(PdfError::InvalidOutput("Batch output exceeds 512 MiB"));
             }
         }
+        operation.check_active()?;
+        progress(inputs.len(), None);
         operation.check_active()?;
         Ok(ExportedFiles {
             directory: output.publish()?,

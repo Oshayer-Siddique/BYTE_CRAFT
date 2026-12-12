@@ -15,6 +15,8 @@ import PdfEditor, { type PdfAction } from "./pdf-editor";
 import { Brand, Icon, groupIcon } from "./studio-icon";
 import { acceptsFiles, groups, selectionHint, tools, type Group, type ToolId, type StudioTool } from "./studio-tools";
 
+type BatchProgress = { completed: number; total: number; file: string | null };
+
 type Filter = Group | "Favorites" | null;
 const FAVORITES_KEY = "bytecraft.favorite-tools.v1";
 
@@ -36,6 +38,8 @@ function PaperStack() {
 export default function Home() {
   const [desktop, setDesktop] = useState(false);
   const [activity, setActivity] = useState<"idle" | "selecting" | "processing">("idle");
+  const [batchProgress, setBatchProgress] = useState<BatchProgress | null>(null);
+  const activeBatch = useRef(false);
   const [running, setRunning] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [files, setFiles] = useState<SourceFile[]>([]);
@@ -145,6 +149,19 @@ export default function Home() {
     return () => { active = false; void subscription.then((unlisten) => unlisten()).catch(() => {}); };
   }, [desktop]);
 
+  useEffect(() => {
+    if (!desktop) return;
+    let listening = true;
+    const subscription = listen<BatchProgress>("pdf-batch-progress", ({ payload }) => {
+      if (listening && activeBatch.current) setBatchProgress(payload);
+    }, { target: "main" });
+    void subscription.catch(() => {});
+    return () => {
+      listening = false;
+      void subscription.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [desktop]);
+
   function move(position: number, offset: number) {
     setOrder((previous) => {
       const next = [...previous];
@@ -159,12 +176,14 @@ export default function Home() {
   async function processPdf(action: PdfAction) {
     if (interaction.current) return;
     interaction.current = true;
+    activeBatch.current = action.kind === "batch";
+    setBatchProgress(null);
     setActivity("processing");
     setResult(null);
     setError("");
     try { setResult(await invoke<PdfResult | null>("run_pdf", { action })); }
     catch (error) { setError(String(error)); }
-    finally { interaction.current = false; setRunning(false); setCancelling(false); setActivity("idle"); }
+    finally { activeBatch.current = false; setBatchProgress(null); interaction.current = false; setRunning(false); setCancelling(false); setActivity("idle"); }
   }
 
   async function cancel() {
@@ -172,8 +191,14 @@ export default function Home() {
     catch (error) { setError(String(error)); }
   }
 
+  async function openOutput(containingFolder: boolean) {
+    setError("");
+    try { await invoke("open_pdf_output", { containingFolder }); }
+    catch (cause) { setError(String(cause)); }
+  }
+
   const status = activity === "selecting" ? "Choose source files."
-    : activity === "processing" ? cancelling ? "Cancelling PDF job…" : running ? "Processing PDF…" : "Choose an output location."
+    : activity === "processing" ? cancelling ? "Cancelling PDF job…" : batchProgress ? batchProgress.file ? `Processing ${batchProgress.file} · ${batchProgress.completed} of ${batchProgress.total} files complete` : `Saving results · ${batchProgress.completed} of ${batchProgress.total} files complete` : running ? "Processing PDF…" : "Choose an output location."
     : result?.kind === "no_savings" ? result.target_bytes !== null && result.input_bytes <= result.target_bytes ? "The original already meets the target size." : "Compression could not produce a smaller copy."
     : result?.kind === "protected" ? "Saved the protected PDF."
     : result?.kind === "text" ? "Saved the text file."
@@ -223,7 +248,8 @@ export default function Home() {
         <header className="page-heading"><div className="title-line"><h1 tabIndex={-1} ref={title}>{tool?.name ?? group ?? "PDF Studio"}</h1>{tool && <FavoriteButton item={tool} saved={favorites.includes(tool.id)} toggle={() => toggleFavorite(tool.id)} />}</div><p>{tool?.description ?? (group === "Favorites" ? "Your saved tools, ready to use." : group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>
         {(tool || !group || files.length > 0) && intake}
         <div className="feedback" role="status" aria-live="polite">{status && <div className={result ? "completion-status" : "progress-box"}>{status}</div>}</div>
-        {result && <ResultPanel result={result} selectedBytes={files.reduce((total, file) => total + file.bytes, 0)} busy={busy} onUse={() => selectFiles("select_saved_pdf")} />}
+        {batchProgress && <progress className="batch-progress" aria-label="Batch files complete" value={batchProgress.completed} max={batchProgress.total} />}
+        {result && <ResultPanel result={result} selectedBytes={files.reduce((total, file) => total + file.bytes, 0)} busy={busy} onUse={() => selectFiles("select_saved_pdf")} onOpen={openOutput} />}
         {running && <button className="secondary" disabled={cancelling} onClick={cancel}>Cancel job</button>}
         {error && <p className="error-box" role="alert">{error}</p>}
         {tool ? files.length > 0 && (acceptsFiles(tool.id, files.length, sourceKind)
