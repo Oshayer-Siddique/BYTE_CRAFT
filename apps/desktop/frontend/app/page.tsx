@@ -314,7 +314,7 @@ export default function Home() {
       <div className={studio === "image" && files.length ? "desk image-editing" : "desk"}>
         {studio === "archive" ? <>
           <header className="page-heading"><h1 tabIndex={-1} ref={title}>Archive Studio</h1>
-            <p>Pack files and folders into one archive.</p></header>
+            <p>Create, open, and manage archives on your device.</p></header>
           <ArchiveStudio desktop={desktop} onBusy={setArchiveBusy} />
         </> : <>
         {tool && <button className="back" disabled={busy} onClick={() => navigate(null)}><Icon name="back" size={16} />Back to tools</button>}

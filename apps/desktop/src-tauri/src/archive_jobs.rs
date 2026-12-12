@@ -13,8 +13,20 @@ use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
 pub struct ArchiveJobs {
-    paths: Mutex<Vec<PathBuf>>,
+    contents: Mutex<Vec<PathBuf>>,
+    archive: Mutex<Vec<PathBuf>>,
+    saved_archive: Mutex<Option<PathBuf>>,
     cancel: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+impl ArchiveJobs {
+    fn selection(&self, single_archive: bool) -> &Mutex<Vec<PathBuf>> {
+        if single_archive {
+            &self.archive
+        } else {
+            &self.contents
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -30,6 +42,7 @@ pub enum ArchiveSelection {
 pub struct ArchiveSource {
     name: String,
     directory: bool,
+    bytes: Option<u64>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -61,6 +74,7 @@ fn source(path: &Path) -> Result<ArchiveSource, String> {
     Ok(ArchiveSource {
         name: name.to_string_lossy().into_owned(),
         directory: metadata.is_dir(),
+        bytes: metadata.is_file().then_some(metadata.len()),
     })
 }
 
@@ -113,7 +127,10 @@ pub async fn select_archive_sources(
         };
         let Some(paths) = paths else { return Ok(None) };
         let state = app.state::<ArchiveJobs>();
-        let mut selected = state.paths.lock().map_err(lock_error)?;
+        let mut selected = state
+            .selection(single_archive.unwrap_or_default())
+            .lock()
+            .map_err(lock_error)?;
         let mut next = if single_archive == Some(true) {
             if paths.len() != 1 || source(&paths[0])?.directory {
                 return Err("Choose one archive file.".into());
@@ -141,24 +158,63 @@ pub async fn select_archive_sources(
     .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
-pub fn clear_archive_sources(
-    workspace: State<'_, PdfJobs>,
-    jobs: State<'_, ArchiveJobs>,
-) -> Result<(), String> {
-    let _interaction = Interaction::acquire(&workspace.interaction)?;
-    jobs.paths.lock().map_err(lock_error)?.clear();
-    Ok(())
+fn sources(paths: &[PathBuf]) -> Result<Vec<ArchiveSource>, String> {
+    paths.iter().map(|path| source(path)).collect()
 }
 
 #[tauri::command]
-pub fn archive_sources(jobs: State<'_, ArchiveJobs>) -> Result<Vec<ArchiveSource>, String> {
-    jobs.paths
+pub fn remove_archive_sources(
+    workspace: State<'_, PdfJobs>,
+    jobs: State<'_, ArchiveJobs>,
+    single_archive: bool,
+    index: Option<usize>,
+) -> Result<Vec<ArchiveSource>, String> {
+    let _interaction = Interaction::acquire(&workspace.interaction)?;
+    let mut paths = jobs.selection(single_archive).lock().map_err(lock_error)?;
+    let mut next = paths.clone();
+    if let Some(index) = index {
+        if index >= next.len() {
+            return Err("That item is no longer selected.".into());
+        }
+        next.remove(index);
+    } else {
+        next.clear();
+    }
+    let entries = sources(&next)?;
+    *paths = next;
+    Ok(entries)
+}
+
+#[tauri::command]
+pub fn archive_sources(
+    jobs: State<'_, ArchiveJobs>,
+    single_archive: Option<bool>,
+) -> Result<Vec<ArchiveSource>, String> {
+    let paths = jobs
+        .selection(single_archive.unwrap_or_default())
+        .lock()
+        .map_err(lock_error)?;
+    sources(&paths)
+}
+
+#[tauri::command]
+pub fn use_saved_archive(
+    workspace: State<'_, PdfJobs>,
+    jobs: State<'_, ArchiveJobs>,
+) -> Result<Vec<ArchiveSource>, String> {
+    let _interaction = Interaction::acquire(&workspace.interaction)?;
+    let path = jobs
+        .saved_archive
         .lock()
         .map_err(lock_error)?
-        .iter()
-        .map(|path| source(path))
-        .collect()
+        .clone()
+        .ok_or("Save an archive before opening it in Archive Studio.")?;
+    let entry = source(&path)?;
+    if entry.directory {
+        return Err("The saved archive is no longer a file.".into());
+    }
+    *jobs.archive.lock().map_err(lock_error)? = vec![path];
+    Ok(vec![entry])
 }
 
 #[tauri::command]
@@ -172,7 +228,11 @@ pub async fn run_archive_create(
         let workspace = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&workspace.interaction)?;
         let jobs = app.state::<ArchiveJobs>();
-        let paths = jobs.paths.lock().map_err(lock_error)?.clone();
+        let paths = jobs
+            .selection(convert_password.is_some())
+            .lock()
+            .map_err(lock_error)?
+            .clone();
         if paths.is_empty() {
             return Err("Add files or folders first.".into());
         }
@@ -220,6 +280,7 @@ pub async fn run_archive_create(
         };
         *jobs.cancel.lock().map_err(lock_error)? = None;
         let result = result.map_err(|error| error.to_string())?;
+        *jobs.saved_archive.lock().map_err(lock_error)? = Some(result.path.clone());
         *workspace.last_output.lock().map_err(lock_error)? = Some(SavedOutput {
             path: result.path.clone(),
             extension: Some(suffix.rsplit('.').next().expect("format has a suffix")),
@@ -244,7 +305,7 @@ pub async fn run_archive_extract(
         let workspace = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&workspace.interaction)?;
         let jobs = app.state::<ArchiveJobs>();
-        let paths = jobs.paths.lock().map_err(lock_error)?.clone();
+        let paths = jobs.archive.lock().map_err(lock_error)?.clone();
         let [path] = paths.as_slice() else {
             return Err("Choose one archive file.".into());
         };
@@ -323,7 +384,7 @@ pub async fn run_archive_inspect(
         let workspace = app.state::<PdfJobs>();
         let _interaction = Interaction::acquire(&workspace.interaction)?;
         let jobs = app.state::<ArchiveJobs>();
-        let paths = jobs.paths.lock().map_err(lock_error)?.clone();
+        let paths = jobs.archive.lock().map_err(lock_error)?.clone();
         let [source] = paths.as_slice() else {
             return Err("Choose one archive file.".into());
         };

@@ -16,7 +16,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_version,
             pdf_jobs::archive_jobs::select_archive_sources,
-            pdf_jobs::archive_jobs::clear_archive_sources,
+            pdf_jobs::archive_jobs::remove_archive_sources,
+            pdf_jobs::archive_jobs::use_saved_archive,
             pdf_jobs::archive_jobs::archive_sources,
             pdf_jobs::archive_jobs::run_archive_create,
             pdf_jobs::archive_jobs::run_archive_extract,

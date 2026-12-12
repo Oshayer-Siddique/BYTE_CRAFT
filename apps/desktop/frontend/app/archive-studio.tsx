@@ -4,12 +4,36 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatBytes } from "./pdf-result";
-import { Icon } from "./studio-icon";
+import { Icon, type IconName } from "./studio-icon";
 
 type Selection = "files" | "folder" | "drop" | "archive";
 type Format = "zip" | "tar" | "tar_gz" | "tar_bz2" | "tar_xz" | "tar_zst" | "seven_zip";
-type Source = { name: string; directory: boolean };
+type Source = { name: string; directory: boolean; bytes: number | null };
 type Result = { path: string; entries: number; input_bytes: number; output_bytes: number };
+
+const tools = {
+  create: { label: "Create", icon: "archive", hint: "Pack files and folders", heading: "Create archive", action: "Save archive" },
+  extract: { label: "Extract", icon: "extract", hint: "Unpack an archive", heading: "Extract archive", action: "Extract to folder" },
+  convert: { label: "Convert", icon: "reverse", hint: "Change archive format", heading: "Convert archive", action: "Save converted archive" },
+  protect: { label: "Protect", icon: "protect", hint: "Add a password", heading: "Password protect", action: "Save protected archive" },
+  inspect: { label: "Inspect", icon: "search", hint: "Browse files inside", heading: "Inspect archive", action: "Inspect archive" },
+} as const satisfies Record<string, { label: string; icon: IconName; hint: string; heading: string; action: string }>;
+type Tool = keyof typeof tools;
+const toolEntries = Object.entries(tools) as [Tool, typeof tools[Tool]][];
+
+const formats: { id: Format; label: string; hint: string }[] = [
+  { id: "zip", label: "ZIP", hint: "A good default for sharing files." },
+  { id: "seven_zip", label: "7Z", hint: "LZMA2 compression. Recipients need a reader that supports 7Z." },
+  { id: "tar", label: "TAR", hint: "An uncompressed archive, commonly used on Linux." },
+  { id: "tar_gz", label: "TAR.GZ", hint: "A TAR archive compressed with GZIP." },
+  { id: "tar_bz2", label: "TAR.BZ2", hint: "A TAR archive compressed with BZIP2." },
+  { id: "tar_xz", label: "TAR.XZ", hint: "A TAR archive compressed with XZ." },
+  { id: "tar_zst", label: "TAR.ZST", hint: "A TAR archive compressed with Zstandard." },
+];
+
+function usesArchive(tool: Tool) {
+  return tool === "extract" || tool === "convert" || tool === "inspect";
+}
 
 type Inspection = {
   format: string;
@@ -30,10 +54,11 @@ function modifiedDate(value: string | null) {
 export default function ArchiveStudio({ desktop, onBusy }: {
   desktop: boolean; onBusy: (value: boolean) => void;
 }) {
-  const [tool, setTool] = useState<"create" | "extract" | "convert" | "protect" | "inspect">("create");
+  const [tool, setTool] = useState<Tool>("create");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [password, setPassword] = useState("");
   const [inspection, setInspection] = useState<Inspection | null>(null);
+  const [entryQuery, setEntryQuery] = useState("");
   const [integrity, setIntegrity] = useState(false);
   const [files, setFiles] = useState<Source[]>([]);
   const [format, setFormat] = useState<Format>("zip");
@@ -44,7 +69,9 @@ export default function ArchiveStudio({ desktop, onBusy }: {
   const [cancelling, setCancelling] = useState(false);
   const [dragging, setDragging] = useState(false);
   const interaction = useRef(false);
-  const singleArchive = tool === "extract" || tool === "convert" || tool === "inspect";
+  const resultRegion = useRef<HTMLElement>(null);
+  const singleArchive = usesArchive(tool);
+  const current = tools[tool];
   const protect = tool === "protect";
   const usablePassword = [...password].length >= 8 && password === confirmPassword;
 
@@ -70,6 +97,7 @@ export default function ArchiveStudio({ desktop, onBusy }: {
         setFiles(next);
         setResult(null);
         setInspection(null);
+        setEntryQuery("");
       }
     });
   }
@@ -95,12 +123,19 @@ export default function ArchiveStudio({ desktop, onBusy }: {
     return () => { active = false; void unsubscribe.then(stop => stop?.()); };
   }, [desktop]);
 
-  async function create() {
+  useEffect(() => {
+    if (!result && !inspection) return;
+    resultRegion.current?.focus({ preventScroll: true });
+    resultRegion.current?.scrollIntoView({ block: "nearest" });
+  }, [result, inspection]);
+
+  async function runTool() {
     await run(async () => {
       setRunning(true);
       try {
         if (tool === "inspect") {
           setInspection(null);
+          setEntryQuery("");
           setInspection(await invoke<Inspection>("run_archive_inspect", { password: password || null, integrity }));
           return;
         }
@@ -118,107 +153,157 @@ export default function ArchiveStudio({ desktop, onBusy }: {
     });
   }
 
-  function switchTool(next: typeof tool) {
+  function switchTool(next: Tool, loadSaved = false) {
     if (next === tool) return;
     void run(async () => {
-      const nextNeedsArchive = next === "extract" || next === "convert" || next === "inspect";
-      if (singleArchive !== nextNeedsArchive) {
-        await invoke("clear_archive_sources");
-        setFiles([]);
+      const nextSingle = usesArchive(next);
+      if (loadSaved) {
+        setFiles(await invoke<Source[]>("use_saved_archive"));
+      } else if (singleArchive !== nextSingle) {
+        setFiles(await invoke<Source[]>("archive_sources", { singleArchive: nextSingle }));
       }
       setResult(null);
       setPassword("");
       setConfirmPassword("");
       if (next === "protect") setFormat("zip");
       setInspection(null);
+      setEntryQuery("");
       setIntegrity(false);
       setTool(next);
     });
   }
 
-  return <>
+  function remove(index: number | null) {
+    void run(async () => {
+      setFiles(await invoke<Source[]>("remove_archive_sources", { singleArchive, index }));
+      setResult(null);
+      setInspection(null);
+      setEntryQuery("");
+    });
+  }
+
+  const visibleEntries = inspection?.entries.filter(entry => entry.path.toLowerCase().includes(entryQuery.trim().toLowerCase())) ?? [];
+  const inspect = tool === "inspect";
+  const extract = tool === "extract";
+  const formatInfo = formats.find(item => item.id === format);
+  const canChoose = desktop && !working;
+  const inputActions = singleArchive
+    ? <button type="button" className="secondary" disabled={!canChoose} onClick={() => select("archive")}><Icon name="folder" size={16} />{files.length ? "Change archive" : "Choose archive"}</button>
+    : <>
+      <button type="button" className="secondary" disabled={!canChoose} onClick={() => select("files")}><Icon name="file" size={16} />Add files</button>
+      <button type="button" className="secondary" disabled={!canChoose} onClick={() => select("folder")}><Icon name="folder" size={16} />Add folder</button>
+    </>;
+
+  return <div className="archive-studio">
     {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>{singleArchive ? "Drop an archive" : "Drop to add files and folders"}</strong></div></div>}
-    <div className="archive-actions" role="group" aria-label="Archive tools">
-      <button className="secondary" aria-pressed={tool === "create"} disabled={working || !desktop} onClick={() => switchTool("create")}>Create</button>
-      <button className="secondary" aria-pressed={tool === "extract"} disabled={working || !desktop} onClick={() => switchTool("extract")}>Extract</button>
-      <button className="secondary" aria-pressed={tool === "convert"} disabled={working || !desktop} onClick={() => switchTool("convert")}>Convert</button>
-      <button className="secondary" aria-pressed={protect} disabled={working || !desktop} onClick={() => switchTool("protect")}>Password protect</button>
-      <button className="secondary" aria-pressed={tool === "inspect"} disabled={working || !desktop} onClick={() => switchTool("inspect")}>Inspect</button>
-    </div>
-    <div className="archive-layout">
-      <section className="archive-input source-panel" aria-labelledby="archive-input-title">
-        <div className="section-line"><h2 id="archive-input-title">Contents</h2>
-          {files.length > 0 && <button type="button" className="clear-files" disabled={working} onClick={() => run(async () => {
-            await invoke("clear_archive_sources");
-            setFiles([]);
-            setResult(null);
-            setInspection(null);
-          })}>Clear all</button>}
-        </div>
-        {files.length ? <ul className="source-list">
-          {files.map((file, index) => <li key={index}><Icon name={file.directory ? "folder" : "file"} size={18} />
-            <span className="filename" title={file.name}>{file.name}</span></li>)}
-        </ul> : <div className="archive-drop-well"><Icon name="layers" size={28} /><p>{singleArchive ? "Drop an archive here" : "Drop files and folders here"}</p></div>}
-        <div className="archive-actions">{singleArchive
-          ? <button type="button" className="secondary" disabled={!desktop || working} onClick={() => select("archive")}><Icon name="archive" size={16} />Choose archive</button>
-          : <>
-          <button type="button" className="secondary" disabled={!desktop || working} onClick={() => select("files")}><Icon name="file" size={16} />Add files</button>
-          <button type="button" className="secondary" disabled={!desktop || working} onClick={() => select("folder")}><Icon name="folder" size={16} />Add folder</button>
-          </>}</div>
-      </section>
-      <form className="archive-settings source-panel" onSubmit={event => { event.preventDefault(); void create(); }}>
-        <div className="section-line"><h2>{tool === "extract" ? "Extract archive" : tool === "convert" ? "Convert archive" : protect ? "Protect archive" : tool === "inspect" ? "Inspect archive" : "Create archive"}</h2></div>
-        <fieldset className="editor-fields" disabled={working}>
-          {singleArchive && <label>Password (if needed)<input type="password" value={password} onChange={event => setPassword(event.target.value)} maxLength={256} /></label>}
-          {protect && <>
-            <label>Password<input type="password" autoComplete="new-password" minLength={8} maxLength={256} required value={password} onChange={event => setPassword(event.target.value)} /></label>
-            <label>Confirm password<input type="password" autoComplete="new-password" maxLength={256} required value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} /></label>
-          </>}
-          {tool === "inspect" && <label className="check-option"><input type="checkbox" checked={integrity}
-            onChange={event => setIntegrity(event.target.checked)} /><span>Test integrity<small>Read entry data and check available checksums.</small></span></label>}
-          {tool !== "extract" && tool !== "inspect" && <label>Archive format<select value={format} onChange={event => {
-            setFormat(event.target.value as Format);
-            setResult(null);
-          }}>
-            <option value="zip">ZIP</option><option value="seven_zip">7Z</option>{!protect && <><option value="tar">TAR</option><option value="tar_gz">TAR.GZ</option>
-            <option value="tar_bz2">TAR.BZ2</option><option value="tar_xz">TAR.XZ</option><option value="tar_zst">TAR.ZST</option></>}
-          </select></label>}
-        </fieldset>
-        <p className="crop-help">{tool === "inspect" ? "Review the archive contents without saving files." : tool === "extract" ? "Save the contents to a new folder." : protect ? "AES-256 encrypts file contents. File and folder names remain visible. Use at least 8 characters." : format === "zip" ? "Compressed archive for sharing across platforms." :
-          format === "seven_zip" ? "LZMA2-compressed 7Z archive." : format === "tar" ? "Uncompressed archive for Unix and Linux workflows." : "Compressed TAR archive."}</p>
-        <button className="primary" type="submit" disabled={!desktop || !files.length || working || (protect && !usablePassword)}>{tool === "extract" ? "Extract to folder" : tool === "inspect" ? "Inspect archive" : "Save archive"} <Icon name="arrow" size={16} /></button>
-        {running && <button type="button" className="secondary" disabled={cancelling} onClick={async () => {
-          try { setCancelling(await invoke<boolean>("cancel_archive_create")); }
-          catch (cause) { setError(String(cause)); }
-        }}>Cancel job</button>}
-      </form>
-    </div>
-    <div className="feedback" role="status">{running ? cancelling ? "Cancelling…" : tool === "inspect" ? "Reading archive…" : "Choose a destination or wait for archive verification." : ""}</div>
-    {error && <p className="error-box" role="alert">{error}</p>}
-    {inspection && <section className="result-panel" aria-label="Archive contents">
-      <div className="result-heading"><h2>{inspection.entries.length.toLocaleString()} archive entries</h2></div>
-      <p className="crop-help">{inspection.format} · {formatBytes(inspection.input_bytes)}{inspection.checked && " · Integrity check passed"}</p>
+    <nav className="archive-tools" aria-label="Archive tools">
+      {toolEntries.map(([id, item]) => <button key={id} type="button" aria-pressed={tool === id} disabled={!canChoose} onClick={() => switchTool(id)}>
+        <span className="archive-tool-icon"><Icon name={item.icon} size={19} /></span>
+        <span><strong>{item.label}</strong><small>{item.hint}</small></span>
+      </button>)}
+    </nav>
+    <section className="archive-workbench" aria-labelledby="archive-workflow-title">
+      <header className="archive-workflow">
+        <span className="archive-tool-icon"><Icon name={current.icon} size={22} /></span>
+        <div><h2 id="archive-workflow-title">{current.heading}</h2>
+          <p>{protect ? "Encrypt the contents of a new ZIP or 7Z archive."
+            : inspect ? "See what’s inside and check for damage."
+              : extract ? "Unpack an archive into a new folder."
+                : tool === "convert" ? "Save a copy in a different archive format."
+                  : "Combine files and folders into one archive."}</p></div>
+      </header>
+      <div className="archive-layout">
+        <section className="archive-input" aria-labelledby="archive-input-title">
+          <div className="archive-panel-heading"><h3 id="archive-input-title">{singleArchive ? "Source archive" : "Files to include"}</h3>
+            {!singleArchive && files.length > 0 && <button type="button" className="clear-files" disabled={working} onClick={() => remove(null)}>Clear all</button>}
+          </div>
+          {files.length > 0 ? <>
+            <ul className="source-list" aria-label="Selected items">
+              {files.map((file, index) => <li key={index}>
+                <span className="archive-source-icon"><Icon name={file.directory ? "folder" : singleArchive ? "archive" : "file"} size={18} /></span>
+                <div className="archive-source-name"><span className="filename" title={file.name}>{file.name}</span>
+                  <small>{file.directory ? "Folder" : file.bytes !== null ? formatBytes(file.bytes) : "File"}</small></div>
+                <button className="icon-button" type="button" disabled={working} aria-label={`Remove ${file.name}`} title="Remove from selection" onClick={() => remove(index)}><Icon name="close" size={16} /></button>
+              </li>)}
+            </ul>
+            <div className="archive-actions">{inputActions}</div>
+          </> : <div className="archive-drop-well">
+            <span className="archive-tool-icon"><Icon name={singleArchive ? "archive" : "folder"} size={27} /></span>
+            <div><strong>{singleArchive ? "Drop an archive here" : "Drop files and folders here"}</strong>
+              <p>{singleArchive ? "ZIP, 7Z, TAR and compressed files" : "Choose individual files or an entire folder."}</p></div>
+            <div className="archive-actions">{inputActions}</div>
+            {!desktop && <small>Open the desktop app to select local files.</small>}
+          </div>}
+        </section>
+        <form className="archive-settings" onSubmit={event => { event.preventDefault(); void runTool(); }}>
+          <div className="archive-panel-heading"><h3>{inspect ? "Inspection options" : extract ? "Extraction options" : "Output settings"}</h3></div>
+          <fieldset className="editor-fields" disabled={working}>
+            {!extract && !inspect && <label>Archive format<select value={format} onChange={event => {
+              setFormat(event.target.value as Format);
+              setResult(null);
+            }}>{formats.filter(item => !protect || item.id === "zip" || item.id === "seven_zip").map(item =>
+              <option value={item.id} key={item.id}>{item.label}</option>)}
+            </select></label>}
+            {!extract && !inspect && !protect && <p className="archive-option-note">{formatInfo?.hint}</p>}
+            {singleArchive && <details className="archive-password">
+              <summary><Icon name="protect" size={15} />Archive password <span>Optional</span></summary>
+              <label>Password<input type="password" value={password} onChange={event => setPassword(event.target.value)} maxLength={256} /></label>
+            </details>}
+            {protect && <>
+              <label>Password<input type="password" autoComplete="new-password" minLength={8} maxLength={256} required value={password} onChange={event => setPassword(event.target.value)} /></label>
+              <label>Confirm password<input type="password" autoComplete="new-password" maxLength={256} required value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} /></label>
+              {confirmPassword && password !== confirmPassword && <p className="archive-option-note" role="status">Passwords must match.</p>}
+              <p className="archive-option-note">Use at least 8 characters. AES-256 encrypts file contents. File names stay visible.</p>
+            </>}
+            {inspect && <label className="check-option"><input type="checkbox" checked={integrity}
+              onChange={event => { setIntegrity(event.target.checked); setInspection(null); }} /><span>Test integrity<small>Read entry data and check available checksums.</small></span></label>}
+            {extract && <p className="archive-option-note">Choose a destination next. ByteCraft creates a separate folder for the contents.</p>}
+          </fieldset>
+          <div className="archive-submit">
+            {!files.length && <p className="archive-option-note">{singleArchive ? "Choose an archive to continue." : "Add files or folders to continue."}</p>}
+            <button className="primary" type="submit" disabled={!canChoose || !files.length || (protect && !usablePassword)}>{current.action}<Icon name="arrow" size={16} /></button>
+            {running && <button type="button" className="secondary" disabled={cancelling} onClick={async () => {
+              try { setCancelling(await invoke<boolean>("cancel_archive_create")); }
+              catch (cause) { setError(String(cause)); }
+            }}>Cancel job</button>}
+          </div>
+        </form>
+      </div>
+      <div className="archive-feedback" role="status">{running ? cancelling ? "Cancelling…" : inspect ? "Reading archive…" : "Choose a destination or wait for verification." : ""}</div>
+      {error && <p className="error-box" role="alert">{error}</p>}
+    </section>
+    {inspection && <section ref={resultRegion} tabIndex={-1} className="result-panel archive-result" aria-label="Archive contents">
+      <div className="archive-panel-heading">
+        <div><h3>{inspection.entries.length.toLocaleString()} {inspection.entries.length === 1 ? "entry" : "entries"}</h3>
+          <p>{inspection.format} · {formatBytes(inspection.input_bytes)}{inspection.checked && " · Integrity check passed"}</p></div>
+        <label className="archive-entry-search"><Icon name="search" size={16} /><input type="search" aria-label="Filter by file name or path" placeholder="Filter by file name or path" value={entryQuery} onChange={event => setEntryQuery(event.target.value)} /></label>
+      </div>
       <div className="archive-table" tabIndex={0} role="region" aria-label="Archive entry details">
         <table>
           <thead><tr><th scope="col">Path</th><th scope="col">Size</th><th scope="col">Compressed</th><th scope="col">Modified</th><th scope="col">Method</th></tr></thead>
-          <tbody>{inspection.entries.map(entry => <tr key={entry.path}>
+          <tbody>{visibleEntries.map(entry => <tr key={entry.path}>
             <td>{entry.directory ? entry.path + "/" : entry.path}</td>
             <td>{entry.bytes === null ? "—" : formatBytes(entry.bytes)}</td>
             <td>{entry.compressed_bytes === null ? "—" : formatBytes(entry.compressed_bytes)}</td>
             <td>{modifiedDate(entry.modified)}</td><td>{entry.method}{entry.encrypted && " · Encrypted"}</td>
-          </tr>)}</tbody>
+          </tr>)}
+            {!visibleEntries.length && <tr><td colSpan={5}>{entryQuery.trim() ? "No paths match your search." : "This archive is empty."}</td></tr>}
+          </tbody>
         </table>
       </div>
     </section>}
-    {result && <section className="result-panel" aria-label="Saved archive">
-      <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span><h2>{tool === "extract" ? "Archive extracted" : "Archive saved"}</h2></div>
+    {result && <section ref={resultRegion} tabIndex={-1} className="result-panel archive-result" aria-label={extract ? "Extracted files" : "Saved archive"}>
+      <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span><h2>{extract ? "Archive extracted" : "Archive saved"}</h2></div>
       <dl className="result-measures">
         <div><dt>Entries</dt><dd>{result.entries.toLocaleString()}</dd></div>
         <div><dt>Source size</dt><dd>{formatBytes(result.input_bytes)}</dd></div>
-        <div><dt>Archive size</dt><dd>{formatBytes(result.output_bytes)}</dd></div>
+        <div><dt>{extract ? "Extracted size" : "Archive size"}</dt><dd>{formatBytes(result.output_bytes)}</dd></div>
       </dl>
-      <div className="result-destination"><span>Saved file</span><p>{result.path}</p></div>
-      <button className="secondary" disabled={working} onClick={() => run(() => invoke("open_pdf_output", { containingFolder: true }))}>Show in folder</button>
+      <div className="result-destination"><span>{extract ? "Output folder" : "Saved file"}</span><p>{result.path}</p></div>
+      <div className="archive-actions">
+        <button className="secondary" disabled={working} onClick={() => run(() => invoke("open_pdf_output", { containingFolder: true }))}><Icon name="folder" size={16} />{extract ? "Open output folder" : "Show in folder"}</button>
+        {!extract && <button className="secondary" disabled={working} onClick={() => switchTool("inspect", true)}><Icon name="search" size={16} />Inspect saved archive</button>}
+      </div>
     </section>}
-  </>;
+  </div>;
 }
