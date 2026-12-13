@@ -9,8 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod audio;
 mod convert;
 mod encode;
+pub use audio::{AudioExport, AudioFormat};
 pub use convert::VideoFormat;
 mod merge;
 mod padding;
@@ -48,6 +50,7 @@ pub struct Stream {
     pub width: Option<u32>,
     pub height: Option<u32>,
     bit_rate: Option<String>,
+    duration: Option<String>,
     avg_frame_rate: Option<String>,
     time_base: Option<String>,
     sample_rate: Option<String>,
@@ -233,6 +236,18 @@ impl VideoEngine {
     }
 
     fn probe(&self, path: &Path, job: &Job<'_>) -> io::Result<VideoInfo> {
+        let info = self.probe_media(path, job, INPUT_FORMATS)?;
+        if !info
+            .streams
+            .iter()
+            .any(|s| s.codec_type == "video" && s.disposition["attached_pic"] != 1)
+        {
+            return Err(invalid("The file has no playable video track."));
+        }
+        Ok(info)
+    }
+
+    fn probe_media(&self, path: &Path, job: &Job<'_>, formats: &str) -> io::Result<VideoInfo> {
         let mut command = Command::new(&self.ffprobe);
         command
             .args([
@@ -243,7 +258,7 @@ impl VideoEngine {
                 "-protocol_whitelist",
                 "file",
                 "-format_whitelist",
-                INPUT_FORMATS,
+                formats,
                 "-show_streams",
                 "-show_data_hash",
                 "sha256",
@@ -257,15 +272,7 @@ impl VideoEngine {
         let bytes = job
             .run(&mut command, 2 * 1024 * 1024, None)?
             .expect("unlimited candidate");
-        let info: VideoInfo = serde_json::from_slice(&bytes)?;
-        if !info
-            .streams
-            .iter()
-            .any(|s| s.codec_type == "video" && s.disposition["attached_pic"] != 1)
-        {
-            return Err(invalid("The file has no playable video track."));
-        }
-        Ok(info)
+        Ok(serde_json::from_slice(&bytes)?)
     }
 
     fn command(&self, path: &Path) -> Command {
