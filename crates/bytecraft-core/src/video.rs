@@ -11,6 +11,7 @@ use std::{
 
 mod encode;
 mod padding;
+mod target;
 pub use encode::{AudioMode, EncodeOptions, ExportResult, VideoCodec, VideoRate};
 
 const INPUT_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts";
@@ -41,6 +42,7 @@ pub struct Stream {
     pub codec_name: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    bit_rate: Option<String>,
     pix_fmt: Option<String>,
     sample_aspect_ratio: Option<String>,
     color_range: Option<String>,

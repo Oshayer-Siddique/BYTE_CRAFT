@@ -79,7 +79,7 @@ impl VideoInfo {
 }
 
 impl EncodeOptions {
-    fn check(self, info: &VideoInfo) -> io::Result<()> {
+    pub(super) fn check(self, info: &VideoInfo) -> io::Result<()> {
         let video = info.lossless_video()?;
         if !info.chapters.is_empty() {
             return Err(invalid(
@@ -141,7 +141,7 @@ impl EncodeOptions {
         command.args(["-fps_mode", "passthrough"]);
     }
 
-    fn audio_args(self, command: &mut Command) {
+    pub(super) fn audio_args(self, command: &mut Command) {
         match self.audio {
             AudioMode::Remove => {
                 command.arg("-an");
