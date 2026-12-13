@@ -108,6 +108,8 @@ Real audio integration checks exercised all seven tools and eight export formats
 
 The owner approved five Audio Studio improvements. BYCR-112 compares FLAC settings and checks the SHA-256 hash of decoded integer samples, sample rate, and channel count before saving a smaller copy. BYCR-113 encodes an eight-second comparison using the selected compression settings and offers synchronized switching between stereo playback samples. BYCR-114 adds a zoomable full-file peak overview, scrubber, trim handles, and loop playback. BYCR-115 adds fades and reviewable detection of leading and trailing silence. BYCR-116 adds the verified FLAC, WAV, MP3, and Opus routes to Jobs and stores audio bitrate in named batch presets.
 
+Real audio engine checks passed on Windows and Ubuntu. Native Windows checks exercised the waveform, A/B playback handoff, silence and fade export, FLAC decoded sample equality, and a saved preset applied to a two-file MP3 batch. Native Ubuntu checks exercised the waveform, silence and fade export, and FLAC decoded sample equality with the source preserved.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |
