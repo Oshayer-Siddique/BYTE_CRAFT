@@ -127,6 +127,12 @@ pub struct AudioSourceInfo {
 #[serde(tag = "tool", rename_all = "snake_case")]
 pub enum AudioJob {
     Lossless,
+    Polish {
+        start: f64,
+        end: f64,
+        fade_in: f64,
+        fade_out: f64,
+    },
     Convert {
         format: AudioStudioFormat,
     },
@@ -163,6 +169,7 @@ impl AudioJob {
         source: &AudioSourceInfo,
     ) -> io::Result<(&'static str, AudioStudioFormat)> {
         Ok(match self {
+            Self::Polish { .. } => ("polished", AudioStudioFormat::Wav),
             Self::Lossless => ("lossless", AudioStudioFormat::Flac),
             Self::Convert { format } => ("converted", *format),
             Self::Compress { format, .. } if format.lossy() => ("compressed", *format),
@@ -343,6 +350,65 @@ impl VideoEngine {
             .ok_or_else(|| invalid("The preview contains no audio."))
     }
 
+    pub fn detect_audio_edges(
+        &self,
+        source: &Path,
+        threshold: i8,
+        cancelled: impl Fn() -> bool,
+    ) -> io::Result<ClipRange> {
+        if !(-70..=-20).contains(&threshold) {
+            return Err(invalid(
+                "Choose a silence threshold between −70 and −20 dB.",
+            ));
+        }
+        let input = local_input(source)?;
+        let job = Job {
+            deadline: Instant::now() + Duration::from_secs(45),
+            cancelled: &cancelled,
+        };
+        let info = self.audio_probe(&input, &job)?;
+        let mut command = self.audio_command();
+        Self::audio_input(&mut command, &input, None);
+        let filter =
+            format!("silencedetect=noise={threshold}dB:d=0.2,ametadata=print:file='pipe\\:1'");
+        command.args(["-map", "0:a:0", "-af", &filter, "-f", "null", "-"]);
+        let bytes = job
+            .run(&mut command, 512 * 1024, None)?
+            .ok_or_else(|| invalid("Could not analyze silence."))?;
+        let text = String::from_utf8_lossy(&bytes);
+        let mut silence_start = None;
+        let mut leading_end: f64 = 0.0;
+        let mut trailing_start = info.seconds;
+        for line in text.lines().map(str::trim) {
+            if let Some(start) = line
+                .strip_prefix("lavfi.silence_start=")
+                .and_then(|value| value.parse::<f64>().ok())
+            {
+                silence_start = Some(start);
+            } else if let Some(end) = line
+                .strip_prefix("lavfi.silence_end=")
+                .and_then(|value| value.parse::<f64>().ok())
+                && let Some(start) = silence_start.take()
+            {
+                if start <= 0.001 {
+                    leading_end = end;
+                }
+                if end >= info.seconds - 0.02 {
+                    trailing_start = start;
+                }
+            }
+        }
+        if let Some(start) = silence_start {
+            trailing_start = start;
+        }
+        let start = leading_end.clamp(0.0, info.seconds);
+        let end = trailing_start.clamp(0.0, info.seconds);
+        if end - start < 0.02 {
+            return Err(invalid("No audio above the silence threshold was found."));
+        }
+        Ok(ClipRange { start, end })
+    }
+
     pub fn audio_waveform(
         &self,
         source: &Path,
@@ -511,25 +577,31 @@ impl VideoEngine {
         let mut expected_channels = None;
         let mut expected_rate = None;
         let metadata = matches!(action, AudioJob::Metadata { .. });
-        if let AudioJob::Trim {
-            start,
-            end,
-            copy: packet_copy,
-        } = &action
-        {
+        let cut = match &action {
+            AudioJob::Trim {
+                start,
+                end,
+                copy: packet_copy,
+            } => {
+                copy = *packet_copy;
+                Some((*start, *end))
+            }
+            AudioJob::Polish { start, end, .. } => Some((*start, *end)),
+            _ => None,
+        };
+        if let Some((start, end)) = cut {
             if !start.is_finite()
                 || !end.is_finite()
-                || *start < 0.0
+                || start < 0.0
                 || end - start < 0.02
-                || *end > source.seconds + 0.000001
+                || end > source.seconds + 0.000001
             {
                 return Err(invalid(
                     "Choose a range of at least 20 ms inside the source.",
                 ));
             }
             expected = end - start;
-            copy = *packet_copy;
-            Self::audio_input(&mut command, input, Some(*start));
+            Self::audio_input(&mut command, input, Some(start));
             command.arg("-t").arg(format!("{expected:.6}"));
         } else {
             for (path, _, _) in &files {
@@ -591,6 +663,31 @@ impl VideoEngine {
                 kbps = *bitrate;
                 expected_rate = *rate;
                 expected_channels = channels.map(u32::from);
+            }
+            AudioJob::Polish {
+                fade_in, fade_out, ..
+            } => {
+                if !fade_in.is_finite()
+                    || !fade_out.is_finite()
+                    || *fade_in < 0.0
+                    || *fade_out < 0.0
+                    || fade_in + fade_out > expected + 0.000001
+                {
+                    return Err(invalid("The fade lengths must fit inside the kept range."));
+                }
+                let mut filters = Vec::new();
+                if *fade_in > 0.0 {
+                    filters.push(format!("afade=t=in:st=0:d={fade_in:.6}"));
+                }
+                if *fade_out > 0.0 {
+                    filters.push(format!(
+                        "afade=t=out:st={:.6}:d={fade_out:.6}",
+                        expected - fade_out
+                    ));
+                }
+                if !filters.is_empty() {
+                    command.arg("-af").arg(filters.join(","));
+                }
             }
             AudioJob::Normalize { lufs } => {
                 if !(-24..=-10).contains(lufs) {

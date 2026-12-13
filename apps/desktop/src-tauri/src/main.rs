@@ -26,6 +26,7 @@ fn main() {
             pdf_jobs::audio_jobs::select_audio_cover,
             pdf_jobs::audio_jobs::preview_audio_clip,
             pdf_jobs::audio_jobs::inspect_audio_waveform,
+            pdf_jobs::audio_jobs::detect_audio_silence,
             pdf_jobs::audio_jobs::compare_audio_clip,
             pdf_jobs::audio_jobs::run_audio_job,
             pdf_jobs::audio_jobs::cancel_audio_job,

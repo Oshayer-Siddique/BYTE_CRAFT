@@ -315,3 +315,25 @@ pub async fn inspect_audio_waveform(app: AppHandle) -> Result<tauri::ipc::Respon
     .await
     .map_err(|error| error.to_string())?
 }
+
+#[tauri::command]
+pub async fn detect_audio_silence(app: AppHandle, threshold: i8) -> Result<[f64; 2], String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&workspace.interaction)?;
+        let source = app
+            .state::<AudioJobs>()
+            .selection
+            .lock()
+            .map_err(lock_error)?
+            .first()
+            .cloned()
+            .ok_or("Choose an audio file first.")?;
+        let range = VideoEngine::default()
+            .detect_audio_edges(&source, threshold, || false)
+            .map_err(|error| error.to_string())?;
+        Ok([range.start, range.end])
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}

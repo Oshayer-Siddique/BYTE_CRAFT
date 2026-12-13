@@ -13,6 +13,7 @@ const tools = {
   compress: ["Compress", "Make a smaller copy"],
   lossless: ["Maximum Lossless", "Verify every audio sample"],
   trim: ["Trim", "Keep the part you need"],
+  polish: ["Fades & silence", "Clean up the ends"],
   merge: ["Merge", "Join clips in order"],
   normalize: ["Normalize", "Set a consistent loudness"],
   speed: ["Change speed", "Keep the original pitch"],
@@ -75,6 +76,10 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
   const [kbps, setKbps] = useState(128);
   const [rate, setRate] = useState("");
   const [channels, setChannels] = useState("");
+  const [fadeIn, setFadeIn] = useState("0");
+  const [fadeOut, setFadeOut] = useState("0");
+  const [silenceThreshold, setSilenceThreshold] = useState(-45);
+  const [silenceRange, setSilenceRange] = useState<[number, number] | null>(null);
   const [lufs, setLufs] = useState(-16);
   const [speed, setSpeed] = useState(1);
   const [tags, setTags] = useState<Tags | null>(null);
@@ -86,6 +91,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
   const resultPanel = useRef<HTMLDivElement>(null);
   const source = files[0];
   const idle = step === "idle";
+  const rangeTool = tool === "trim" || tool === "polish";
   const playingAt = (clip?.start ?? 0) + playhead;
   const trimValid = Boolean(source && start !== "" && end !== "" && Number(start) >= 0
     && Number(end) - Number(start) >= 0.02 && Number(end) <= source.seconds + 0.000001);
@@ -140,6 +146,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
       setOrder(selection.map((_, index) => index));
       if (selection.length > 1) setTool("merge");
       setStart("0");
+      setSilenceRange(null);
       setEnd(String(selection[0].seconds));
       setCopy(false);
       setTags(selection[0].tags);
@@ -186,7 +193,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
   function advance() {
     if (!clip || clip.index !== 0 || tool === "merge" || !source || lock.current) return;
     const next = clip.start + clip.length;
-    if (tool === "trim" && loopTrim && trimValid) {
+    if (rangeTool && loopTrim && trimValid) {
       void audition(next >= Number(end) - 0.02 ? Number(start) : next, 0, true);
     } else if (next < source.seconds - 0.02) void audition(next, 0, true);
   }
@@ -220,6 +227,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
         case "lossless": return { tool };
         case "convert": return { tool, format };
         case "compress": return { tool, format, kbps, rate: format === "opus" ? 48000 : rate ? Number(rate) : null, channels: channels ? Number(channels) : null };
+        case "polish": return { tool, start: Number(start), end: Number(end), fade_in: Number(fadeIn), fade_out: Number(fadeOut) };
         case "trim": return { tool, start: Number(start), end: Number(end), copy };
         case "merge": return { tool, format, order };
         case "normalize": return { tool, lufs };
@@ -234,6 +242,15 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
     try { setResult(await invoke<AudioResult | null>("run_audio_job", { action, useCover: Boolean(cover) && !removeCover })); }
     catch (cause) { setError(String(cause)); }
     finally { setStopping(false); finishWork(); }
+  }
+
+  async function detectSilence() {
+    if (!startWork("preview")) return;
+    setError("");
+    setSilenceRange(null);
+    try { setSilenceRange(await invoke<[number, number]>("detect_audio_silence", { threshold: silenceThreshold })); }
+    catch (cause) { setError(String(cause)); }
+    finally { finishWork(); }
   }
 
   async function cancel() {
@@ -253,7 +270,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
   const compareSettings = { format, kbps, rate: format === "opus" ? 48000 : rate ? Number(rate) : null, channels: channels ? Number(channels) : null };
   const compareStart = clip?.index === 0 ? clip.start : 0;
   const invalid = !source || (tool === "merge" && order.length < 2)
-    || (tool === "lossless" && !source.lossless_eligible) || (tool === "trim" && !trimValid) || (tool === "metadata" && !source.tag_format);
+    || (tool === "lossless" && !source.lossless_eligible) || (rangeTool && !trimValid) || (tool === "polish" && (Number(fadeIn) + Number(fadeOut) > Number(end) - Number(start) + 0.000001)) || (tool === "metadata" && !source.tag_format);
   return <div className="audio-studio">
     {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop audio to open it</strong></div></div>}
     <div className="audio-tools" aria-label="Audio tools">
@@ -281,7 +298,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
         {!source ? <div className="audio-empty"><Icon name="file" size={34} /><p>{tool === "merge" ? "Drop 2–8 audio files here" : "Drop an audio file here"}</p>
           <small>MP3, WAV, FLAC, AAC, M4A, Ogg, Opus, AIFF</small></div> : <>
           {overview && tool !== "merge" && <AudioTimeline key={sourceVersion} peaks={overview}
-            duration={source.seconds} position={playingAt} trim={tool === "trim" ? [Number(start), Number(end)] : null}
+            duration={source.seconds} position={playingAt} trim={rangeTool ? [Number(start), Number(end)] : null}
             disabled={!idle} seek={position => void audition(position)} changeTrim={changeTrim} />}
           {overviewStatus && tool !== "merge" && <p className="crop-help" role="status">{overviewStatus}</p>}
           {clip && <div className="audio-preview">
@@ -294,7 +311,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
             }} onEnded={advance} onTimeUpdate={event => {
               const time = event.currentTarget.currentTime;
               setPlayhead(time);
-              if (tool === "trim" && loopTrim && trimValid && !event.currentTarget.paused && clip.start + time >= Number(end) && !lock.current) {
+              if (rangeTool && loopTrim && trimValid && !event.currentTarget.paused && clip.start + time >= Number(end) && !lock.current) {
                 void audition(Number(start), 0, true);
               }
             }}
@@ -337,7 +354,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
             </select></label>
             <p className="crop-help">Lower bitrates save space and can reduce detail. ByteCraft keeps the original if the result is larger.</p>
           </>}
-          {tool === "trim" && source && <>
+          {rangeTool && source && <>
             <div className="audio-fields-pair">
               <label>Start (s)<input type="number" required min="0" max={source.seconds} step="any" value={start} onChange={event => setStart(event.target.value)} /></label>
               <label>End (s)<input type="number" required min="0" max={source.seconds} step="any" value={end} onChange={event => setEnd(event.target.value)} /></label>
@@ -349,8 +366,25 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
             <label className="check-option"><input type="checkbox" checked={loopTrim} disabled={!trimValid}
               onChange={event => setLoopTrim(event.target.checked)} />Loop selected range</label>
             <button type="button" className="secondary" disabled={!trimValid} onClick={() => void audition(Number(start), 0, true)}>Play from trim start</button>
-            {source.copy_trim && <label className="check-option"><input type="checkbox" checked={copy} onChange={event => setCopy(event.target.checked)} />Fast MP3 packet copy</label>}
-            <p className="crop-help">{copy ? "MP3 cuts align to packet boundaries." : "Accurate trim exports a WAV copy."}{trimValid ? ` Selected: ${(Number(end) - Number(start)).toFixed(2)} s.` : " Select at least 0.02 seconds."}</p>
+            {tool === "trim" && source.copy_trim && <label className="check-option"><input type="checkbox" checked={copy} onChange={event => setCopy(event.target.checked)} />Fast MP3 packet copy</label>}
+            <p className="crop-help">{tool === "trim" && copy ? "MP3 cuts align to packet boundaries." : "Saves the selected range as WAV."}{trimValid ? ` Selected: ${(Number(end) - Number(start)).toFixed(2)} s.` : " Select at least 0.02 seconds."}</p>
+          </>}
+          {tool === "polish" && source && <>
+            <div className="audio-fields-pair">
+              <label>Fade in (s)<input required type="number" min="0" max={source.seconds} step="any" value={fadeIn} onChange={event => setFadeIn(event.target.value)} /></label>
+              <label>Fade out (s)<input required type="number" min="0" max={source.seconds} step="any" value={fadeOut} onChange={event => setFadeOut(event.target.value)} /></label>
+            </div>
+            <label>Silence threshold<select value={silenceThreshold} onChange={event => { setSilenceRange(null); setSilenceThreshold(Number(event.target.value)); }}>
+              <option value={-55}>−55 dB · very quiet</option><option value={-45}>−45 dB · default</option><option value={-35}>−35 dB · noisy room</option>
+            </select></label>
+            <button type="button" className="secondary" onClick={() => void detectSilence()}>Detect silence at the ends</button>
+            {silenceRange && <div className="audio-comparison">
+              <p className="crop-help">Keep {silenceRange[0].toFixed(2)}–{silenceRange[1].toFixed(2)} s. Pauses inside the recording are kept.</p>
+              <div className="result-actions">
+                <button type="button" className="secondary" onClick={() => void audition(silenceRange[0], 0, true)}>Listen from this start</button>
+                <button type="button" className="secondary" onClick={() => { setStart(String(silenceRange[0])); setEnd(String(silenceRange[1])); }}>Use this range</button>
+              </div>
+            </div>}
           </>}
           {tool === "merge" && <p className="crop-help">Choose 2–8 clips and use the arrows to arrange them. Export uses 48 kHz stereo to combine clips with different settings.</p>}
           {tool === "normalize" && <><label>Loudness target<select value={lufs} onChange={event => setLufs(Number(event.target.value))}>
