@@ -284,7 +284,9 @@ fn check_format(path: &Path, format: DocFormat, limit: u64) -> Result<u64, PdfEr
 
 fn safe_html(input: &str) -> String {
     let body = ammonia::Builder::default()
-        .rm_tags(&["img", "video", "audio", "source", "iframe", "svg", "math"])
+        .rm_tags(&[
+            "a", "img", "video", "audio", "source", "iframe", "svg", "math",
+        ])
         .url_schemes(std::collections::HashSet::new())
         .clean(input);
     format!("<!doctype html><html><head><meta charset=\"utf-8\"></head><body>{body}</body></html>")
@@ -384,6 +386,10 @@ fn snapshot(
     deadline: Instant,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), PdfError> {
+    let metadata = source.symlink_metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_SOURCE {
+        return Err(invalid("Choose a regular source up to 64 MiB."));
+    }
     let mut input = File::open(source)?;
     let mut output = File::create(target)?;
     let mut block = [0; 64 * 1024];

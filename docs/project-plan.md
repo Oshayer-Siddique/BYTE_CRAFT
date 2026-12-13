@@ -27,7 +27,7 @@ See [architecture](architecture.md), [environment report](environment-report.md)
 
 The owner prioritized the working desktop interface after BYCR-25. BYCR-26 introduces a PDF Studio with a browsable tool library, selection-aware navigation, and a dedicated editor for each implemented operation. BYCR-27 through BYCR-32 add keyboard tool search, local favorites, native PDF drops, measured results with a saved-file handoff, a zoomable page reader, and device-local appearance preferences. Use the real desktop workflows and native integration tests when extending the studio. This sequence preserves the frozen processing-tool catalog.
 
-The desktop uses one Studio name per tool category. The seven names are PDF Studio, Image Studio, Video Studio, Audio Studio, Document Studio, Archive Studio, and Data Studio. Use these names in desktop navigation, headings, and documentation as each studio becomes available.
+The desktop uses one Studio name per tool category. The seven names are PDF Studio, Image Studio, Video Studio, Audio Studio, DOC Studio, Archive Studio, and Data Studio. Use these names in desktop navigation, headings, and documentation as each studio becomes available.
 
 ## Document conversion
 
@@ -109,6 +109,10 @@ Real audio integration checks exercised all seven tools and eight export formats
 The owner approved five Audio Studio improvements. BYCR-112 compares FLAC settings and checks the SHA-256 hash of decoded integer samples, sample rate, and channel count before saving a smaller copy. BYCR-113 encodes an eight-second comparison using the selected compression settings and offers synchronized switching between stereo playback samples. BYCR-114 adds a zoomable full-file peak overview, scrubber, trim handles, and loop playback. BYCR-115 adds fades and reviewable detection of leading and trailing silence. BYCR-116 adds the verified FLAC, WAV, MP3, and Opus routes to Jobs and stores audio bitrate in named batch presets.
 
 Real audio engine checks passed on Windows and Ubuntu. Native Windows checks exercised the waveform, A/B playback handoff, silence and fade export, FLAC decoded sample equality, and a saved preset applied to a two-file MP3 batch. Native Ubuntu checks exercised the waveform, silence and fade export, and FLAC decoded sample equality with the source preserved.
+
+## DOC Studio
+
+The owner approved the name DOC Studio and the five document conversion tools. BYCR-117 shares the isolated LibreOffice runner from PDF Studio and adds Word conversion. BYCR-118 adds workbook conversion and worksheet selection for CSV and TSV exports. Delimited imports use explicit UTF-8 and text columns. BYCR-119 adds presentation conversion. BYCR-120 adds Markdown to HTML, plain text, and DOCX using the existing Markdown parser and Writer. BYCR-121 integrates the studio workflow, HTML and plain text conversion, and supported PDF routes through the existing PDF engine. The frozen tool IDs remain in the document namespace.
 
 ## Delivery milestones
 

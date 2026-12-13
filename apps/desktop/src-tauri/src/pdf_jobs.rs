@@ -1,3 +1,6 @@
+#[path = "doc_jobs.rs"]
+pub mod doc_jobs;
+
 #[path = "audio_jobs.rs"]
 pub mod audio_jobs;
 

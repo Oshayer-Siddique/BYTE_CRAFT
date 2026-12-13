@@ -13,6 +13,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(pdf_jobs::PdfJobs::default())
+        .manage(pdf_jobs::doc_jobs::DocJobs::default())
         .manage(pdf_jobs::audio_jobs::AudioJobs::default())
         .manage(workflow::Workflow::default())
         .manage(workflow_history::History::default())
@@ -22,6 +23,10 @@ fn main() {
         .on_window_event(pdf_jobs::file_drop)
         .invoke_handler(tauri::generate_handler![
             app_version,
+            pdf_jobs::doc_jobs::doc_office_available,
+            pdf_jobs::doc_jobs::select_doc_source,
+            pdf_jobs::doc_jobs::run_doc_job,
+            pdf_jobs::doc_jobs::cancel_doc_job,
             pdf_jobs::audio_jobs::select_audio_files,
             pdf_jobs::audio_jobs::select_audio_cover,
             pdf_jobs::audio_jobs::preview_audio_clip,

@@ -7,6 +7,7 @@ import ArchiveStudio from "./archive-studio";
 import DataStudio from "./data-studio";
 import VideoStudio from "./video-studio";
 import AudioStudio from "./audio-studio";
+import DocStudio from "./doc-studio";
 import AppearanceControl from "./appearance";
 import Workflow from "./workflow";
 import ComparePdf from "./compare-pdf";
@@ -48,7 +49,7 @@ function PaperStack() {
 }
 
 export default function Home() {
-  const [studio, setStudio] = useState<"pdf" | "image" | "archive" | "data" | "video" | "audio">("pdf");
+  const [studio, setStudio] = useState<"pdf" | "image" | "archive" | "data" | "video" | "audio" | "doc">("pdf");
   const [utilityBusy, setUtilityBusy] = useState(false);
   const [imageTool, setImageTool] = useState<ImageTool>("convert");
   const [imageResult, setImageResult] = useState<ImageSummary | null>(null);
@@ -164,7 +165,7 @@ export default function Home() {
 
   const onFileDrag = useEffectEvent((phase: string) => {
     if (document.querySelector(".workflow-dialog[open]")) return;
-    if (studio === "archive" || studio === "data" || studio === "video" || studio === "audio") return;
+    if (studio === "archive" || studio === "data" || studio === "video" || studio === "audio" || studio === "doc") return;
     setDragging(phase === "enter" && !interaction.current);
     if (phase === "drop" && !interaction.current) {
       document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
@@ -239,7 +240,7 @@ export default function Home() {
     setError("");
   }
 
-  function switchStudio(next: "pdf" | "image" | "archive" | "data" | "video" | "audio") {
+  function switchStudio(next: "pdf" | "image" | "archive" | "data" | "video" | "audio" | "doc") {
     if (next === studio) { navigate(null, null); return; }
     setDragging(false);
     setStudio(next);
@@ -313,6 +314,7 @@ export default function Home() {
         <button aria-current={studio === "image" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("image")}><Icon name="images" />Image Studio</button>
         <button aria-current={studio === "video" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("video")}><Icon name="images" />Video Studio</button>
         <button aria-current={studio === "audio" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("audio")}><Icon name="audio" />Audio Studio</button>
+        <button aria-current={studio === "doc" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("doc")}><Icon name="document" />DOC Studio</button>
         <button aria-current={studio === "archive" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("archive")}><Icon name="archive" />Archive Studio</button>
         <button aria-current={studio === "data" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("data")}><Icon name="grid" />Data Studio</button>
         {studio === "pdf" && <>
@@ -324,9 +326,13 @@ export default function Home() {
       <AppearanceControl />
     </aside>
     <main id="content" className="workspace">
-      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>{studio === "audio" ? "Audio Studio" : studio === "video" ? "Video Studio" : studio === "data" ? "Data Studio" : studio === "archive" ? "Archive Studio" : studio === "image" ? "Image Studio" : "PDF Studio"}</b></div><div className="top-actions"><Workflow disabled={!desktop || busy || utilityBusy || reader} />{studio === "pdf" && <ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} />}<span className="local-indicator"><i />On device</span></div></header>
+      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>{studio === "doc" ? "DOC Studio" : studio === "audio" ? "Audio Studio" : studio === "video" ? "Video Studio" : studio === "data" ? "Data Studio" : studio === "archive" ? "Archive Studio" : studio === "image" ? "Image Studio" : "PDF Studio"}</b></div><div className="top-actions"><Workflow disabled={!desktop || busy || utilityBusy || reader} />{studio === "pdf" && <ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} />}<span className="local-indicator"><i />On device</span></div></header>
       <div className={studio === "image" && files.length ? "desk image-editing" : "desk"}>
-        {studio === "audio" ? <>
+        {studio === "doc" ? <>
+          <header className="page-heading"><h1 tabIndex={-1} ref={title}>DOC Studio</h1>
+            <p>Convert documents, spreadsheets, and slides on your device.</p></header>
+          <DocStudio desktop={desktop} onBusy={setUtilityBusy} />
+        </> : studio === "audio" ? <>
           <header className="page-heading"><h1 tabIndex={-1} ref={title}>Audio Studio</h1>
             <p>Convert, edit, and listen to audio on your device.</p></header>
           <AudioStudio desktop={desktop} onBusy={setUtilityBusy} />
