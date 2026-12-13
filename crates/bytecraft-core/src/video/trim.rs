@@ -39,9 +39,19 @@ impl VideoEngine {
         let info = self.probe(&input, &job)?;
         let duration = range.duration(&info)?;
         let video = info.lossless_video()?;
+        let origin = info
+            .format
+            .start_time
+            .as_deref()
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|value| value.is_finite())
+            .unwrap_or(0.0);
         if fast
             && (!VideoFormat::Mp4.can_copy(&info, video)
-                || !self.has_start_keyframe(&input, range.start, &job)?)
+                || !self
+                    .find_keyframes(&input, range.start, origin, &job)?
+                    .previous
+                    .is_some_and(|time| (time - range.start).abs() < 0.001))
         {
             return Err(invalid(
                 "Fast trim needs MP4-compatible tracks and a start on a keyframe. Choose Accurate trim for this range.",
@@ -84,43 +94,5 @@ impl VideoEngine {
             if fast { "Fast trim" } else { "Accurate trim" },
             None,
         )
-    }
-
-    fn has_start_keyframe(&self, input: &Path, start: f64, job: &Job<'_>) -> io::Result<bool> {
-        let mut command = Command::new(&self.ffprobe);
-        command
-            .args([
-                "-v",
-                "error",
-                "-protocol_whitelist",
-                "file",
-                "-format_whitelist",
-                INPUT_FORMATS,
-                "-select_streams",
-                "v:0",
-                "-show_packets",
-                "-read_intervals",
-            ])
-            .arg(format!("{start:.6}%+#12"))
-            .args([
-                "-show_entries",
-                "packet=pts_time,flags",
-                "-of",
-                "json",
-                "-i",
-            ])
-            .arg(input);
-        let bytes = job
-            .run(&mut command, 64 * 1024, None)?
-            .expect("no candidate limit");
-        let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-        let packet = &value["packets"][0];
-        let pts = packet["pts_time"]
-            .as_str()
-            .and_then(|p| p.parse::<f64>().ok());
-        Ok(pts.is_some_and(|p| (p - start).abs() < 0.001)
-            && packet["flags"]
-                .as_str()
-                .is_some_and(|flags| flags.starts_with('K')))
     }
 }

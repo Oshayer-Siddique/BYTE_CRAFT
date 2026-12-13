@@ -21,11 +21,33 @@ export function unpackMedia<T>(response: RawMedia, clips: number) {
   const info = JSON.parse(new TextDecoder().decode(next())) as T;
   const data = Array.from({ length: clips }, () => next());
   if (offset !== buffer.byteLength) throw new Error("The preview response has unexpected data.");
-  return { info, urls: data.map(clip => URL.createObjectURL(new Blob([clip], { type: "video/webm" }))) };
+  return { info, clips: data.map(clip => new Blob([clip], { type: "video/webm" })) };
 }
 
 export type SampleInfo = { start: number; seconds: number; sample_bytes: number; estimated_bytes: number };
-export type Comparison = { info: SampleInfo; urls: string[] };
+export type Comparison = { info: SampleInfo; clips: Blob[] };
+
+export function videoSeconds(text: string) {
+  if (!/^\d+(?::[0-5]?\d){0,2}(?:\.\d{1,6})?$/.test(text)) throw new Error("Enter a time in seconds or in hours:minutes:seconds.");
+  return text.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+}
+
+export function displayTime(time: number) {
+  const seconds = Math.floor(Math.max(0, time));
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+export function attachVideo(video: HTMLVideoElement, clip: Blob) {
+  const url = URL.createObjectURL(clip);
+  video.src = url;
+  return () => {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  };
+}
 
 export function ComparisonPlayer({ sample }: { sample: Comparison }) {
   const before = useRef<HTMLVideoElement>(null);
@@ -34,8 +56,11 @@ export function ComparisonPlayer({ sample }: { sample: Comparison }) {
   const [playing, setPlaying] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
 
-  useEffect(() => () => {
-    for (const url of sample.urls) URL.revokeObjectURL(url);
+  useEffect(() => {
+    if (!before.current || !after.current) return;
+    const cleanBefore = attachVideo(before.current, sample.clips[0]);
+    const cleanAfter = attachVideo(after.current, sample.clips[1]);
+    return () => { cleanBefore(); cleanAfter(); };
   }, [sample]);
 
   function seek(time: number) {
@@ -66,14 +91,14 @@ export function ComparisonPlayer({ sample }: { sample: Comparison }) {
   return <section className="video-comparison" aria-label="Compression sample">
     <div className="archive-panel-heading"><div><h3>Before and after</h3><p>{sample.info.seconds.toFixed(1)} seconds from {sample.info.start.toFixed(1)}s · picture preview</p></div></div>
     <div className="video-comparison-grid">
-      <figure><video ref={before} src={sample.urls[0]} muted playsInline preload="auto" aria-label="Original sample"
+      <figure><video ref={before} muted playsInline preload="auto" aria-label="Original sample"
         onError={() => setPlaybackError(true)} onPause={() => { after.current?.pause(); setPlaying(false); }}
         onTimeUpdate={() => {
           const time = before.current?.currentTime ?? 0;
           setPosition(time);
           if (after.current && Math.abs(after.current.currentTime - time) > 0.14) after.current.currentTime = time;
         }} /><figcaption>Original</figcaption></figure>
-      <figure><video ref={after} src={sample.urls[1]} muted playsInline preload="auto" aria-label="Compressed sample" onError={() => setPlaybackError(true)} /><figcaption>Compressed</figcaption></figure>
+      <figure><video ref={after} muted playsInline preload="auto" aria-label="Compressed sample" onError={() => setPlaybackError(true)} /><figcaption>Compressed</figcaption></figure>
     </div>
     <div className="video-play-controls">
       <button type="button" className="secondary" onClick={() => void toggle()} disabled={playbackError}>{playing ? "Pause comparison" : "Play comparison"}</button>

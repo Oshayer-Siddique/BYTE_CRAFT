@@ -25,6 +25,8 @@ pub use gif::GifOptions;
 mod merge;
 mod padding;
 mod target;
+mod timeline;
+pub use timeline::{PlaybackInfo, TrimKeyframes};
 mod trim;
 pub use encode::{AudioMode, EncodeOptions, ExportResult, VideoCodec, VideoRate};
 pub use trim::ClipRange;
@@ -48,6 +50,7 @@ pub struct VideoInfo {
 
 #[derive(Deserialize, Serialize)]
 pub struct Container {
+    start_time: Option<String>,
     pub duration: Option<String>,
 }
 

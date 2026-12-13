@@ -6,7 +6,9 @@ import { listen } from "@tauri-apps/api/event";
 import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatBytes } from "./pdf-result";
 import { Icon } from "./studio-icon";
-import { ComparisonPlayer, unpackMedia, type Comparison, type RawMedia, type SampleInfo } from "./video-media";
+import { ComparisonPlayer, unpackMedia, videoSeconds as seconds, type Comparison, type RawMedia, type SampleInfo } from "./video-media";
+
+import { VideoTimeline } from "./video-timeline";
 
 const tools = [
   { id: "compress", title: "Compress", hint: "Smaller video files", icon: "compress", action: "Save compressed copy" },
@@ -35,11 +37,6 @@ function durationLabel(duration: string | null) {
   const seconds = Math.round(Number(duration));
   if (!duration || !Number.isFinite(seconds) || seconds < 0) return "";
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-function seconds(text: string) {
-  if (!/^\d+(?::[0-5]?\d){0,2}(?:\.\d{1,6})?$/.test(text)) throw new Error("Enter a time in seconds or in hours:minutes:seconds.");
-  return text.split(":").reduce((total, part) => total * 60 + Number(part), 0);
 }
 
 export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onBusy: (busy: boolean) => void }) {
@@ -223,7 +220,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
 
   const ready = tool === "merge" ? clips.length >= 2 : Boolean(source) && (tool !== "audio" || Boolean(source?.audio.length));
   const encode = tool === "target" || (tool === "compress" && mode === "compress");
-  const rangeNeeded = tool === "trim" || tool === "gif" || (tool === "frames" && frameMode === "sequence");
+  const rangeNeeded = tool === "gif" || (tool === "frames" && frameMode === "sequence");
   const endTime = tool === "gif" ? Math.min(8, duration) : duration;
   const defaultTarget = source ? Math.max(0.066, Math.floor(source.bytes / 2e6)) : 25;
   const action = tool === "compress" && mode === "padding" ? "Optimize MP4"
@@ -338,7 +335,8 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
               <p className="archive-option-note">Enter seconds or a time like 1:24.5.</p>
               <button type="button" className="secondary" disabled={!source} onClick={event => showPreview(event.currentTarget.form)}>Preview frame</button>
             </>}
-            {tool === "trim" && <label>Trim method<select name="trim"><option value="accurate">Accurate · re-encode the selected range</option><option value="copy">Fast · start on a keyframe</option></select></label>}
+            {tool === "trim" && <VideoTimeline duration={duration} disabled={Boolean(activity)} onPreview={showPreview}
+              onEdit={() => { setPreview(null); setResult(null); }} />}
             {tool === "merge" && <>
               <label>Merge method<select name="merge"><option value="normalize">Match clips and re-encode</option><option value="copy">Fast merge · matching tracks only</option></select></label>
               <p className="archive-option-note">Match clips makes a 720p, 30 fps MP4 and pads different aspect ratios.</p>
@@ -375,7 +373,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
       <div className="archive-feedback" role="status">{cancelling ? "Cancelling…" : stage || activity}</div>
       {error && <p className="error-box" role="alert">{error}</p>}
     </section>
-    {sample && encode && <ComparisonPlayer key={sample.urls[0]} sample={sample} />}
+    {sample && encode && <ComparisonPlayer key={sample.info.start + ":" + sample.info.sample_bytes} sample={sample} />}
     {result && <section className="result-panel archive-result" aria-label="Video result" ref={resultPanel} tabIndex={-1}>
       <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span>
         <h2>{result.kind === "saved" ? "Output saved" : result.target_bytes && result.input_bytes <= result.target_bytes ? "Original already meets the target" : "No smaller copy found"}</h2>

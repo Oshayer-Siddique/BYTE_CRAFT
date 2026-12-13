@@ -19,6 +19,7 @@ use tauri_plugin_dialog::DialogExt;
 pub struct VideoJobs {
     source: Mutex<Option<(PathBuf, VideoSource)>>,
     clips: Mutex<Vec<PathBuf>>,
+    playback: Mutex<Option<Arc<AtomicBool>>>,
     cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
@@ -430,6 +431,65 @@ pub async fn sample_video_compression(
         *jobs.cancel.lock().map_err(lock_error)? = None;
         let sample = sample.map_err(|error| error.to_string())?;
         pack_media(&sample.estimate, [sample.original, sample.compressed])
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn preview_video_segment(
+    app: AppHandle,
+    time: f64,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<VideoJobs>();
+        let input = jobs
+            .source
+            .lock()
+            .map_err(lock_error)?
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .ok_or("Choose a video first.")?;
+        let token = Arc::new(AtomicBool::new(false));
+        {
+            let mut playback = jobs.playback.lock().map_err(lock_error)?;
+            if let Some(older) = playback.replace(Arc::clone(&token)) {
+                older.store(true, Ordering::Release);
+            }
+        }
+        let result =
+            VideoEngine::default().playback_segment(&input, time, || token.load(Ordering::Acquire));
+        let mut playback = jobs.playback.lock().map_err(lock_error)?;
+        if playback
+            .as_ref()
+            .is_some_and(|saved| Arc::ptr_eq(saved, &token))
+        {
+            *playback = None;
+        }
+        let (info, media) = result.map_err(|error| error.to_string())?;
+        pack_media(&info, [media])
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn video_trim_keyframes(
+    app: AppHandle,
+    time: f64,
+) -> Result<bytecraft_core::video::TrimKeyframes, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<VideoJobs>();
+        let input = jobs
+            .source
+            .lock()
+            .map_err(lock_error)?
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .ok_or("Choose a video first.")?;
+        VideoEngine::default()
+            .trim_keyframes(&input, time)
+            .map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?
