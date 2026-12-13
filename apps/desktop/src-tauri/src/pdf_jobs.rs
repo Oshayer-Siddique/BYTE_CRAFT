@@ -2,6 +2,8 @@
 pub mod archive_jobs;
 #[path = "data_jobs.rs"]
 pub mod data_jobs;
+#[path = "video_jobs.rs"]
+pub mod video_jobs;
 
 #[path = "image_jobs.rs"]
 pub mod image_jobs;

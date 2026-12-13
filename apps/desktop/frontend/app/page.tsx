@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import ArchiveStudio from "./archive-studio";
 import DataStudio from "./data-studio";
+import VideoStudio from "./video-studio";
 import AppearanceControl from "./appearance";
 import ComparePdf from "./compare-pdf";
 import PdfReader from "./pdf-reader";
@@ -45,7 +46,7 @@ function PaperStack() {
 }
 
 export default function Home() {
-  const [studio, setStudio] = useState<"pdf" | "image" | "archive" | "data">("pdf");
+  const [studio, setStudio] = useState<"pdf" | "image" | "archive" | "data" | "video">("pdf");
   const [utilityBusy, setUtilityBusy] = useState(false);
   const [imageTool, setImageTool] = useState<ImageTool>("convert");
   const [imageResult, setImageResult] = useState<ImageSummary | null>(null);
@@ -160,7 +161,7 @@ export default function Home() {
   }
 
   const onFileDrag = useEffectEvent((phase: string) => {
-    if (studio === "archive" || studio === "data") return;
+    if (studio === "archive" || studio === "data" || studio === "video") return;
     setDragging(phase === "enter" && !interaction.current);
     if (phase === "drop" && !interaction.current) {
       document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
@@ -235,7 +236,7 @@ export default function Home() {
     requestAnimationFrame(() => title.current?.focus());
   }
 
-  function switchStudio(next: "pdf" | "image" | "archive" | "data") {
+  function switchStudio(next: "pdf" | "image" | "archive" | "data" | "video") {
     if (next === studio) { navigate(null, null); return; }
     setDragging(false);
     setStudio(next);
@@ -300,6 +301,7 @@ export default function Home() {
         <p className="rail-label">Workspace</p>
         <button aria-current={studio === "pdf" && !group ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("pdf")}><Icon name="studio" />PDF Studio</button>
         <button aria-current={studio === "image" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("image")}><Icon name="images" />Image Studio</button>
+        <button aria-current={studio === "video" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("video")}><Icon name="images" />Video Studio</button>
         <button aria-current={studio === "archive" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("archive")}><Icon name="archive" />Archive Studio</button>
         <button aria-current={studio === "data" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("data")}><Icon name="grid" />Data Studio</button>
         {studio === "image" && files.length > 0 && <ImageTools files={files} active={imageTool} busy={busy} choose={chooseImageTool} />}
@@ -312,9 +314,13 @@ export default function Home() {
       <AppearanceControl />
     </aside>
     <main id="content" className="workspace">
-      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>{studio === "data" ? "Data Studio" : studio === "archive" ? "Archive Studio" : studio === "image" ? "Image Studio" : "PDF Studio"}</b></div><div className="top-actions">{studio === "pdf" && <ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} />}<span className="local-indicator"><i />On device</span></div></header>
+      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>{studio === "video" ? "Video Studio" : studio === "data" ? "Data Studio" : studio === "archive" ? "Archive Studio" : studio === "image" ? "Image Studio" : "PDF Studio"}</b></div><div className="top-actions">{studio === "pdf" && <ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} />}<span className="local-indicator"><i />On device</span></div></header>
       <div className={studio === "image" && files.length ? "desk image-editing" : "desk"}>
-        {studio === "data" ? <>
+        {studio === "video" ? <>
+          <header className="page-heading"><h1 tabIndex={-1} ref={title}>Video Studio</h1>
+            <p>Compress video files on your device.</p></header>
+          <VideoStudio desktop={desktop} onBusy={setUtilityBusy} />
+        </> : studio === "data" ? <>
           <header className="page-heading"><h1 tabIndex={-1} ref={title}>Data Studio</h1>
             <p>Work with data files and verify checksums on your device.</p></header>
           <DataStudio desktop={desktop} onBusy={setUtilityBusy} />

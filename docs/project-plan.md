@@ -79,6 +79,14 @@ The owner approved previews for supported text and image entries, batch extracti
 
 The owner approved starting Data Studio. BYCR-89 calculates and verifies streaming file checksums. BYCR-90 converts UTF-8 CSV, TSV, and compatible JSON tables. BYCR-91 converts JSON, YAML, TOML, and XML. The structured converter accepts a compatible subset, rejects duplicate keys and unsafe XML document types, and explains how dates, XML trees, and scalar values map between formats.
 
+## Video Studio
+
+The owner approved starting with Maximum Lossless and Target Size, followed by format conversion. Use local FFmpeg and FFprobe through a typed Rust adapter. BYCR-92 compares stream copy and FFV1 v3 in MKV, checks decoded frame hashes and audio packet hashes, and keeps the original when there is no smaller verified copy. The first preset handles one SDR video track and up to eight compatible audio tracks. Chapter, subtitle, HDR, and display metadata preservation need separate verification before enabling those sources. Benchmark x265 lossless on raw captures, screen recordings, and already compressed footage before adding it to the comparison.
+
+An initial CPU comparison used two-second, 320×240 synthetic clips with matching decoded pixel hashes. FFV1 and x265 lossless produced 268,729 and 245,305 bytes on motion, and 37,906 and 5,281 bytes on a static clip. On a 69,109-byte H.264 MP4, lossless re-encoding grew to 582,409 bytes with FFV1 and 419,551 bytes with x265. Remuxing took 68,781 bytes. These short samples justify keeping stream copy in the comparison and testing x265 on longer real footage before enabling it.
+
+Target Size will use a measured bitrate budget with two-pass H.264 as the default and HEVC where supported. Retry within a fixed budget from the source, keep the original resolution and frame rate unless the user allows changes, and show the actual size. Format conversion will remux compatible tracks and explain when a requested output needs re-encoding.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

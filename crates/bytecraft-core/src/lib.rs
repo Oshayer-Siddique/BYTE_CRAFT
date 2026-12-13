@@ -6,6 +6,7 @@ pub mod output;
 pub mod pdf;
 pub mod raster_image;
 pub mod tools;
+pub mod video;
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
