@@ -9,7 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod encode;
 mod padding;
+pub use encode::{AudioMode, EncodeOptions, ExportResult, VideoCodec, VideoRate};
 
 const INPUT_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts";
 const MAX_INPUT: u64 = 16 * 1024 * 1024 * 1024;
