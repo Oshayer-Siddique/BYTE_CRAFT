@@ -295,3 +295,23 @@ pub async fn compare_audio_clip(
     .await
     .map_err(|error| error.to_string())?
 }
+
+#[tauri::command]
+pub async fn inspect_audio_waveform(app: AppHandle) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = app
+            .state::<AudioJobs>()
+            .selection
+            .lock()
+            .map_err(lock_error)?
+            .first()
+            .cloned()
+            .ok_or("Choose an audio file first.")?;
+        let bytes = VideoEngine::default()
+            .audio_waveform(&source, || false)
+            .map_err(|error| error.to_string())?;
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}

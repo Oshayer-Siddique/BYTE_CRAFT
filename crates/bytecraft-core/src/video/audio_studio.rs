@@ -343,6 +343,51 @@ impl VideoEngine {
             .ok_or_else(|| invalid("The preview contains no audio."))
     }
 
+    pub fn audio_waveform(
+        &self,
+        source: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> io::Result<Vec<u8>> {
+        let input = local_input(source)?;
+        let job = Job {
+            deadline: Instant::now() + Duration::from_secs(45),
+            cancelled: &cancelled,
+        };
+        let info = self.audio_probe(&input, &job)?;
+        let samples = (info.seconds * f64::from(info.sample_rate) / 2048.0)
+            .ceil()
+            .max(1.0);
+        if info.sample_rate == 0 || samples > f64::from(i32::MAX) {
+            return Err(invalid("This file cannot be summarized on the timeline."));
+        }
+        let filter = format!(
+            "asetnsamples=n={samples:.0}:p=0,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Peak_level,ametadata=print:key=lavfi.astats.Overall.Peak_level:file='pipe\\:1'"
+        );
+        let mut command = self.audio_command();
+        Self::audio_input(&mut command, &input, None);
+        command.args(["-map", "0:a:0", "-af", &filter, "-f", "null", "-"]);
+        let bytes = job
+            .run(&mut command, 512 * 1024, None)?
+            .ok_or_else(|| invalid("Waveform is unavailable."))?;
+        let text = String::from_utf8_lossy(&bytes);
+        let peaks: Vec<_> = text
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("lavfi.astats.Overall.Peak_level="))
+            .filter_map(|peak| peak.parse::<f32>().ok())
+            .map(|db| {
+                if db.is_finite() {
+                    (255.0 * 10.0_f32.powf(db / 20.0)).round().clamp(0.0, 255.0) as u8
+                } else {
+                    0
+                }
+            })
+            .collect();
+        if peaks.is_empty() || peaks.len() > 4096 {
+            return Err(invalid("The file did not produce a bounded waveform."));
+        }
+        Ok(peaks)
+    }
+
     pub fn compare_audio_sample(
         &self,
         source: &Path,

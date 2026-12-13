@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatBytes } from "./pdf-result";
+import AudioTimeline from "./audio-timeline";
 import AudioCompare, { pcmWave } from "./audio-compare";
 import { Icon } from "./studio-icon";
 
@@ -60,6 +61,10 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
   const [error, setError] = useState("");
   const [previewError, setPreviewError] = useState("");
   const [result, setResult] = useState<AudioResult | null>(null);
+  const [overview, setOverview] = useState<Uint8Array | null>(null);
+  const [overviewStatus, setOverviewStatus] = useState("");
+  const [loopTrim, setLoopTrim] = useState(false);
+  const autoplay = useRef(false);
   const [clip, setClip] = useState<Clip | null>(null);
   const [playhead, setPlayhead] = useState(0);
   const [listenAt, setListenAt] = useState("0");
@@ -84,6 +89,15 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
   const playingAt = (clip?.start ?? 0) + playhead;
   const trimValid = Boolean(source && start !== "" && end !== "" && Number(start) >= 0
     && Number(end) - Number(start) >= 0.02 && Number(end) <= source.seconds + 0.000001);
+
+  useEffect(() => {
+    if (!sourceVersion) return;
+    let active = true;
+    void invoke<ArrayBuffer>("inspect_audio_waveform").then(bytes => {
+      if (active) { setOverview(new Uint8Array(bytes)); setOverviewStatus(""); }
+    }, () => { if (active) setOverviewStatus("Full waveform unavailable. Clip playback still works."); });
+    return () => { active = false; };
+  }, [sourceVersion]);
 
   useEffect(() => () => { if (clip) URL.revokeObjectURL(clip.url); }, [clip]);
   useEffect(() => { if (result) resultPanel.current?.focus(); }, [result]);
@@ -119,6 +133,9 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
       const selection = await invoke<Source[] | null>("select_audio_files", { dropped, multiple: tool === "merge" || dropped });
       if (!selection?.length) return;
       setFiles(selection);
+      setOverview(null);
+      setOverviewStatus("Building full waveform…");
+      setLoopTrim(false);
       setSourceVersion(version => version + 1);
       setOrder(selection.map((_, index) => index));
       if (selection.length > 1) setTool("merge");
@@ -153,11 +170,25 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
     return () => { for (const subscription of subscriptions) void subscription.then(stop => stop?.()); };
   }, [desktop]);
 
-  async function audition(position: number, index = 0) {
+  async function audition(position: number, index = 0, play = false) {
     if (!startWork("preview")) return;
+    autoplay.current = play;
     setListenAt(String(position));
     try { await loadPreview(position, index); }
     finally { finishWork(); }
+  }
+
+  function changeTrim(edge: "start" | "end", value: number) {
+    if (edge === "start") setStart(String(Math.max(0, Math.min(value, Number(end) - 0.02))));
+    else setEnd(String(Math.max(Number(start) + 0.02, value)));
+  }
+
+  function advance() {
+    if (!clip || clip.index !== 0 || tool === "merge" || !source || lock.current) return;
+    const next = clip.start + clip.length;
+    if (tool === "trim" && loopTrim && trimValid) {
+      void audition(next >= Number(end) - 0.02 ? Number(start) : next, 0, true);
+    } else if (next < source.seconds - 0.02) void audition(next, 0, true);
   }
 
   function chooseTool(next: Tool) {
@@ -249,12 +280,24 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
         </ol>}
         {!source ? <div className="audio-empty"><Icon name="file" size={34} /><p>{tool === "merge" ? "Drop 2–8 audio files here" : "Drop an audio file here"}</p>
           <small>MP3, WAV, FLAC, AAC, M4A, Ogg, Opus, AIFF</small></div> : <>
+          {overview && tool !== "merge" && <AudioTimeline key={sourceVersion} peaks={overview}
+            duration={source.seconds} position={playingAt} trim={tool === "trim" ? [Number(start), Number(end)] : null}
+            disabled={!idle} seek={position => void audition(position)} changeTrim={changeTrim} />}
+          {overviewStatus && tool !== "merge" && <p className="crop-help" role="status">{overviewStatus}</p>}
           {clip && <div className="audio-preview">
             <div className="audio-waveform" aria-hidden="true">
               {clip.peaks.map((peak, index) => <i key={index} data-played={index / clip.peaks.length < playhead / clip.length}
                 style={{ height: `${Math.max(4, Math.sqrt(peak) * 100)}%` }} />)}
             </div>
-            <audio key={clip.url} ref={audio} controls src={clip.url} onTimeUpdate={event => setPlayhead(event.currentTarget.currentTime)}
+            <audio key={clip.url} ref={audio} controls src={clip.url} onLoadedMetadata={event => {
+              if (autoplay.current) { autoplay.current = false; void event.currentTarget.play().catch(() => {}); }
+            }} onEnded={advance} onTimeUpdate={event => {
+              const time = event.currentTarget.currentTime;
+              setPlayhead(time);
+              if (tool === "trim" && loopTrim && trimValid && !event.currentTarget.paused && clip.start + time >= Number(end) && !lock.current) {
+                void audition(Number(start), 0, true);
+              }
+            }}
               onError={() => setPreviewError("This desktop audio player could not play the preview.")} aria-label={`Audio preview of ${files[clip.index]?.name ?? "source"}`} />
             <small>{tool === "merge" ? `${files[clip.index]?.name} · ` : ""}Preview · {clock(clip.start)}–{clock(clip.start + clip.length)} · mono</small>
           </div>}
@@ -303,6 +346,9 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
               <button type="button" className="secondary" onClick={() => setStart(String(Math.min(playingAt, source.seconds)))}>Set start here</button>
               <button type="button" className="secondary" onClick={() => setEnd(String(Math.min(playingAt, source.seconds)))}>Set end here</button>
             </div>}
+            <label className="check-option"><input type="checkbox" checked={loopTrim} disabled={!trimValid}
+              onChange={event => setLoopTrim(event.target.checked)} />Loop selected range</label>
+            <button type="button" className="secondary" disabled={!trimValid} onClick={() => void audition(Number(start), 0, true)}>Play from trim start</button>
             {source.copy_trim && <label className="check-option"><input type="checkbox" checked={copy} onChange={event => setCopy(event.target.checked)} />Fast MP3 packet copy</label>}
             <p className="crop-help">{copy ? "MP3 cuts align to packet boundaries." : "Accurate trim exports a WAV copy."}{trimValid ? ` Selected: ${(Number(end) - Number(start)).toFixed(2)} s.` : " Select at least 0.02 seconds."}</p>
           </>}
