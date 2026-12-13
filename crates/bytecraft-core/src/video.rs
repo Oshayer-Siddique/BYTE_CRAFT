@@ -480,6 +480,24 @@ impl VideoEngine {
     }
 }
 
+impl Stream {
+    fn matches_range(&self, output: &Self) -> bool {
+        if self.color_range == output.color_range {
+            return true;
+        }
+        // New builds of FFV1 write the implicit limited-range default of raw
+        // yuv420p explicitly. A specified full range must always survive.
+        self.codec_name.as_deref() == Some("rawvideo")
+            && self.pix_fmt.as_deref() == Some("yuv420p")
+            && self
+                .color_range
+                .as_deref()
+                .is_none_or(|range| range == "unknown")
+            && output.codec_name.as_deref() == Some("ffv1")
+            && output.color_range.as_deref() == Some("tv")
+    }
+}
+
 impl VideoInfo {
     fn lossless_video(&self) -> io::Result<&Stream> {
         let mut video = self.streams.iter().filter(|s| s.codec_type == "video");
@@ -525,7 +543,7 @@ impl VideoInfo {
                     && a.height == b.height
                     && a.pix_fmt == b.pix_fmt
                     && a.sample_aspect_ratio == b.sample_aspect_ratio
-                    && a.color_range == b.color_range
+                    && a.matches_range(b)
                     && a.color_space == b.color_space
                     && a.color_transfer == b.color_transfer
                     && a.color_primaries == b.color_primaries
