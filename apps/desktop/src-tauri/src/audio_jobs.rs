@@ -1,5 +1,7 @@
 use super::{Interaction, PdfJobs, SavedOutput, lock_error};
-use bytecraft_core::video::{AudioJob, AudioSourceInfo, ExportResult, VideoEngine};
+use bytecraft_core::video::{
+    AudioCompressionSettings, AudioJob, AudioSourceInfo, ExportResult, VideoEngine,
+};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -259,4 +261,37 @@ pub fn cancel_audio_job(jobs: State<'_, AudioJobs>) -> Result<bool, String> {
     } else {
         Ok(false)
     }
+}
+
+#[tauri::command]
+pub async fn compare_audio_clip(
+    app: AppHandle,
+    start: f64,
+    settings: AudioCompressionSettings,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&workspace.interaction)?;
+        let source = app
+            .state::<AudioJobs>()
+            .selection
+            .lock()
+            .map_err(lock_error)?
+            .first()
+            .cloned()
+            .ok_or("Choose an audio file first.")?;
+        let sample = VideoEngine::default()
+            .compare_audio_sample(&source, start, settings, || false)
+            .map_err(|error| error.to_string())?;
+        let mut response = Vec::with_capacity(28 + sample.original.len() + sample.compressed.len());
+        response.extend((sample.original.len() as u32).to_le_bytes());
+        response.extend(sample.sample_bytes.to_le_bytes());
+        response.extend(sample.estimated_bytes.to_le_bytes());
+        response.extend(sample.seconds.to_le_bytes());
+        response.extend(sample.original);
+        response.extend(sample.compressed);
+        Ok(tauri::ipc::Response::new(response))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }

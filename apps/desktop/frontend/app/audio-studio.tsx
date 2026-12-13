@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatBytes } from "./pdf-result";
+import AudioCompare, { pcmWave } from "./audio-compare";
 import { Icon } from "./studio-icon";
 
 const tools = {
@@ -35,13 +36,6 @@ function clock(seconds: number) {
 }
 
 function previewClip(bytes: ArrayBuffer, start: number, index: number): Clip {
-  const header = new ArrayBuffer(44);
-  const view = new DataView(header);
-  const text = (offset: number, value: string) => Array.from(value).forEach((letter, i) => view.setUint8(offset + i, letter.charCodeAt(0)));
-  text(0, "RIFF"); view.setUint32(4, 36 + bytes.byteLength, true); text(8, "WAVEfmt ");
-  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, 24000, true); view.setUint32(28, 48000, true); view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true); text(36, "data"); view.setUint32(40, bytes.byteLength, true);
   const samples = new DataView(bytes);
   const count = Math.floor(bytes.byteLength / 2);
   const peaks = Array.from({ length: 72 }, (_, bar) => {
@@ -51,11 +45,12 @@ function previewClip(bytes: ArrayBuffer, start: number, index: number): Clip {
     }
     return peak;
   });
-  return { url: URL.createObjectURL(new Blob([header, bytes], { type: "audio/wav" })), peaks, start, length: count / 24000, index };
+  return { url: URL.createObjectURL(pcmWave(bytes, 24000, 1)), peaks, start, length: count / 24000, index };
 }
 
 export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onBusy: (busy: boolean) => void }) {
   const [tool, setTool] = useState<Tool>("convert");
+  const [sourceVersion, setSourceVersion] = useState(0);
   const [files, setFiles] = useState<Source[]>([]);
   const [order, setOrder] = useState<number[]>([]);
   const [step, setStep] = useState<"idle" | "opening" | "preview" | "export">("idle");
@@ -124,6 +119,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
       const selection = await invoke<Source[] | null>("select_audio_files", { dropped, multiple: tool === "merge" || dropped });
       if (!selection?.length) return;
       setFiles(selection);
+      setSourceVersion(version => version + 1);
       setOrder(selection.map((_, index) => index));
       if (selection.length > 1) setTool("merge");
       setStart("0");
@@ -223,6 +219,8 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
     setResult(null);
   }
 
+  const compareSettings = { format, kbps, rate: format === "opus" ? 48000 : rate ? Number(rate) : null, channels: channels ? Number(channels) : null };
+  const compareStart = clip?.index === 0 ? clip.start : 0;
   const invalid = !source || (tool === "merge" && order.length < 2)
     || (tool === "lossless" && !source.lossless_eligible) || (tool === "trim" && !trimValid) || (tool === "metadata" && !source.tag_format);
   return <div className="audio-studio">
@@ -327,6 +325,9 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
             </> : <p className="crop-help">Choose an MP3, M4A, or FLAC file to edit tags and cover art.</p>}
           </>}
         </fieldset>
+        {tool === "compress" && source && <AudioCompare key={JSON.stringify([sourceVersion, compareStart, compareSettings])}
+          settings={compareSettings} start={compareStart} duration={source.seconds} disabled={!idle}
+          begin={() => startWork("preview")} finish={finishWork} />}
         <button type="submit" className="primary" disabled={!idle || invalid}>{(tool === "compress" || tool === "lossless") ? "Save smaller copy" : tool === "metadata" ? "Save tagged copy" : "Export audio"}<Icon name="arrow" size={16} /></button>
       </form>
     </div>

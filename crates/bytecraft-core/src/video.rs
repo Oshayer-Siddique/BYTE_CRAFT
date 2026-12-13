@@ -15,7 +15,10 @@ pub use comparison::{CompressionSample, SampleGoal};
 mod audio;
 mod audio_studio;
 pub use advice::CompressionAdvice;
-pub use audio_studio::{AudioJob, AudioSourceInfo, AudioStudioFormat, AudioTags};
+pub use audio_studio::{
+    AudioComparison, AudioCompressionSettings, AudioJob, AudioSourceInfo, AudioStudioFormat,
+    AudioTags,
+};
 mod convert;
 mod encode;
 mod frames;

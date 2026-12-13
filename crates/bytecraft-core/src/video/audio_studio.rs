@@ -43,6 +43,50 @@ impl AudioStudioFormat {
     }
 }
 
+#[derive(Clone, Copy, Deserialize)]
+pub struct AudioCompressionSettings {
+    pub format: AudioStudioFormat,
+    pub kbps: u16,
+    pub rate: Option<u32>,
+    pub channels: Option<u8>,
+}
+
+impl AudioCompressionSettings {
+    fn apply(self, command: &mut Command) -> io::Result<()> {
+        if !self.format.lossy()
+            || !(32..=320).contains(&self.kbps)
+            || matches!(self.format, AudioStudioFormat::Opus) && self.kbps > 256
+        {
+            return Err(invalid(
+                "Choose a compressed format and 32–320 kb/s, up to 256 kb/s for Opus.",
+            ));
+        }
+        if let Some(rate) = self.rate {
+            if !matches!(rate, 24000 | 44100 | 48000)
+                || matches!(self.format, AudioStudioFormat::Opus) && rate != 48000
+            {
+                return Err(invalid("Choose 24, 44.1, or 48 kHz. Opus uses 48 kHz."));
+            }
+            command.arg("-ar").arg(rate.to_string());
+        }
+        if let Some(channels) = self.channels {
+            if !matches!(channels, 1 | 2) {
+                return Err(invalid("Choose mono or stereo."));
+            }
+            command.arg("-ac").arg(channels.to_string());
+        }
+        Ok(())
+    }
+}
+
+pub struct AudioComparison {
+    pub original: Vec<u8>,
+    pub compressed: Vec<u8>,
+    pub sample_bytes: u64,
+    pub estimated_bytes: u64,
+    pub seconds: f64,
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct AudioTags {
     pub title: String,
@@ -299,6 +343,88 @@ impl VideoEngine {
             .ok_or_else(|| invalid("The preview contains no audio."))
     }
 
+    pub fn compare_audio_sample(
+        &self,
+        source: &Path,
+        start: f64,
+        settings: AudioCompressionSettings,
+        cancelled: impl Fn() -> bool,
+    ) -> io::Result<AudioComparison> {
+        let input = local_input(source)?;
+        let snapshot = input.metadata()?;
+        let job = Job {
+            deadline: Instant::now() + Duration::from_secs(45),
+            cancelled: &cancelled,
+        };
+        let info = self.audio_probe(&input, &job)?;
+        if !start.is_finite() || start < 0.0 || info.seconds - start < 0.1 {
+            return Err(invalid(
+                "Choose a position with at least 0.1 seconds of audio remaining.",
+            ));
+        }
+        let seconds = (info.seconds - start).min(8.0);
+        let sample = tempfile::NamedTempFile::new()?;
+        let (_, muxer, encoder, _) = settings.format.settings();
+        let mut command = self.audio_command();
+        Self::audio_input(&mut command, &input, Some(start));
+        command.args([
+            "-t",
+            &format!("{seconds:.6}"),
+            "-map",
+            "0:a:0",
+            "-map_metadata",
+            "-1",
+            "-c:a",
+            encoder,
+            "-b:a",
+            &format!("{}k", settings.kbps),
+        ]);
+        settings.apply(&mut command)?;
+        if matches!(settings.format, AudioStudioFormat::Opus) && settings.rate.is_none() {
+            command.args(["-ar", "48000"]);
+        }
+        command
+            .args(["-fs", "2097152", "-f", muxer, "-y"])
+            .arg(sample.path());
+        job.run(&mut command, 4096, None)?;
+        let sample_bytes = sample.path().metadata()?.len();
+        if sample_bytes == 0 || sample_bytes >= 2 * 1024 * 1024 {
+            return Err(invalid("The comparison sample exceeded its size limit."));
+        }
+        let decode = |path: &Path, seek| -> io::Result<Vec<u8>> {
+            let mut command = self.audio_command();
+            Self::audio_input(&mut command, path, seek);
+            command.args([
+                "-t",
+                &format!("{seconds:.6}"),
+                "-map",
+                "0:a:0",
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+                "-c:a",
+                "pcm_s16le",
+                "-f",
+                "s16le",
+                "pipe:1",
+            ]);
+            job.run(&mut command, 1_600_000, None)?
+                .filter(|pcm| !pcm.is_empty() && pcm.len() % 4 == 0)
+                .ok_or_else(|| invalid("Could not decode the listening sample."))
+        };
+        let original = decode(&input, Some(start))?;
+        let compressed = decode(sample.path(), None)?;
+        verify_source(&input, &snapshot)?;
+        Ok(AudioComparison {
+            original,
+            compressed,
+            sample_bytes,
+            estimated_bytes: (sample_bytes as f64 * info.seconds / seconds).round() as u64,
+            seconds,
+        })
+    }
+
     pub fn export_audio_studio(
         &self,
         sources: &[PathBuf],
@@ -410,28 +536,16 @@ impl VideoEngine {
                 channels,
                 ..
             } => {
-                if !(32..=320).contains(bitrate)
-                    || matches!(format, AudioStudioFormat::Opus) && *bitrate > 256
-                {
-                    return Err(invalid("Choose 32–320 kb/s, up to 256 kb/s for Opus."));
+                AudioCompressionSettings {
+                    format,
+                    kbps: *bitrate,
+                    rate: *rate,
+                    channels: *channels,
                 }
+                .apply(&mut command)?;
                 kbps = *bitrate;
-                if let Some(rate) = rate {
-                    if !matches!(rate, 24000 | 44100 | 48000)
-                        || matches!(format, AudioStudioFormat::Opus) && *rate != 48000
-                    {
-                        return Err(invalid("Choose 24, 44.1, or 48 kHz. Opus uses 48 kHz."));
-                    }
-                    command.arg("-ar").arg(rate.to_string());
-                    expected_rate = Some(*rate);
-                }
-                if let Some(channels) = channels {
-                    if !matches!(channels, 1 | 2) {
-                        return Err(invalid("Choose mono or stereo."));
-                    }
-                    command.arg("-ac").arg(channels.to_string());
-                    expected_channels = Some(u32::from(*channels));
-                }
+                expected_rate = *rate;
+                expected_channels = channels.map(u32::from);
             }
             AudioJob::Normalize { lufs } => {
                 if !(-24..=-10).contains(lufs) {
