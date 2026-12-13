@@ -114,6 +114,8 @@ Real audio engine checks passed on Windows and Ubuntu. Native Windows checks exe
 
 The owner approved the name DOC Studio and the five document conversion tools. BYCR-117 shares the isolated LibreOffice runner from PDF Studio and adds Word conversion. BYCR-118 adds workbook conversion and worksheet selection for CSV and TSV exports. Delimited imports use explicit UTF-8 and text columns. BYCR-119 adds presentation conversion. BYCR-120 adds Markdown to HTML, plain text, and DOCX using the existing Markdown parser and Writer. BYCR-121 integrates the studio workflow, HTML and plain text conversion, and supported PDF routes through the existing PDF engine. The frozen tool IDs remain in the document namespace.
 
+Real LibreOffice round trips passed on Windows and Ubuntu, including selected-sheet exports and literal CSV values. Ubuntu desktop verification reopened a converted workbook and read its sheet list. Windows desktop verification exported Markdown to DOCX and the existing report to a five-page PDF, and checked the layout at 390 pixels. The existing Office PDF regression checks passed on Ubuntu.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |
