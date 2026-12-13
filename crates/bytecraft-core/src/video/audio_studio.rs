@@ -345,22 +345,20 @@ impl VideoEngine {
                 Self::audio_input(&mut command, path, None);
             }
         }
-        if metadata {
-            if let Some(cover) = cover {
-                let cover = local_input(cover)?;
-                if cover.metadata()?.len() > 8 * 1024 * 1024 {
-                    return Err(invalid("Choose a JPEG or PNG cover up to 8 MiB."));
-                }
-                let detection = crate::format::detect(fs::File::open(&cover)?, Some(&cover))?;
-                let demuxer = match detection.format {
-                    Some(crate::format::FileFormat::Jpeg) => "jpeg_pipe",
-                    Some(crate::format::FileFormat::Png) => "png_pipe",
-                    _ => return Err(invalid("Choose a JPEG or PNG cover.")),
-                };
-                command
-                    .args(["-protocol_whitelist", "file", "-f", demuxer, "-i"])
-                    .arg(cover);
+        if metadata && let Some(cover) = cover {
+            let cover = local_input(cover)?;
+            if cover.metadata()?.len() > 8 * 1024 * 1024 {
+                return Err(invalid("Choose a JPEG or PNG cover up to 8 MiB."));
             }
+            let detection = crate::format::detect(fs::File::open(&cover)?, Some(&cover))?;
+            let demuxer = match detection.format {
+                Some(crate::format::FileFormat::Jpeg) => "jpeg_pipe",
+                Some(crate::format::FileFormat::Png) => "png_pipe",
+                _ => return Err(invalid("Choose a JPEG or PNG cover.")),
+            };
+            command
+                .args(["-protocol_whitelist", "file", "-f", demuxer, "-i"])
+                .arg(cover);
         }
         if merging {
             expected = files.iter().map(|(_, _, info)| info.seconds).sum();

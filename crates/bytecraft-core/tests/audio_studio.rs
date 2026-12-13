@@ -140,6 +140,24 @@ fn audio_tools_create_verified_outputs() -> Result<(), Box<dyn std::error::Error
     )?;
     let info = engine.inspect_audio(&clean)?;
     assert!(info.tags.title.is_empty() && !info.cover);
+    for extension in ["m4a", "flac"] {
+        let original = directory.path().join(format!("converted.{extension}"));
+        let tagged = export(
+            &[original],
+            &format!("tagged.{extension}"),
+            AudioJob::Metadata {
+                tags: AudioTags {
+                    title: "Test tone".into(),
+                    ..AudioTags::default()
+                },
+                remove_cover: false,
+            },
+            Some(&cover),
+        )?;
+        let info = engine.inspect_audio(&tagged)?;
+        assert_eq!(info.tags.title, "Test tone");
+        assert!(info.cover);
+    }
     assert_eq!(engine.preview_audio(&source, 1.0, || false)?.len(), 96000);
     assert!(
         engine
