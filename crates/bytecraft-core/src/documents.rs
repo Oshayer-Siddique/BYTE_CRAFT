@@ -37,6 +37,9 @@ pub enum DocFormat {
     Ods,
     Csv,
     Tsv,
+    Ppt,
+    Pptx,
+    Odp,
 }
 
 impl DocFormat {
@@ -48,6 +51,9 @@ impl DocFormat {
             Self::Rtf => "rtf",
             Self::Txt => "txt",
             Self::Html => "html",
+            Self::Odp => "odp",
+            Self::Pptx => "pptx",
+            Self::Ppt => "ppt",
             Self::Tsv => "tsv",
             Self::Csv => "csv",
             Self::Ods => "ods",
@@ -71,6 +77,9 @@ impl DocFormat {
                 "rtf" => Self::Rtf,
                 "txt" => Self::Txt,
                 "html" | "htm" => Self::Html,
+                "odp" => Self::Odp,
+                "pptx" => Self::Pptx,
+                "ppt" => Self::Ppt,
                 "tsv" => Self::Tsv,
                 "csv" => Self::Csv,
                 "ods" => Self::Ods,
@@ -92,6 +101,10 @@ impl DocFormat {
         )
     }
 
+    pub fn presentation(self) -> bool {
+        matches!(self, Self::Ppt | Self::Pptx | Self::Odp)
+    }
+
     fn flat(self) -> bool {
         matches!(self, Self::Csv | Self::Tsv)
     }
@@ -111,6 +124,9 @@ impl DocFormat {
             Self::Xls => "xls:MS Excel 97",
             Self::Xlsx => "xlsx:Calc MS Excel 2007 XML",
             Self::Ods => "ods:calc8",
+            Self::Ppt => "ppt:MS PowerPoint 97",
+            Self::Pptx => "pptx:Impress MS PowerPoint 2007 XML",
+            Self::Odp => "odp:impress8",
             Self::Csv | Self::Tsv => "csv:Text - txt - csv (StarCalc)",
         }
     }
@@ -204,7 +220,7 @@ fn check_format(path: &Path, format: DocFormat, limit: u64) -> Result<u64, PdfEr
         ));
     }
     match format {
-        DocFormat::Doc | DocFormat::Xls => {
+        DocFormat::Doc | DocFormat::Xls | DocFormat::Ppt => {
             let mut magic = [0; 8];
             File::open(path)?.read_exact(&mut magic)?;
             if magic != OLE {
@@ -213,20 +229,28 @@ fn check_format(path: &Path, format: DocFormat, limit: u64) -> Result<u64, PdfEr
                 ));
             }
         }
-        DocFormat::Docx | DocFormat::Odt | DocFormat::Xlsx | DocFormat::Ods => {
+        DocFormat::Docx
+        | DocFormat::Odt
+        | DocFormat::Xlsx
+        | DocFormat::Ods
+        | DocFormat::Pptx
+        | DocFormat::Odp => {
             let mut archive = package(path)?;
             match format {
                 DocFormat::Docx => {
                     archive.by_name("word/document.xml").map_err(zip_error)?;
                 }
+                DocFormat::Pptx => {
+                    archive.by_name("ppt/presentation.xml").map_err(zip_error)?;
+                }
                 DocFormat::Xlsx => {
                     archive.by_name("xl/workbook.xml").map_err(zip_error)?;
                 }
                 _ => {
-                    let expected = if format == DocFormat::Ods {
-                        "application/vnd.oasis.opendocument.spreadsheet"
-                    } else {
-                        "application/vnd.oasis.opendocument.text"
+                    let expected = match format {
+                        DocFormat::Ods => "application/vnd.oasis.opendocument.spreadsheet",
+                        DocFormat::Odp => "application/vnd.oasis.opendocument.presentation",
+                        _ => "application/vnd.oasis.opendocument.text",
                     };
                     if read_part(&mut archive, "mimetype", 200)? != expected {
                         return Err(invalid(
@@ -376,7 +400,9 @@ pub fn convert(
     cancelled: impl Fn() -> bool,
 ) -> Result<DocResult, PdfError> {
     let format = DocFormat::from_path(source)?;
-    if format.spreadsheet() != target.spreadsheet() {
+    if format.spreadsheet() != target.spreadsheet()
+        || format.presentation() != target.presentation()
+    {
         return Err(invalid("Choose an output from the same document family."));
     }
     if format == target {
