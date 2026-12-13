@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod padding;
+
 const INPUT_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts";
 const MAX_INPUT: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_CAPTURE: u64 = 48 * 1024 * 1024;
@@ -74,7 +76,14 @@ struct Job<'a> {
     cancelled: &'a dyn Fn() -> bool,
 }
 
-impl Job<'_> {
+impl<'a> Job<'a> {
+    fn new(cancelled: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            deadline: Instant::now() + Duration::from_secs(30 * 60),
+            cancelled,
+        }
+    }
+
     fn check(&self) -> io::Result<()> {
         if (self.cancelled)() {
             return Err(io::Error::new(
@@ -498,7 +507,39 @@ impl Stream {
     }
 }
 
+fn require_extension(path: &Path, extension: &str) -> io::Result<()> {
+    if path
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case(extension))
+    {
+        Ok(())
+    } else {
+        Err(invalid(format!(
+            "Save this output with an .{extension} extension."
+        )))
+    }
+}
+
+fn verify_source(path: &Path, before: &fs::Metadata) -> io::Result<()> {
+    let after = path.metadata()?;
+    if after.len() == before.len() && after.modified()? == before.modified()? {
+        Ok(())
+    } else {
+        Err(invalid("The source changed during processing."))
+    }
+}
+
 impl VideoInfo {
+    fn seconds(&self) -> io::Result<f64> {
+        self.format
+            .duration
+            .as_deref()
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .ok_or_else(|| invalid("The media duration could not be determined."))
+    }
+
     fn lossless_video(&self) -> io::Result<&Stream> {
         let mut video = self.streams.iter().filter(|s| s.codec_type == "video");
         let first = video
@@ -564,6 +605,7 @@ impl VideoInfo {
 struct Sample<'a> {
     bytes: u64,
     hash: &'a str,
+    dts: f64,
     pts: f64,
     duration: f64,
     side_data: Option<&'a str>,
@@ -589,7 +631,7 @@ fn samples(bytes: &[u8]) -> Option<Vec<Vec<Sample<'_>>>> {
             let mut fields = line.split(',').map(str::trim);
             let index = fields.next()?.parse::<usize>().ok()?;
             let base = *bases.get(index)?;
-            fields.next()?; // Decode order may change when the video is re-encoded.
+            let dts = fields.next()?.parse::<i64>().ok()? as f64 * base;
             let pts = fields.next()?.parse::<i64>().ok()? as f64 * base;
             let duration = fields.next()?.parse::<u64>().ok()? as f64 * base;
             let bytes = fields.next()?.parse().ok()?;
@@ -601,6 +643,7 @@ fn samples(bytes: &[u8]) -> Option<Vec<Vec<Sample<'_>>>> {
             tracks.get_mut(index)?.push(Sample {
                 bytes,
                 hash,
+                dts,
                 pts,
                 duration,
                 side_data,
