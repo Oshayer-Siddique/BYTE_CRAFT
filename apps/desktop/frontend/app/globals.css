@@ -774,3 +774,7 @@ html[data-theme=dark] .archive-studio {
 }
 .workflow-items small { display: block; }
 .workflow-dialog footer { align-items: center; }
+.workflow-presets { border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; }
+.workflow-presets summary { cursor: pointer; font-weight: 550; }
+.workflow-presets label { margin-top: 8px; }
+.workflow-presets form { align-items: end; }

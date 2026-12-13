@@ -8,7 +8,7 @@ const operations = {
   pdf_lossless: "PDF · Compress losslessly",
   pdf_balanced: "PDF · Balanced compression",
   image_png: "Image · Convert to PNG",
-  image_jpeg: "Image · Convert to JPEG (quality 85)",
+  image_jpeg: "Image · Convert to JPEG",
   video_lossless: "Video · Maximum lossless MKV",
   archive_extract: "Archive · Extract without a password",
 } as const;
@@ -18,11 +18,29 @@ type Input = { name: string; bytes: number };
 type Outcome = { status: string; output: string | null; detail: string | null };
 type Item = Input & { index: number; status: string; output?: string | null; detail?: string | null };
 
+type Preset = { name: string; operation: Operation; quality: number };
+const presetKey = "bytecraft.batch-presets.v1";
+
+function readPresets(): Preset[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(presetKey) ?? "[]");
+    if (!Array.isArray(value)) return [];
+    return value.filter(item => item && typeof item.name === "string" && item.name.length <= 50
+      && Object.hasOwn(operations, item.operation) && Number.isInteger(item.quality)
+      && item.quality >= 1 && item.quality <= 100).slice(0, 20);
+  } catch { return []; }
+}
+
 export default function Workflow({ disabled }: { disabled: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const stop = useRef(false);
   const [items, setItems] = useState<Item[]>([]);
   const [operation, setOperation] = useState<Operation>("pdf_lossless");
+  const [quality, setQuality] = useState(85);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [presetName, setPresetName] = useState("");
+  const [selectedPreset, setSelectedPreset] = useState("");
+  const validQuality = Number.isInteger(quality) && quality >= 1 && quality <= 100;
   const [destination, setDestination] = useState("");
   const [picking, setPicking] = useState(false);
   const [running, setRunning] = useState(false);
@@ -30,6 +48,28 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
   const [error, setError] = useState("");
   const queued = items.filter(item => item.status === "Queued");
   const failed = items.filter(item => item.status === "Failed" || item.status === "Cancelled");
+
+  function savePresets(next: Preset[]) {
+    try {
+      localStorage.setItem(presetKey, JSON.stringify(next));
+      setPresets(next);
+      setError("");
+      return true;
+    } catch {
+      setError("Could not save presets on this device.");
+      return false;
+    }
+  }
+
+  function applyPreset(name: string) {
+    setSelectedPreset(name);
+    const preset = presets.find(item => item.name === name);
+    if (preset) {
+      setOperation(preset.operation);
+      setQuality(preset.quality);
+      setPresetName(preset.name);
+    }
+  }
 
   async function pick(folder: boolean) {
     setPicking(true);
@@ -61,7 +101,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
         if (stop.current) break;
         update(item.index, { status: "Running" });
         try {
-          const result = await invoke<Outcome>("run_workflow_file", { index: item.index, operation });
+          const result = await invoke<Outcome>("run_workflow_file", { index: item.index, operation, quality });
           update(item.index, result);
         } catch (cause) {
           update(item.index, { status: "Failed", detail: String(cause) });
@@ -81,7 +121,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
   }
 
   return <>
-    <button type="button" className="secondary" disabled={disabled} onClick={() => dialog.current?.showModal()}>Jobs</button>
+    <button type="button" className="secondary" disabled={disabled} onClick={() => { setPresets(readPresets()); dialog.current?.showModal(); }}>Jobs</button>
     <dialog ref={dialog} className="workflow-dialog" aria-labelledby="workflow-title"
       onCancel={event => { if (running || picking) event.preventDefault(); }}>
       <header className="section-line">
@@ -93,6 +133,38 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
           onChange={event => setOperation(event.target.value as Operation)}>
           {Object.entries(operations).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
+        {operation === "image_jpeg" && <label>JPEG quality
+          <input type="number" min="1" max="100" value={quality || ""} disabled={running || picking}
+            onChange={event => setQuality(Number(event.target.value))} />
+        </label>}
+        <details className="workflow-presets">
+          <summary>Saved presets</summary>
+          <label>Apply preset<select value={selectedPreset} disabled={running || picking}
+            onChange={event => applyPreset(event.target.value)}>
+            <option value="">Choose a preset</option>
+            {presets.map(item => <option key={item.name}>{item.name}</option>)}
+          </select></label>
+          <form className="result-actions" onSubmit={event => {
+            event.preventDefault();
+            const name = presetName.trim();
+            if (!name || !validQuality) return;
+            const next = [{ name, operation, quality }, ...presets.filter(item => item.name !== name)].slice(0, 20);
+            if (savePresets(next)) setSelectedPreset(name);
+          }}>
+            <label>Preset name<input maxLength={50} required value={presetName} disabled={running || picking}
+              onChange={event => setPresetName(event.target.value)} /></label>
+            <button className="secondary" disabled={running || picking || !presetName.trim() || !validQuality}>
+              {presets.some(item => item.name === presetName.trim()) ? "Update preset" : "Save preset"}
+            </button>
+            {selectedPreset && <button type="button" className="secondary" disabled={running || picking}
+              onClick={() => {
+                if (savePresets(presets.filter(item => item.name !== selectedPreset))) {
+                  setSelectedPreset("");
+                  setPresetName("");
+                }
+              }}>Delete preset</button>}
+          </form>
+        </details>
         <div className="result-actions">
           <button type="button" className="secondary" disabled={running || picking} onClick={() => void pick(false)}>Choose files</button>
           <button type="button" className="secondary" disabled={running || picking} onClick={() => void pick(true)}>Choose output folder</button>
@@ -109,7 +181,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
       </ul>}
       {error && <p role="alert" className="error-box">{error}</p>}
       <footer className="result-actions">
-        <button type="button" className="primary" disabled={running || picking || !destination || !queued.length} onClick={() => void run()}>Run {queued.length || ""} {queued.length === 1 ? "file" : "files"}</button>
+        <button type="button" className="primary" disabled={running || picking || !destination || !queued.length || !validQuality} onClick={() => void run()}>Run {queued.length || ""} {queued.length === 1 ? "file" : "files"}</button>
         {running && <button type="button" className="secondary" disabled={stopping} onClick={() => void cancel()}>Cancel batch</button>}
         {!running && failed.length > 0 && <button type="button" className="secondary" disabled={picking}
           onClick={() => setItems(previous => previous.map(item => failed.includes(item) ? { ...item, status: "Queued", detail: null } : item))}>Requeue failed or cancelled</button>}

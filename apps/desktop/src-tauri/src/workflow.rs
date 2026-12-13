@@ -123,6 +123,7 @@ fn process(
     operation: Operation,
     input: &Path,
     output: &Path,
+    quality: u8,
     cancelled: impl Fn() -> bool,
 ) -> Result<bool, String> {
     match operation {
@@ -143,7 +144,7 @@ fn process(
             } else {
                 raster_image::RasterImageFormat::Jpeg
             };
-            raster_image::convert(input, output, format, 85, cancelled)
+            raster_image::convert(input, output, format, quality, cancelled)
                 .map(|_| true)
                 .map_err(err)
         }
@@ -162,8 +163,12 @@ pub async fn run_workflow_file(
     app: AppHandle,
     operation: Operation,
     index: usize,
+    quality: u8,
 ) -> Result<Outcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        if !(1..=100).contains(&quality) {
+            return Err("Choose JPEG quality between 1 and 100.".into());
+        }
         let state = app.state::<Workflow>();
         let input = state
             .files
@@ -191,7 +196,9 @@ pub async fn run_workflow_file(
             }
             *active = Some(token.clone());
         }
-        let result = process(operation, &input, &output, || token.load(Ordering::Relaxed));
+        let result = process(operation, &input, &output, quality, || {
+            token.load(Ordering::Relaxed)
+        });
         *state.active.lock().map_err(err)? = None;
         let outcome = match result {
             Ok(true) => Outcome {
