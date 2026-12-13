@@ -13,7 +13,9 @@ mod advice;
 mod comparison;
 pub use comparison::{CompressionSample, SampleGoal};
 mod audio;
+mod audio_studio;
 pub use advice::CompressionAdvice;
+pub use audio_studio::{AudioJob, AudioSourceInfo, AudioStudioFormat, AudioTags};
 mod convert;
 mod encode;
 mod frames;
@@ -55,6 +57,8 @@ pub struct VideoInfo {
 pub struct Container {
     start_time: Option<String>,
     pub duration: Option<String>,
+    #[serde(default)]
+    tags: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -65,6 +69,8 @@ pub struct Stream {
     pub height: Option<u32>,
     bit_rate: Option<String>,
     duration: Option<String>,
+    #[serde(default)]
+    tags: std::collections::BTreeMap<String, String>,
     avg_frame_rate: Option<String>,
     time_base: Option<String>,
     sample_rate: Option<String>,

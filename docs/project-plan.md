@@ -95,6 +95,15 @@ BYCR-102 estimates track sizes from local stream metadata and samples H.264 padd
 
 The first set of editing and encoding routes operates on SDR video and limits program tracks. It rejects unsupported track structures rather than discarding them. The desktop uses compatible FFmpeg and FFprobe binaries from PATH or the configured engine paths.
 
+## Audio Studio
+
+The owner approved the seven Audio Studio tools. BYCR-111 reuses the installed FFmpeg and FFprobe binaries and the typed Rust processing boundary. The workspace offers local playback and a waveform for bounded 12-second mono previews, source format and duration, and settings and output actions for each task.
+
+- Convert between the supported MP3, WAV, FLAC, AAC, M4A, Ogg Vorbis, Opus, and AIFF routes. Compression exposes bitrate, sample rate and channels, and retains the original when no smaller verified result is available.
+- Trim to an explicit range with accurate WAV output or MP3 packet copy. Merge two to eight ordered clips after conversion to 48 kHz stereo.
+- Normalize using FFmpeg loudnorm with an integrated loudness target and a −1.5 dB true peak target. Change speed from 0.5× to 2× using atempo to preserve pitch. Both save WAV copies.
+- Edit common tags and keep, replace, or remove cover art for supported MP3, M4A, and FLAC files. Verify the audio packet hash after editing. Exports use staged outputs with cancellation, format and duration verification, and collision protection.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |
