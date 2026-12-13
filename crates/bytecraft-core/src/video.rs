@@ -9,7 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod convert;
 mod encode;
+pub use convert::VideoFormat;
 mod padding;
 mod target;
 pub use encode::{AudioMode, EncodeOptions, ExportResult, VideoCodec, VideoRate};
