@@ -281,8 +281,10 @@ fn verifies_lossless_samples_and_previews_before_polishing()
     assert!((engine.inspect_audio(&polished)?.seconds - 2.0).abs() <= 0.01);
     let peak = |bytes: &[u8]| {
         bytes
-            .chunks_exact(4)
-            .map(|v| i32::from_le_bytes(v.try_into().unwrap()).unsigned_abs())
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|v| i32::from_le_bytes(*v).unsigned_abs())
             .max()
             .unwrap()
     };
