@@ -9,6 +9,7 @@ import { Icon } from "./studio-icon";
 const tools = {
   convert: ["Convert", "Change audio format"],
   compress: ["Compress", "Make a smaller copy"],
+  lossless: ["Maximum Lossless", "Verify every audio sample"],
   trim: ["Trim", "Keep the part you need"],
   merge: ["Merge", "Join clips in order"],
   normalize: ["Normalize", "Set a consistent loudness"],
@@ -22,7 +23,7 @@ const formats: Format[] = ["mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "a
 const compressed: Format[] = ["mp3", "aac", "m4a", "ogg", "opus"];
 const tagFields = { title: "Title", artist: "Artist", album: "Album", track: "Track", date: "Year or date", genre: "Genre" };
 type Tags = Record<keyof typeof tagFields, string>;
-type Source = { name: string; bytes: number; seconds: number; codec: string; sample_rate: number; channels: number; tags: Tags; cover: boolean; tag_format: Format | null; copy_trim: boolean };
+type Source = { name: string; bytes: number; seconds: number; codec: string; sample_rate: number; channels: number; tags: Tags; cover: boolean; tag_format: Format | null; copy_trim: boolean; lossless_eligible: boolean };
 type AudioResult = { kind: "saved"; path: string; input_bytes: number; output_bytes: number } | { kind: "no_savings"; input_bytes: number };
 type Progress = { percent: number; eta_seconds: number | null };
 type Clip = { url: string; peaks: number[]; start: number; length: number; index: number };
@@ -189,6 +190,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
     if (!source || !startWork("export")) return;
     const action = (() => {
       switch (tool) {
+        case "lossless": return { tool };
         case "convert": return { tool, format };
         case "compress": return { tool, format, kbps, rate: format === "opus" ? 48000 : rate ? Number(rate) : null, channels: channels ? Number(channels) : null };
         case "trim": return { tool, start: Number(start), end: Number(end), copy };
@@ -222,7 +224,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
   }
 
   const invalid = !source || (tool === "merge" && order.length < 2)
-    || (tool === "trim" && !trimValid) || (tool === "metadata" && !source.tag_format);
+    || (tool === "lossless" && !source.lossless_eligible) || (tool === "trim" && !trimValid) || (tool === "metadata" && !source.tag_format);
   return <div className="audio-studio">
     {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop audio to open it</strong></div></div>}
     <div className="audio-tools" aria-label="Audio tools">
@@ -279,6 +281,9 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
           }}>
             {(tool === "compress" ? compressed : formats).map(value => <option key={value} value={value}>{value.toUpperCase()}</option>)}
           </select></label>}
+          {tool === "lossless" && <p className="crop-help">{source?.lossless_eligible
+            ? "Compares three FLAC settings and saves the smallest copy that matches the original decoded samples."
+            : "Choose compatible integer PCM (WAV or AIFF), FLAC, or ALAC audio."}</p>}
           {tool === "compress" && <>
             <label>Bitrate<select value={kbps} onChange={event => setKbps(Number(event.target.value))}>
               {[48, 64, 96, 128, 160, 192, 256, 320].map(value => <option key={value} value={value} disabled={format === "opus" && value > 256}>{value} kb/s{value === 64 ? " · voice" : value === 128 ? " · everyday" : ""}</option>)}
@@ -322,7 +327,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
             </> : <p className="crop-help">Choose an MP3, M4A, or FLAC file to edit tags and cover art.</p>}
           </>}
         </fieldset>
-        <button type="submit" className="primary" disabled={!idle || invalid}>{tool === "compress" ? "Save smaller copy" : tool === "metadata" ? "Save tagged copy" : "Export audio"}<Icon name="arrow" size={16} /></button>
+        <button type="submit" className="primary" disabled={!idle || invalid}>{(tool === "compress" || tool === "lossless") ? "Save smaller copy" : tool === "metadata" ? "Save tagged copy" : "Export audio"}<Icon name="arrow" size={16} /></button>
       </form>
     </div>
     {step === "export" && <div className="audio-status" role="status">

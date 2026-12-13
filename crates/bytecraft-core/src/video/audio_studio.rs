@@ -76,11 +76,13 @@ pub struct AudioSourceInfo {
     pub cover: bool,
     pub tag_format: Option<AudioStudioFormat>,
     pub copy_trim: bool,
+    pub lossless_eligible: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "tool", rename_all = "snake_case")]
 pub enum AudioJob {
+    Lossless,
     Convert {
         format: AudioStudioFormat,
     },
@@ -117,6 +119,7 @@ impl AudioJob {
         source: &AudioSourceInfo,
     ) -> io::Result<(&'static str, AudioStudioFormat)> {
         Ok(match self {
+            Self::Lossless => ("lossless", AudioStudioFormat::Flac),
             Self::Convert { format } => ("converted", *format),
             Self::Compress { format, .. } if format.lossy() => ("compressed", *format),
             Self::Compress { .. } => return Err(invalid("Choose a compressed audio format.")),
@@ -187,6 +190,17 @@ impl VideoEngine {
                 .unwrap_or_default(),
             channels: audio.channels.unwrap_or_default(),
             copy_trim: codec == "mp3",
+            lossless_eligible: matches!(
+                codec.as_str(),
+                "pcm_u8"
+                    | "pcm_s8"
+                    | "pcm_s16le"
+                    | "pcm_s16be"
+                    | "pcm_s24le"
+                    | "pcm_s24be"
+                    | "flac"
+                    | "alac"
+            ),
             codec,
             tags: AudioTags {
                 title: get("title"),
@@ -294,6 +308,12 @@ impl VideoEngine {
         cancelled: impl Fn() -> bool,
         stage: impl Fn(&'static str),
     ) -> io::Result<ExportResult> {
+        if matches!(action, AudioJob::Lossless) {
+            let [source] = sources else {
+                return Err(invalid("Choose one source for lossless compression."));
+            };
+            return self.compress_audio_lossless(source, destination, cancelled, stage);
+        }
         let merging = matches!(action, AudioJob::Merge { .. });
         if (merging && !(2..=8).contains(&sources.len())) || (!merging && sources.len() != 1) {
             return Err(invalid("Choose one audio file, or 2–8 files for Merge."));
@@ -534,6 +554,127 @@ impl VideoEngine {
             input_bytes,
             output_bytes,
             method: "Audio Studio",
+            target_bytes: None,
+        })
+    }
+
+    fn decoded_audio_hash(&self, path: &Path, job: &Job<'_>) -> io::Result<Vec<u8>> {
+        let mut command = self.audio_command();
+        Self::audio_input(&mut command, path, None);
+        command.args([
+            "-map",
+            "0:a:0",
+            "-c:a",
+            "pcm_s32le",
+            "-f",
+            "hash",
+            "-hash",
+            "sha256",
+            "pipe:1",
+        ]);
+        job.run(&mut command, 256, None)?
+            .ok_or_else(|| invalid("Could not verify decoded audio."))
+    }
+
+    pub fn compress_audio_lossless(
+        &self,
+        source: &Path,
+        destination: &Path,
+        cancelled: impl Fn() -> bool,
+        stage: impl Fn(&'static str),
+    ) -> io::Result<ExportResult> {
+        require_extension(destination, "flac")?;
+        let input = local_input(source)?;
+        let snapshot = input.metadata()?;
+        let input_bytes = snapshot.len();
+        let job = Job::new(&cancelled);
+        let info = self.audio_probe(&input, &job)?;
+        if !info.lossless_eligible || !(1..=8).contains(&info.channels) || info.sample_rate == 0 {
+            return Err(invalid(
+                "Maximum Lossless accepts compatible integer PCM, FLAC, or ALAC audio.",
+            ));
+        }
+        stage("Reading original audio samples");
+        let expected = self.decoded_audio_hash(&input, &job)?;
+        let mut best: Option<(StagedOutput, u64)> = None;
+        let mut verified = false;
+        for (level, label) in [
+            ("5", "Trying FLAC level 5"),
+            ("8", "Trying FLAC level 8"),
+            ("12", "Trying FLAC level 12"),
+        ] {
+            let candidate = StagedOutput::new(destination)?;
+            let mut command = self.audio_command();
+            Self::audio_input(&mut command, &input, None);
+            command
+                .args([
+                    "-map",
+                    "0:a:0",
+                    "-map",
+                    "0:v?",
+                    "-map_metadata",
+                    "0",
+                    "-map_chapters",
+                    "-1",
+                    "-c:a",
+                    "flac",
+                    "-c:v",
+                    "copy",
+                    "-disposition:v",
+                    "attached_pic",
+                    "-compression_level",
+                    level,
+                    "-fs",
+                    &OUTPUT_LIMIT.to_string(),
+                    "-f",
+                    "flac",
+                    "-y",
+                ])
+                .arg(candidate.path());
+            stage(label);
+            if let Err(error) =
+                self.timed_output(&job, &mut command, candidate.path(), info.seconds)
+            {
+                job.check()?;
+                if level == "5" {
+                    return Err(error);
+                }
+                continue;
+            }
+            let bytes = candidate.path().metadata()?.len();
+            if bytes == 0 || bytes >= OUTPUT_LIMIT {
+                continue;
+            }
+            let output = self.audio_probe(candidate.path(), &job)?;
+            if output.codec != "flac"
+                || output.channels != info.channels
+                || output.sample_rate != info.sample_rate
+                || output.cover != info.cover
+                || self.decoded_audio_hash(candidate.path(), &job)? != expected
+            {
+                continue;
+            }
+            verified = true;
+            if bytes < input_bytes && best.as_ref().is_none_or(|(_, previous)| bytes < *previous) {
+                best = Some((candidate, bytes));
+            }
+        }
+        verify_source(&input, &snapshot)?;
+        let Some((best, output_bytes)) = best else {
+            if !verified {
+                return Err(invalid("No candidate preserved all decoded audio samples."));
+            }
+            return Ok(ExportResult::NoSavings {
+                input_bytes,
+                target_bytes: None,
+            });
+        };
+        let (path, ()) = best.validate_and_publish(|_| job.check())?;
+        Ok(ExportResult::Saved {
+            path,
+            input_bytes,
+            output_bytes,
+            method: "FLAC · decoded samples verified",
             target_bytes: None,
         })
     }
