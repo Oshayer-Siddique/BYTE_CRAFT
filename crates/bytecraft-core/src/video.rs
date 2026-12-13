@@ -12,9 +12,11 @@ use std::{
 mod audio;
 mod convert;
 mod encode;
+mod frames;
 mod gif;
 pub use audio::{AudioExport, AudioFormat};
 pub use convert::VideoFormat;
+pub use frames::FrameOptions;
 pub use gif::GifOptions;
 mod merge;
 mod padding;
