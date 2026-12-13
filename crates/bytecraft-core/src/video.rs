@@ -12,6 +12,7 @@ use std::{
 mod convert;
 mod encode;
 pub use convert::VideoFormat;
+mod merge;
 mod padding;
 mod target;
 mod trim;
@@ -47,6 +48,11 @@ pub struct Stream {
     pub width: Option<u32>,
     pub height: Option<u32>,
     bit_rate: Option<String>,
+    avg_frame_rate: Option<String>,
+    time_base: Option<String>,
+    sample_rate: Option<String>,
+    channels: Option<u32>,
+    extradata_hash: Option<String>,
     pix_fmt: Option<String>,
     sample_aspect_ratio: Option<String>,
     color_range: Option<String>,
@@ -239,6 +245,8 @@ impl VideoEngine {
                 "-format_whitelist",
                 INPUT_FORMATS,
                 "-show_streams",
+                "-show_data_hash",
+                "sha256",
                 "-show_format",
                 "-show_chapters",
                 "-of",
