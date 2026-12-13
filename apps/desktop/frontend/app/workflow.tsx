@@ -12,6 +12,10 @@ const operations = {
   video_lossless: "Video · Maximum lossless MKV",
   csv_json: "Data · Convert CSV with headers to JSON",
   archive_extract: "Archive · Extract without a password",
+  audio_lossless: "Audio · Maximum Lossless FLAC",
+  audio_wav: "Audio · Convert to WAV",
+  audio_mp3: "Audio · Compress to MP3",
+  audio_opus: "Audio · Compress to Opus",
 } as const;
 
 type Operation = keyof typeof operations;
@@ -21,7 +25,7 @@ type Outcome = { status: string; output: string | null; detail: string | null };
 type Item = Input & { index: number; status: string; output?: string | null; detail?: string | null };
 
 type Recent = { id: string; input: string; operation: string; status: string; output: string | null; finished_at: number };
-type Preset = { name: string; operation: Operation; quality: number };
+type Preset = { name: string; operation: Operation; quality: number; audioKbps?: number };
 const presetKey = "bytecraft.batch-presets.v1";
 
 function readPresets(): Preset[] {
@@ -43,6 +47,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
   const [tab, setTab] = useState<"batch" | "recent">("batch");
   const [items, setItems] = useState<Item[]>([]);
   const [operation, setOperation] = useState<Operation>("pdf_lossless");
+  const [audioKbps, setAudioKbps] = useState(128);
   const [quality, setQuality] = useState(85);
   const [presets, setPresets] = useState<Preset[]>([]);
   const [presetName, setPresetName] = useState("");
@@ -75,6 +80,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
       setOperation(preset.operation);
       setSelectedDetails(null);
       setQuality(preset.quality);
+      setAudioKbps([48, 64, 96, 128, 160, 192, 256].includes(preset.audioKbps ?? 0) ? preset.audioKbps! : 128);
       setPresetName(preset.name);
     }
   }
@@ -151,7 +157,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
         if (stop.current) break;
         update(item.index, { status: "Running" });
         try {
-          const result = await invoke<Outcome>("run_workflow_file", { index: item.index, operation, quality, remember });
+          const result = await invoke<Outcome>("run_workflow_file", { index: item.index, operation, quality, remember, audioKbps });
           update(item.index, result);
         } catch (cause) {
           update(item.index, { status: "Failed", detail: String(cause) });
@@ -213,6 +219,11 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
           <input type="number" min="1" max="100" value={quality || ""} disabled={running || picking}
             onChange={event => setQuality(Number(event.target.value))} />
         </label>}
+        {(operation === "audio_mp3" || operation === "audio_opus") && <label>Audio bitrate
+          <select value={audioKbps} disabled={running || picking} onChange={event => setAudioKbps(Number(event.target.value))}>
+            {[48, 64, 96, 128, 160, 192, 256].map(rate => <option key={rate} value={rate}>{rate} kb/s</option>)}
+          </select>
+        </label>}
         <details className="workflow-presets">
           <summary>Saved presets</summary>
           <label>Apply preset<select value={selectedPreset} disabled={running || picking}
@@ -224,7 +235,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
             event.preventDefault();
             const name = presetName.trim();
             if (!name || !validQuality) return;
-            const next = [{ name, operation, quality }, ...presets.filter(item => item.name !== name)].slice(0, 20);
+            const next = [{ name, operation, quality, audioKbps }, ...presets.filter(item => item.name !== name)].slice(0, 20);
             if (savePresets(next)) setSelectedPreset(name);
           }}>
             <label>Preset name<input maxLength={50} required value={presetName} disabled={running || picking}

@@ -192,3 +192,109 @@ fn audio_tools_create_verified_outputs() -> Result<(), Box<dyn std::error::Error
     assert_eq!(fs::read(&source)?, original);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires FFmpeg and FFprobe with the Audio Studio codecs"]
+fn verifies_lossless_samples_and_previews_before_polishing()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bytecraft_core::video::AudioCompressionSettings;
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("padded.wav");
+    let ffmpeg = env::var_os("BYTECRAFT_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+    let status = Command::new(&ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=2",
+            "-af",
+            "adelay=1000,apad=pad_dur=1",
+            "-c:a",
+            "pcm_s24le",
+        ])
+        .arg(&source)
+        .status()?;
+    assert!(status.success());
+    let original = fs::read(&source)?;
+    let engine = VideoEngine::default();
+    let peaks = engine.audio_waveform(&source, || false)?;
+    assert!(
+        peaks.len() >= 1800 && peaks.first() == Some(&0) && peaks.iter().any(|peak| *peak > 20)
+    );
+    let lossless = directory.path().join("verified.flac");
+    let result = engine.compress_audio_lossless(&source, &lossless, || false, |_| {})?;
+    assert!(
+        matches!(result, ExportResult::Saved { output_bytes, input_bytes, .. } if output_bytes < input_bytes)
+    );
+    let decode = |path: &Path| -> io::Result<Vec<u8>> {
+        let output = Command::new(&ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args([
+                "-map",
+                "0:a:0",
+                "-c:a",
+                "pcm_s32le",
+                "-f",
+                "s32le",
+                "pipe:1",
+            ])
+            .output()?;
+        assert!(output.status.success());
+        Ok(output.stdout)
+    };
+    assert_eq!(decode(&source)?, decode(&lossless)?);
+    let comparison = engine.compare_audio_sample(
+        &source,
+        0.5,
+        AudioCompressionSettings {
+            format: AudioStudioFormat::Opus,
+            kbps: 64,
+            rate: Some(48000),
+            channels: Some(1),
+        },
+        || false,
+    )?;
+    assert_eq!(comparison.seconds, 3.5);
+    assert!(comparison.estimated_bytes >= comparison.sample_bytes);
+    assert_eq!(comparison.original.len(), 672000);
+    assert_ne!(comparison.original, comparison.compressed);
+    let keep = engine.detect_audio_edges(&source, -45, || false)?;
+    assert!((keep.start - 1.0).abs() <= 0.01 && (keep.end - 3.0).abs() <= 0.01);
+    let polished = directory.path().join("polished.wav");
+    engine.export_audio_studio(
+        std::slice::from_ref(&source),
+        &polished,
+        AudioJob::Polish {
+            start: keep.start,
+            end: keep.end,
+            fade_in: 0.3,
+            fade_out: 0.3,
+        },
+        None,
+        || false,
+        |_| {},
+    )?;
+    let pcm = decode(&polished)?;
+    assert!((engine.inspect_audio(&polished)?.seconds - 2.0).abs() <= 0.01);
+    let peak = |bytes: &[u8]| {
+        bytes
+            .chunks_exact(4)
+            .map(|v| i32::from_le_bytes(v.try_into().unwrap()).unsigned_abs())
+            .max()
+            .unwrap()
+    };
+    assert!(peak(&pcm[..4096]) < peak(&pcm[44_000..48_000]) / 4);
+    assert!(peak(&pcm[pcm.len() - 4096..]) < peak(&pcm[44_000..48_000]) / 4);
+    let cancelled = directory.path().join("cancelled.flac");
+    assert!(
+        engine
+            .compress_audio_lossless(&source, &cancelled, || true, |_| {})
+            .is_err()
+    );
+    assert!(!cancelled.exists());
+    assert_eq!(fs::read(&source)?, original);
+    Ok(())
+}

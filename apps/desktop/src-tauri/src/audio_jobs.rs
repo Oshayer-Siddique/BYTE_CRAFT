@@ -21,6 +21,7 @@ const EXTENSIONS: &[&str] = &[
 pub struct AudioJobs {
     selection: Mutex<Vec<PathBuf>>,
     cover: Mutex<Option<PathBuf>>,
+    waveform: Mutex<Option<Arc<AtomicBool>>>,
     cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
@@ -299,17 +300,33 @@ pub async fn compare_audio_clip(
 #[tauri::command]
 pub async fn inspect_audio_waveform(app: AppHandle) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let source = app
-            .state::<AudioJobs>()
+        let state = app.state::<AudioJobs>();
+        let source = state
             .selection
             .lock()
             .map_err(lock_error)?
             .first()
             .cloned()
             .ok_or("Choose an audio file first.")?;
-        let bytes = VideoEngine::default()
-            .audio_waveform(&source, || false)
-            .map_err(|error| error.to_string())?;
+        let token = Arc::new(AtomicBool::new(false));
+        if let Some(previous) = state
+            .waveform
+            .lock()
+            .map_err(lock_error)?
+            .replace(token.clone())
+        {
+            previous.store(true, Ordering::Relaxed);
+        }
+        let result =
+            VideoEngine::default().audio_waveform(&source, || token.load(Ordering::Relaxed));
+        let mut running = state.waveform.lock().map_err(lock_error)?;
+        if running
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, &token))
+        {
+            *running = None;
+        }
+        let bytes = result.map_err(|error| error.to_string())?;
         Ok(tauri::ipc::Response::new(bytes))
     })
     .await

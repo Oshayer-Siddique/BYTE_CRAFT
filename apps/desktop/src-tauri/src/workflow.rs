@@ -2,7 +2,7 @@ use bytecraft_core::{
     archive, data,
     pdf::{CompressionMode, CompressionResult},
     raster_image,
-    video::{LosslessResult, VideoEngine},
+    video::{AudioJob, AudioStudioFormat, ExportResult, LosslessResult, VideoEngine},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -34,6 +34,10 @@ pub enum Operation {
     VideoLossless,
     ArchiveExtract,
     CsvJson,
+    AudioLossless,
+    AudioWav,
+    AudioMp3,
+    AudioOpus,
 }
 
 impl Operation {
@@ -46,6 +50,10 @@ impl Operation {
             Self::VideoLossless => "Video lossless compression",
             Self::ArchiveExtract => "Extract archive",
             Self::CsvJson => "Convert CSV to JSON",
+            Self::AudioLossless => "Audio Maximum Lossless",
+            Self::AudioWav => "Convert audio to WAV",
+            Self::AudioMp3 => "Compress audio to MP3",
+            Self::AudioOpus => "Compress audio to Opus",
         }
     }
 
@@ -57,6 +65,10 @@ impl Operation {
             Self::VideoLossless => "-lossless.mkv",
             Self::ArchiveExtract => "-extracted",
             Self::CsvJson => "-converted.json",
+            Self::AudioLossless => "-lossless.flac",
+            Self::AudioWav => "-converted.wav",
+            Self::AudioMp3 => "-compressed.mp3",
+            Self::AudioOpus => "-compressed.opus",
         }
     }
 }
@@ -168,6 +180,7 @@ fn process(
     input: &Path,
     output: &Path,
     quality: u8,
+    audio_kbps: u16,
     cancelled: impl Fn() -> bool,
 ) -> Result<bool, String> {
     match operation {
@@ -190,6 +203,39 @@ fn process(
             };
             raster_image::convert(input, output, format, quality, cancelled)
                 .map(|_| true)
+                .map_err(err)
+        }
+        Operation::AudioLossless
+        | Operation::AudioWav
+        | Operation::AudioMp3
+        | Operation::AudioOpus => {
+            let action = match operation {
+                Operation::AudioLossless => AudioJob::Lossless,
+                Operation::AudioWav => AudioJob::Convert {
+                    format: AudioStudioFormat::Wav,
+                },
+                Operation::AudioMp3 | Operation::AudioOpus => AudioJob::Compress {
+                    format: if matches!(operation, Operation::AudioMp3) {
+                        AudioStudioFormat::Mp3
+                    } else {
+                        AudioStudioFormat::Opus
+                    },
+                    kbps: audio_kbps,
+                    rate: None,
+                    channels: None,
+                },
+                _ => unreachable!("only audio batch operations"),
+            };
+            VideoEngine::default()
+                .export_audio_studio(
+                    &[input.to_path_buf()],
+                    output,
+                    action,
+                    None,
+                    cancelled,
+                    |_| {},
+                )
+                .map(|result| matches!(result, ExportResult::Saved { .. }))
                 .map_err(err)
         }
         Operation::VideoLossless => VideoEngine::default()
@@ -224,6 +270,7 @@ pub async fn run_workflow_file(
     index: usize,
     quality: u8,
     remember: bool,
+    audio_kbps: Option<u16>,
 ) -> Result<Outcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if !(1..=100).contains(&quality) {
@@ -256,9 +303,14 @@ pub async fn run_workflow_file(
             }
             *active = Some(token.clone());
         }
-        let result = process(operation, &input, &output, quality, || {
-            token.load(Ordering::Relaxed)
-        });
+        let result = process(
+            operation,
+            &input,
+            &output,
+            quality,
+            audio_kbps.unwrap_or(128),
+            || token.load(Ordering::Relaxed),
+        );
         *state.active.lock().map_err(err)? = None;
         let outcome = match result {
             Ok(true) => Outcome {
@@ -362,6 +414,23 @@ pub async fn inspect_workflow_file(
                     let preview = raster_image::preview(&path, timed_out).map_err(err)?;
                     format = preview.format.extension().to_uppercase();
                     properties.push(format!("{} × {} pixels", preview.width, preview.height));
+                }
+                Operation::AudioLossless
+                | Operation::AudioWav
+                | Operation::AudioMp3
+                | Operation::AudioOpus => {
+                    let info = VideoEngine::default().inspect_audio(&path).map_err(err)?;
+                    format = info.codec.to_uppercase();
+                    properties.push(format!(
+                        "{:.2} seconds · {} Hz · {} channels",
+                        info.seconds, info.sample_rate, info.channels
+                    ));
+                    if matches!(operation, Operation::AudioLossless) && !info.lossless_eligible {
+                        return Err(
+                            "This codec is unsupported for sample-verified lossless compression."
+                                .into(),
+                        );
+                    }
                 }
                 Operation::VideoLossless => {
                     let info = VideoEngine::default().inspect(&path).map_err(err)?;
