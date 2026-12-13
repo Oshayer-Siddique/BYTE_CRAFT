@@ -20,7 +20,8 @@ const MAX_OUTPUT: u64 = 128 * 1024 * 1024;
 const MAX_TEXT: u64 = 4 * 1024 * 1024;
 const OLE: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 pub const EXTENSIONS: &[&str] = &[
-    "doc", "docx", "odt", "rtf", "txt", "html", "htm", "xls", "xlsx", "ods", "csv", "tsv",
+    "doc", "docx", "odt", "rtf", "txt", "html", "htm", "xls", "xlsx", "ods", "csv", "tsv", "md",
+    "markdown", "ppt", "pptx", "odp",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -40,6 +41,8 @@ pub enum DocFormat {
     Ppt,
     Pptx,
     Odp,
+    Md,
+    Pdf,
 }
 
 impl DocFormat {
@@ -52,6 +55,8 @@ impl DocFormat {
             Self::Txt => "txt",
             Self::Html => "html",
             Self::Odp => "odp",
+            Self::Md => "md",
+            Self::Pdf => "pdf",
             Self::Pptx => "pptx",
             Self::Ppt => "ppt",
             Self::Tsv => "tsv",
@@ -78,6 +83,7 @@ impl DocFormat {
                 "txt" => Self::Txt,
                 "html" | "htm" => Self::Html,
                 "odp" => Self::Odp,
+                "md" | "markdown" => Self::Md,
                 "pptx" => Self::Pptx,
                 "ppt" => Self::Ppt,
                 "tsv" => Self::Tsv,
@@ -127,6 +133,7 @@ impl DocFormat {
             Self::Ppt => "ppt:MS PowerPoint 97",
             Self::Pptx => "pptx:Impress MS PowerPoint 2007 XML",
             Self::Odp => "odp:impress8",
+            Self::Md | Self::Pdf => unreachable!("not a LibreOffice target"),
             Self::Csv | Self::Tsv => "csv:Text - txt - csv (StarCalc)",
         }
     }
@@ -267,9 +274,10 @@ fn check_format(path: &Path, format: DocFormat, limit: u64) -> Result<u64, PdfEr
                 return Err(invalid("The file does not have an RTF header."));
             }
         }
-        DocFormat::Txt | DocFormat::Html | DocFormat::Csv | DocFormat::Tsv => {
+        DocFormat::Txt | DocFormat::Html | DocFormat::Csv | DocFormat::Tsv | DocFormat::Md => {
             text_file(path, MAX_TEXT)?;
         }
+        DocFormat::Pdf => return Err(invalid("Use the PDF export route.")),
     }
     Ok(metadata.len())
 }
@@ -285,7 +293,10 @@ fn safe_html(input: &str) -> String {
 pub fn inspect(source: &Path) -> Result<DocSource, PdfError> {
     let format = DocFormat::from_path(source)?;
     let bytes = check_format(source, format, MAX_SOURCE)?;
-    let preview = if format == DocFormat::Txt {
+    let preview = if matches!(
+        format,
+        DocFormat::Txt | DocFormat::Md | DocFormat::Html | DocFormat::Csv | DocFormat::Tsv
+    ) {
         Some(text_file(source, MAX_TEXT)?.chars().take(1400).collect())
     } else {
         None
@@ -391,11 +402,58 @@ fn snapshot(
     }
 }
 
+fn markdown_parser(source: &str) -> pulldown_cmark::Parser<'_> {
+    use pulldown_cmark::{Options, Parser};
+    Parser::new_ext(
+        source,
+        Options::ENABLE_TABLES
+            | Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_FOOTNOTES,
+    )
+}
+
+fn markdown_html(source: &str) -> String {
+    let mut body = String::new();
+    pulldown_cmark::html::push_html(&mut body, markdown_parser(source));
+    safe_html(&body)
+}
+
+fn markdown_text(source: &str) -> String {
+    use pulldown_cmark::{Event, TagEnd};
+    let mut result = String::new();
+    for event in markdown_parser(source) {
+        match event {
+            Event::Text(text) | Event::Code(text) => result.push_str(&text),
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::CodeBlock
+                | TagEnd::TableRow
+                | TagEnd::TableHead,
+            ) => result.push('\n'),
+            Event::End(TagEnd::TableCell) => result.push('\t'),
+            Event::TaskListMarker(done) => result.push_str(if done { "[x] " } else { "[ ] " }),
+            _ => {}
+        }
+    }
+    result.trim_end().to_owned() + "\n"
+}
+
+pub fn needs_office(source: DocFormat, target: DocFormat) -> bool {
+    !matches!(
+        (source, target),
+        (DocFormat::Md, DocFormat::Html | DocFormat::Txt) | (DocFormat::Txt, DocFormat::Html)
+    )
+}
+
 pub fn convert(
     source: &Path,
     destination: &Path,
     target: DocFormat,
-    soffice: &Path,
+    soffice: Option<&Path>,
     sheet: Option<u16>,
     cancelled: impl Fn() -> bool,
 ) -> Result<DocResult, PdfError> {
@@ -404,6 +462,12 @@ pub fn convert(
         || format.presentation() != target.presentation()
     {
         return Err(invalid("Choose an output from the same document family."));
+    }
+    if matches!(target, DocFormat::Md | DocFormat::Pdf)
+        || format == DocFormat::Md
+            && !matches!(target, DocFormat::Txt | DocFormat::Html | DocFormat::Docx)
+    {
+        return Err(invalid("Choose a supported output for this document."));
     }
     if format == target {
         return Err(invalid("Choose a different output format."));
@@ -421,16 +485,41 @@ pub fn convert(
     let output = StagedOutput::new(destination)?;
     let directory = tempfile::tempdir_in(output.path().parent().expect("staged output directory"))?;
     let working = directory.path();
-    let source_copy = working.join(format!("document.{}", format.extension()));
+    let mut source_copy = working.join(format!("document.{}", format.extension()));
     let exported = working.join("export");
     fs::create_dir(&exported)?;
     snapshot(source, &source_copy, deadline, &cancelled)?;
     check_format(&source_copy, format, MAX_SOURCE)?;
+    if !needs_office(format, target) {
+        let text = text_file(&source_copy, MAX_TEXT)?;
+        let rendered = match (format, target) {
+            (DocFormat::Md, DocFormat::Html) => markdown_html(&text),
+            (DocFormat::Md, DocFormat::Txt) => markdown_text(&text),
+            _ => safe_html(&format!(
+                "<pre>{}</pre>",
+                text.replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+            )),
+        };
+        fs::write(output.path(), rendered)?;
+        let (path, bytes) = output.validate_and_publish(|path| {
+            check(deadline, &cancelled)?;
+            check_format(path, target, MAX_OUTPUT)
+        })?;
+        return Ok(DocResult { path, bytes });
+    }
+    let soffice = soffice.ok_or_else(|| invalid("This conversion requires LibreOffice."))?;
+    if format == DocFormat::Md {
+        let html = markdown_html(&text_file(&source_copy, MAX_TEXT)?);
+        source_copy = working.join("document.html");
+        fs::write(&source_copy, html)?;
+    }
     if format == DocFormat::Html {
         fs::write(&source_copy, safe_html(&text_file(&source_copy, MAX_TEXT)?))?;
     }
     let mut filter = target.filter().to_owned();
-    let mut import = None;
+    let mut import = (format == DocFormat::Txt).then(|| "Text (encoded):UTF8".to_owned());
     if format.flat() {
         let columns = flat_columns(&source_copy, format)?;
         let types = (1..=columns)
