@@ -42,10 +42,13 @@ impl VideoEngine {
                 "-y",
             ])
             .arg(staged.path());
-        if job
-            .run(&mut command, 1024, Some((staged.path(), input_bytes)))?
-            .is_none()
-        {
+        if !self.run_media_with_frames(
+            &job,
+            &mut command,
+            Some((staged.path(), input_bytes)),
+            original.seconds()?,
+            original.approximate_fps(),
+        )? {
             return Ok(LosslessResult::NoSavings { input_bytes });
         }
         let output_bytes = staged.path().metadata()?.len();

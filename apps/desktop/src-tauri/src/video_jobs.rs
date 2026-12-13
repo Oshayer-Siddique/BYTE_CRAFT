@@ -316,7 +316,10 @@ pub async fn run_video_job(
         let progress = |stage| {
             let _ = app.emit("video-job-stage", stage);
         };
-        let engine = VideoEngine::default();
+        let reporter = app.clone();
+        let engine = VideoEngine::default().with_progress(move |update| {
+            let _ = reporter.emit("video-job-progress", update);
+        });
         let result = match request {
             VideoRequest::Lossless => engine
                 .compress_lossless(&input, &destination, cancelled, progress)

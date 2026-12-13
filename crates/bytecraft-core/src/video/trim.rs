@@ -1,4 +1,4 @@
-use super::{convert::run_output, encode::publish, *};
+use super::{encode::publish, *};
 
 #[derive(Clone, Copy, Deserialize)]
 pub struct ClipRange {
@@ -79,7 +79,7 @@ impl VideoEngine {
         } else {
             "Encoding the selected clip"
         });
-        run_output(&job, &mut command, staged.path())?;
+        self.timed_output(&job, &mut command, staged.path(), duration)?;
         let trimmed = self.probe(staged.path(), &job)?;
         trimmed.same_duration(duration, 0.15)?;
         if trimmed.audios().count() != info.audios().count() {

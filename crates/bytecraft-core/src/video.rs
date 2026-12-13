@@ -24,6 +24,8 @@ pub use frames::FrameOptions;
 pub use gif::GifOptions;
 mod merge;
 mod padding;
+mod progress;
+pub use progress::ProgressUpdate;
 mod target;
 mod timeline;
 pub use timeline::{PlaybackInfo, TrimKeyframes};
@@ -38,6 +40,7 @@ const MAX_CAPTURE: u64 = 48 * 1024 * 1024;
 pub struct VideoEngine {
     ffmpeg: PathBuf,
     ffprobe: PathBuf,
+    progress: Option<Box<dyn Fn(ProgressUpdate) + Send + Sync>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -134,6 +137,16 @@ impl<'a> Job<'a> {
         limit: u64,
         candidate: Option<(&Path, u64)>,
     ) -> io::Result<Option<Vec<u8>>> {
+        self.run_inner(command, limit, candidate, None)
+    }
+
+    fn run_inner(
+        &self,
+        command: &mut Command,
+        limit: u64,
+        candidate: Option<(&Path, u64)>,
+        meter: Option<progress::ProgressMeter<'_>>,
+    ) -> io::Result<Option<Vec<u8>>> {
         self.check()?;
         command
             .stdin(Stdio::null())
@@ -156,7 +169,10 @@ impl<'a> Job<'a> {
         thread::scope(|scope| {
             let stdout = child.stdout.take().expect("piped stdout");
             let stderr = child.stderr.take().expect("piped stderr");
-            let output = scope.spawn(move || capture(stdout, limit));
+            let output = scope.spawn(move || match meter {
+                Some(meter) => meter.read(stdout),
+                None => capture(stdout, limit),
+            });
             let errors = scope.spawn(move || capture(stderr, 32_768));
             let status = loop {
                 if let Err(e) = self.check() {
@@ -231,6 +247,7 @@ impl Default for VideoEngine {
         Self {
             ffmpeg: binary("BYTECRAFT_FFMPEG", "ffmpeg"),
             ffprobe: binary("BYTECRAFT_FFPROBE", "ffprobe"),
+            progress: None,
         }
     }
 }
@@ -391,10 +408,16 @@ impl VideoEngine {
                 .args(["-avoid_negative_ts", "disabled", "-f", "matroska", "-y"])
                 .arg(stage.path());
             let bound = best.as_ref().map_or(input_bytes, |(_, bytes, _)| *bytes);
-            let attempt = job.run(&mut command, 1024, Some((stage.path(), bound)));
+            let attempt = self.run_media_with_frames(
+                &job,
+                &mut command,
+                Some((stage.path(), bound)),
+                original.seconds().unwrap_or(0.0),
+                original.approximate_fps(),
+            );
             job.check()?;
             match attempt {
-                Ok(None) => {
+                Ok(false) => {
                     checked_candidate = true;
                     continue;
                 }
@@ -402,7 +425,7 @@ impl VideoEngine {
                     last_failure = Some(error);
                     continue;
                 }
-                Ok(Some(_)) => {}
+                Ok(true) => {}
             }
             let bytes = stage.path().metadata()?.len();
             if bytes >= bound {

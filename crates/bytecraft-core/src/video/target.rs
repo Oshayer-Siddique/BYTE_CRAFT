@@ -45,12 +45,12 @@ impl VideoEngine {
                 .arg(format!("{rate}k"));
             pass(&mut analysis, options.codec, 1);
             analysis.args(["-f", "null", "-"]);
-            progress(if round == 0 {
-                "Pass 1 of 2 · Analyzing the video"
-            } else {
-                "Retry · Analyzing the video"
+            progress(match round {
+                1 => "Attempt 2 · Pass 1 of 2 · Analyzing",
+                2 => "Attempt 3 · Pass 1 of 2 · Analyzing",
+                _ => "Pass 1 of 2 · Analyzing the video",
             });
-            job.run(&mut analysis, 1024, None)?;
+            self.run_media(&job, &mut analysis, None, duration)?;
             let mut encode = self.encode_command(&input, options);
             encode
                 .current_dir(stats.path())
@@ -59,10 +59,17 @@ impl VideoEngine {
             pass(&mut encode, options.codec, 2);
             options.audio_args(&mut encode);
             mp4(&mut encode, staged.path(), options.codec);
-            progress("Pass 2 of 2 · Encoding to the target size");
-            let measured = job
-                .run(&mut encode, 1024, Some((staged.path(), input_bytes)))?
-                .is_some();
+            progress(match round {
+                1 => "Attempt 2 · Pass 2 of 2 · Encoding",
+                2 => "Attempt 3 · Pass 2 of 2 · Encoding",
+                _ => "Pass 2 of 2 · Encoding to the target size",
+            });
+            let measured = self.run_media(
+                &job,
+                &mut encode,
+                Some((staged.path(), input_bytes)),
+                duration,
+            )?;
             let bytes = staged.path().metadata()?.len();
             if measured && bytes > 0 && bytes < input_bytes {
                 progress("Verifying the compressed copy");

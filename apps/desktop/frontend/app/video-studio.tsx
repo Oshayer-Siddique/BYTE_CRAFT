@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatBytes } from "./pdf-result";
 import { Icon } from "./studio-icon";
-import { ComparisonPlayer, unpackMedia, videoSeconds as seconds, type Comparison, type RawMedia, type SampleInfo } from "./video-media";
+import { ComparisonPlayer, displayTime, unpackMedia, videoSeconds as seconds, type Comparison, type RawMedia, type SampleInfo } from "./video-media";
 
 import { VideoTimeline } from "./video-timeline";
 
@@ -31,6 +31,7 @@ type Advice = {
   removable_video_fraction: number | null; samples: number;
   recommended: "padding" | "lossless" | "target" | "inspect";
 };
+type JobProgress = { percent: number; processed_seconds: number; duration_seconds: number; eta_seconds: number | null };
 type Clip = { name: string; index: number };
 
 function durationLabel(duration: string | null) {
@@ -55,10 +56,12 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
   const [result, setResult] = useState<Result | null>(null);
   const [activity, setActivity] = useState("");
   const [stage, setStage] = useState("");
+  const [progress, setProgress] = useState<JobProgress | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
   const locked = useRef(false);
+  const sampleId = useRef(0);
   const resultPanel = useRef<HTMLElement>(null);
   const selected = tools.find((entry) => entry.id === tool)!;
   const padding = source?.padding_supported;
@@ -69,6 +72,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
     locked.current = true;
     setActivity(label);
     setStage("");
+    setProgress(null);
     setError("");
     onBusy(true);
     try { await action(); }
@@ -76,6 +80,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
     finally {
       setActivity("");
       setStage("");
+      setProgress(null);
       setCancelling(false);
       locked.current = false;
       onBusy(false);
@@ -124,7 +129,12 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
     );
     const subscriptions = [
       listen<string>("studio-file-drag", ({ payload }) => { if (live) onDrag(payload); }),
-      listen<string>("video-job-stage", ({ payload }) => { if (live) setStage(payload); }),
+      listen<string>("video-job-stage", ({ payload }) => {
+        if (live) { setStage(payload); setProgress(null); }
+      }),
+      listen<JobProgress>("video-job-progress", ({ payload }) => {
+        if (live) setProgress(payload);
+      }),
     ].map(promise => promise.catch(() => undefined));
     return () => { live = false; for (const subscription of subscriptions) void subscription.then(stop => stop?.()); };
   }, [desktop]);
@@ -186,7 +196,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
           ? { kind: "target", bytes: Math.round(Number(values.get("megabytes")) * 1_000_000) }
           : { kind: "quality", rate: encodingRate(values) },
       });
-      setSample(unpackMedia<SampleInfo>(response, 2));
+      setSample({ id: ++sampleId.current, ...unpackMedia<SampleInfo>(response, 2) });
     });
   }
 
@@ -371,9 +381,14 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
         </form>
       </div>
       <div className="archive-feedback" role="status">{cancelling ? "Cancelling…" : stage || activity}</div>
+      {stage && progress && !cancelling && <div className="video-job-progress">
+        <progress value={progress.percent} max={100} aria-label="Current step progress" />
+        <div><span>{progress.percent}% · {displayTime(progress.processed_seconds)} of {displayTime(progress.duration_seconds)}</span>
+          {progress.eta_seconds !== null && <span>About {displayTime(progress.eta_seconds)} left in this step</span>}</div>
+      </div>}
       {error && <p className="error-box" role="alert">{error}</p>}
     </section>
-    {sample && encode && <ComparisonPlayer key={sample.info.start + ":" + sample.info.sample_bytes} sample={sample} />}
+    {sample && encode && <ComparisonPlayer key={sample.id} sample={sample} />}
     {result && <section className="result-panel archive-result" aria-label="Video result" ref={resultPanel} tabIndex={-1}>
       <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span>
         <h2>{result.kind === "saved" ? "Output saved" : result.target_bytes && result.input_bytes <= result.target_bytes ? "Original already meets the target" : "No smaller copy found"}</h2>

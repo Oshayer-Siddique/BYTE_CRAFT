@@ -706,3 +706,6 @@ html[data-theme=dark] .archive-studio {
 .video-timeline-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .video-keyframe { padding: 8px; border-radius: 6px; background: var(--archive-hover); font-size: .78rem; color: var(--muted); }
 .video-keyframe button { margin-top: 6px; }
+.video-job-progress { margin: 0 16px 14px; display: grid; gap: 5px; }
+.video-job-progress progress { width: 100%; height: 9px; accent-color: var(--archive-accent); }
+.video-job-progress > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; color: var(--muted); font-size: .75rem; }

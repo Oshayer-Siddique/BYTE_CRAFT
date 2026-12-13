@@ -1,4 +1,4 @@
-use super::{convert::run_output, encode::publish, *};
+use super::{encode::publish, *};
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,7 +99,7 @@ impl VideoEngine {
         }
         progress("Extracting the selected audio track");
         command.args(["-f", muxer, "-y"]).arg(staged.path());
-        run_output(&job, &mut command, staged.path())?;
+        self.timed_output(&job, &mut command, staged.path(), info.seconds()?)?;
         let output = self.probe_media(staged.path(), &job, "mov,m4a,mp3,wav,flac,ogg")?;
         if output.streams.len() != 1
             || output.audios().next().and_then(|s| s.codec_name.as_deref()) != Some(codec)

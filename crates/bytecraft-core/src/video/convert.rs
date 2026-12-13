@@ -154,7 +154,7 @@ impl VideoEngine {
         } else {
             "Encoding the new video format"
         });
-        run_output(&job, &mut command, output.path())?;
+        self.timed_output(&job, &mut command, output.path(), input.seconds()?)?;
         progress("Verifying the converted file");
         let result = self.probe(output.path(), &job)?;
         let output_video = result.lossless_video()?;

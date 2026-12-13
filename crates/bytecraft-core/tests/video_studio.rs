@@ -1,6 +1,6 @@
 use bytecraft_core::video::{
     AudioExport, AudioFormat, AudioMode, ClipRange, EncodeOptions, ExportResult, FrameOptions,
-    GifOptions, LosslessResult, VideoCodec, VideoEngine, VideoFormat, VideoRate,
+    GifOptions, LosslessResult, SampleGoal, VideoCodec, VideoEngine, VideoFormat, VideoRate,
 };
 use std::{fs, io, path::Path, process::Command};
 
@@ -73,7 +73,13 @@ fn compresses_verifies_and_hits_target_on_real_media() -> io::Result<()> {
     let input = dir.join("padded.mp4");
     fixture(&input, "320x240", true, true)?;
     let original = fs::read(&input)?;
-    let engine = VideoEngine::default();
+    let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = progress.clone();
+    let engine =
+        VideoEngine::default().with_progress(move |event| observed.lock().unwrap().push(event));
+    let advice = engine.compression_advice(&input)?;
+    assert_eq!(advice.recommended, "padding");
+    assert!(advice.video_bytes.unwrap_or_default() > advice.audio_bytes.unwrap_or_default());
     let LosslessResult::Saved { output_bytes, .. } =
         engine.remove_h264_padding(&input, &dir.join("optimized.mp4"), || false, |_| {})?
     else {
@@ -130,6 +136,34 @@ fn compresses_verifies_and_hits_target_on_real_media() -> io::Result<()> {
         target_bytes,
         target.0,
         hevc.0
+    );
+    for goal in [
+        SampleGoal::Quality {
+            rate: VideoRate::Quality { crf: 23 },
+        },
+        SampleGoal::Target {
+            bytes: target_bytes,
+        },
+    ] {
+        let sample = engine.compression_sample(&input, options, goal, 1.0, || false, |_| {})?;
+        assert_eq!(sample.estimate.start, 1.0);
+        assert!((2.8..=3.0).contains(&sample.estimate.seconds));
+        assert!(sample.estimate.estimated_bytes > sample.estimate.sample_bytes);
+        for bytes in [&sample.original, &sample.compressed] {
+            assert!(bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]));
+        }
+    }
+    let progress = progress.lock().unwrap();
+    assert!(
+        progress
+            .iter()
+            .any(|item| item.percent >= 90 && item.percent < 100),
+        "progress records: {progress:?}"
+    );
+    assert!(
+        progress
+            .iter()
+            .all(|item| item.processed_seconds <= item.duration_seconds)
     );
     assert_eq!(fs::read(&input)?, original);
     Ok(())
@@ -256,6 +290,14 @@ fn converts_trims_merges_and_exports_real_media() -> io::Result<()> {
             )
             .map_err(|error| io::Error::other(format!("animated.gif: {error}")))?,
     );
+    let keys = engine.trim_keyframes(&first, 1.4)?;
+    assert_eq!(keys.previous, Some(1.0));
+    assert_eq!(keys.next, Some(2.0));
+    let (playback, bytes) = engine.playback_segment(&first, 1.4, || false)?;
+    assert_eq!(playback.start, 1.4);
+    assert_eq!(playback.duration, 4.0);
+    assert!((2.4..=2.6).contains(&playback.seconds));
+    assert!(bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]));
     let preview = engine.preview_frame(&first, 0.5)?;
     assert_eq!(
         image::load_from_memory(&preview)

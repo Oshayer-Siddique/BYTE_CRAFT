@@ -70,7 +70,7 @@ impl VideoEngine {
             .args(["-map", "[out]", "-an", "-loop", "0", "-f", "gif", "-y"])
             .arg(stage.path());
         progress("Encoding the GIF");
-        run_output(&job, &mut command, stage.path())?;
+        self.timed_output(&job, &mut command, stage.path(), length)?;
         let output = self.probe_media(stage.path(), &job, "gif")?;
         let stream = output
             .streams

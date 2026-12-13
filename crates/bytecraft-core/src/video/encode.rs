@@ -195,10 +195,12 @@ impl VideoEngine {
         rate.apply(&mut command)?;
         progress("Compressing video");
         mp4(&mut command, staged.path(), options.codec);
-        if job
-            .run(&mut command, 1024, Some((staged.path(), snapshot.len())))?
-            .is_none()
-        {
+        if !self.run_media(
+            &job,
+            &mut command,
+            Some((staged.path(), snapshot.len())),
+            original.seconds()?,
+        )? {
             return Ok(ExportResult::NoSavings {
                 input_bytes: snapshot.len(),
                 target_bytes: None,
@@ -217,9 +219,8 @@ impl VideoEngine {
     }
 
     pub(super) fn encode_command(&self, input: &Path, options: EncodeOptions) -> Command {
-        let mut command = self.command(input);
+        let mut command = self.seek_command(input, None);
         command.args([
-            "-start_at_zero",
             "-map_metadata",
             "0",
             "-map_chapters",

@@ -152,7 +152,7 @@ impl VideoEngine {
         }
         VideoFormat::Mp4.output(&mut command, staged.path());
         progress("Joining clips in order");
-        if let Err(error) = run_output(&job, &mut command, staged.path()) {
+        if let Err(error) = self.timed_output(&job, &mut command, staged.path(), duration) {
             if copy && error.kind() == io::ErrorKind::InvalidData {
                 return Err(invalid(format!(
                     "Could not join these track timestamps safely. Choose Match clips and re-encode. {error}"

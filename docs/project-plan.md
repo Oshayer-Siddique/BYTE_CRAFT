@@ -89,6 +89,8 @@ BYCR-93 adds packet verified H.264 padding removal for compatible MP4 recordings
 
 BYCR-96 adds accurate trimming and fast copy for supported keyframe boundaries. BYCR-97 joins ordered clips. Its re-encode mode matches resolution, frame rate, and audio settings, and its stream copy mode requires compatible tracks and timestamps. BYCR-98 exports an individual audio track as M4A, MP3, WAV, FLAC, or Opus. BYCR-99 creates short GIFs with a generated palette. BYCR-100 saves a PNG frame, thumbnail, or up to 60 periodic stills. BYCR-101 brings the eight workflows into one desktop workspace with file drop, per-tool settings, timestamp previews, progress, cancellation, and output handoff.
 
+BYCR-102 estimates track sizes from local stream metadata and samples H.264 padding before recommending a compression route. BYCR-103 encodes a short comparison with the chosen export settings, lets both pictures play against one clock, and extrapolates the measured sample size. BYCR-104 supplies a scrubber, editable trim handles, and keyframe snapping using bounded on-demand WebM playback segments. BYCR-105 reports FFmpeg step progress and gives a per-step time estimate when the processing speed is available. Each step and retry is labeled separately. Linux playback uses WebKitGTK and its GStreamer WebM codecs. The Ubuntu runtime used for preview checks includes the GStreamer base, good, and GL packages.
+
 The first set of editing and encoding routes operates on SDR video and limits program tracks. It rejects unsupported track structures rather than discarding them. The desktop uses compatible FFmpeg and FFprobe binaries from PATH or the configured engine paths.
 
 ## Delivery milestones
