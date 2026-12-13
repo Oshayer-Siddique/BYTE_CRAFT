@@ -680,3 +680,7 @@ html[data-theme=dark] .archive-studio {
 .video-preview { margin-top: 14px; }
 .video-preview img { display: block; width: 100%; height: auto; max-height: 260px; object-fit: contain; border-radius: 8px; background: var(--archive-hover); }
 .video-preview figcaption { margin-top: 6px; color: var(--muted); font-size: .76rem; }
+.video-advice { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--archive-hover); }
+.video-advice strong { display: block; font-size: .85rem; margin-block: 6px 3px; }
+.video-advice p { color: var(--muted); font-size: .76rem; line-height: 1.5; }
+.video-advice button { margin-top: 9px; }

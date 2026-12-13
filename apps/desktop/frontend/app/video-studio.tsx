@@ -20,9 +20,14 @@ const tools = [
 
 type Tool = typeof tools[number]["id"];
 type Mode = "padding" | "lossless" | "compress";
-type Source = { name: string; bytes: number; width: number; height: number; codec: string; duration: string | null; audio: string[] };
+type Source = { name: string; bytes: number; width: number; height: number; codec: string; duration: string | null; audio: string[]; padding_supported: boolean };
 type Result = { kind: "saved"; path: string; input_bytes: number; output_bytes: number; method: string; target_bytes: number | null }
   | { kind: "no_savings"; input_bytes: number; target_bytes: number | null };
+type Advice = {
+  video_bytes: number | null; audio_bytes: number | null;
+  removable_video_fraction: number | null; samples: number;
+  recommended: "padding" | "lossless" | "target" | "inspect";
+};
 type Clip = { name: string; index: number };
 
 function durationLabel(duration: string | null) {
@@ -40,6 +45,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
   const [source, setSource] = useState<Source | null>(null);
   const [clips, setClips] = useState<Clip[]>([]);
   const [tool, setTool] = useState<Tool>("compress");
+  const [advice, setAdvice] = useState<Advice | "unavailable" | null>(null);
   const [mode, setMode] = useState<Mode>("lossless");
   const [rate, setRate] = useState("quality");
   const [audioMode, setAudioMode] = useState("aac");
@@ -56,7 +62,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
   const locked = useRef(false);
   const resultPanel = useRef<HTMLElement>(null);
   const selected = tools.find((entry) => entry.id === tool)!;
-  const padding = source?.codec === "h264" && /\.mp4$/i.test(source.name);
+  const padding = source?.padding_supported;
   const duration = Number(source?.duration) || 0;
 
   async function run(label: string, action: () => Promise<void>) {
@@ -88,9 +94,10 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
       } else {
         const next = await invoke<Source | null>("select_video_source", { dropped });
         if (next) {
+          setAdvice(null);
           setSource(next);
           setPreview(null);
-          setMode(next.codec === "h264" && /\.mp4$/i.test(next.name) ? "padding" : "lossless");
+          setMode(next.padding_supported ? "padding" : "lossless");
           setAudioTrack(0);
           if (next.audio.some(codec => codec !== "aac")) setAudioMode("aac");
           setResult(null);
@@ -111,7 +118,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
       value => {
         if (!live || locked.current) return;
         setSource(value);
-        if (value?.codec === "h264" && /\.mp4$/i.test(value.name)) setMode("padding");
+        if (value?.padding_supported) setMode("padding");
       },
       cause => { if (live) setError(String(cause)); },
     );
@@ -121,6 +128,16 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
     ].map(promise => promise.catch(() => undefined));
     return () => { live = false; for (const subscription of subscriptions) void subscription.then(stop => stop?.()); };
   }, [desktop]);
+
+  useEffect(() => {
+    if (!source || !desktop) return;
+    let live = true;
+    void invoke<Advice>("video_compression_advice").then(
+      value => { if (live) setAdvice(value); },
+      () => { if (live) setAdvice("unavailable"); },
+    );
+    return () => { live = false; };
+  }, [desktop, source]);
 
   useEffect(() => {
     if (!result) return;
@@ -215,6 +232,27 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
                 <small>{[formatBytes(source.bytes), `${source.width} × ${source.height}`, source.codec.toUpperCase(), durationLabel(source.duration)].filter(Boolean).join(" · ")}</small>
               </div></li></ul>
             <div className="archive-actions"><button type="button" className="secondary" disabled={Boolean(activity)} onClick={() => choose()}>Change video</button></div>
+            {(tool === "compress" || tool === "target") && <div className="video-advice" aria-label="Compression recommendation">
+              {advice === null ? <p>Checking the video and audio tracks…</p> : advice === "unavailable" ? <p>Could not estimate the track sizes for this file.</p> : <>
+                {(advice.video_bytes !== null || advice.audio_bytes !== null) && <p>Estimated track sizes · Video {advice.video_bytes === null ? "unknown" : formatBytes(advice.video_bytes)} · Audio {advice.audio_bytes === null ? "unknown" : formatBytes(advice.audio_bytes)}</p>}
+                {advice.recommended === "padding" && <>
+                  <strong>Try Optimize MP4 first</strong>
+                  <p>About {Math.round((advice.removable_video_fraction ?? 0) * 100)}% of the sampled video bytes were removable padding. The full file may differ.</p>
+                  {tool === "target" || mode !== "padding" ? <button type="button" className="secondary" disabled={Boolean(activity)} onClick={() => { setTool("compress"); setMode("padding"); setResult(null); }}>Use Optimize MP4</button> : null}
+                </>}
+                {advice.recommended === "lossless" && <>
+                  <strong>Try Maximum Lossless first</strong>
+                  <p>This source codec can be a good fit for lossless compression. ByteCraft checks the result before saving.</p>
+                  {tool === "target" || mode !== "lossless" ? <button type="button" className="secondary" disabled={Boolean(activity)} onClick={() => { setTool("compress"); setMode("lossless"); setResult(null); }}>Use Maximum Lossless</button> : null}
+                </>}
+                {advice.recommended === "target" && <>
+                  <strong>{tool === "target" ? "Choose your upload limit" : "Try Target Size if the file must be smaller"}</strong>
+                  <p>This source is already compressed. Try Maximum Lossless to preserve the picture, or allow re-encoding to aim for a specific size.</p>
+                  {tool === "compress" && <button type="button" className="secondary" disabled={Boolean(activity)} onClick={() => { setTool("target"); setResult(null); }}>Open Target Size</button>}
+                </>}
+                {advice.recommended === "inspect" && <p>The file uses tracks or settings that the compression presets cannot verify yet.</p>}
+              </>}
+            </div>}
             {preview && <figure className="video-preview">
               <Image src={preview.url} alt={`Video still at ${preview.time}`} width={480} height={270} unoptimized />
               <figcaption>Preview at {preview.time}</figcaption>

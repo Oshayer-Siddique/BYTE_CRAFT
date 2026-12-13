@@ -1,6 +1,6 @@
 use super::*;
 
-const FILTER: &str = "filter_units=remove_types=12";
+pub(super) const FILTER: &str = "filter_units=remove_types=12";
 const PACKET_CAPTURE: u64 = 96 * 1024 * 1024;
 
 impl VideoEngine {
@@ -17,19 +17,7 @@ impl VideoEngine {
         let input_bytes = snapshot.len();
         let job = Job::new(&cancelled);
         let original = self.probe(&input, &job)?;
-        let video = original.lossless_video()?;
-        if !original.chapters.is_empty()
-            || video.codec_name.as_deref() != Some("h264")
-            || !original
-                .streams
-                .iter()
-                .filter(|s| s.codec_type == "audio")
-                .all(|s| s.codec_name.as_deref() == Some("aac"))
-            || !input
-                .extension()
-                .and_then(|v| v.to_str())
-                .is_some_and(|v| v.eq_ignore_ascii_case("mp4"))
-        {
+        if !original.supports_padding_removal(&input) {
             return Err(invalid(
                 "Padding removal supports H.264 MP4 files with compatible AAC audio and no chapters.",
             ));
@@ -132,4 +120,20 @@ pub(super) fn packet_hashes_match(left: &[u8], right: &[u8]) -> bool {
                         && (a.duration - b.duration).abs() < 0.000_001
                 })
         })
+}
+
+impl VideoInfo {
+    pub fn supports_padding_removal(&self, path: &Path) -> bool {
+        self.chapters.is_empty()
+            && self
+                .lossless_video()
+                .is_ok_and(|video| video.codec_name.as_deref() == Some("h264"))
+            && self
+                .audios()
+                .all(|audio| audio.codec_name.as_deref() == Some("aac"))
+            && path
+                .extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case("mp4"))
+    }
 }

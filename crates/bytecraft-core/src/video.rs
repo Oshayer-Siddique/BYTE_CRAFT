@@ -9,7 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod advice;
 mod audio;
+pub use advice::CompressionAdvice;
 mod convert;
 mod encode;
 mod frames;

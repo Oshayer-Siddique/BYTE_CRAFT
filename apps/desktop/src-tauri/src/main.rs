@@ -21,6 +21,7 @@ fn main() {
             pdf_jobs::video_jobs::select_video_source,
             pdf_jobs::video_jobs::select_video_clips,
             pdf_jobs::video_jobs::run_video_job,
+            pdf_jobs::video_jobs::video_compression_advice,
             pdf_jobs::video_jobs::preview_video_frame,
             pdf_jobs::video_jobs::cancel_video_job,
             pdf_jobs::data_jobs::select_data_source,

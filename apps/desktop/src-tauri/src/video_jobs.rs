@@ -31,6 +31,7 @@ pub struct VideoSource {
     codec: String,
     duration: Option<String>,
     audio: Vec<String>,
+    padding_supported: bool,
 }
 
 #[tauri::command]
@@ -96,6 +97,7 @@ pub async fn select_video_source(
             width: video.width.unwrap_or_default(),
             height: video.height.unwrap_or_default(),
             codec: video.codec_name.clone().unwrap_or_default(),
+            padding_supported: info.supports_padding_removal(&path),
             duration: info.format.duration,
             audio: info
                 .streams
@@ -355,6 +357,27 @@ pub async fn run_video_job(
             });
         }
         Ok(Some(result))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn video_compression_advice(
+    app: AppHandle,
+) -> Result<bytecraft_core::video::CompressionAdvice, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<VideoJobs>();
+        let input = jobs
+            .source
+            .lock()
+            .map_err(lock_error)?
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .ok_or("Choose a video first.")?;
+        VideoEngine::default()
+            .compression_advice(&input)
+            .map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?
