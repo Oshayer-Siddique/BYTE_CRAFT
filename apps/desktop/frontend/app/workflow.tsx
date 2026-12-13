@@ -129,7 +129,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
     }
   }
 
-  async function useSourceFolder() {
+  async function chooseSourceFolder() {
     const first = queued[0];
     if (!first) return;
     setError("");
@@ -245,7 +245,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
           <button type="button" className="secondary" disabled={running || picking} onClick={() => void pick(false)}>Choose files</button>
           <button type="button" className="secondary" disabled={running || picking} onClick={() => void pick(true)}>Choose output folder</button>
           <button type="button" className="secondary" disabled={running || picking || !queued.length}
-            onClick={() => void useSourceFolder()}>Use first file’s folder</button>
+            onClick={() => void chooseSourceFolder()}>Use first file’s folder</button>
         </div>
         <p className="crop-help">{destination || "Choose where to save results. Existing outputs are preserved."}</p>
       </div>
