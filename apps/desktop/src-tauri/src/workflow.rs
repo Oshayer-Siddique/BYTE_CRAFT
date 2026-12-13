@@ -115,7 +115,20 @@ pub async fn pick_workflow_inputs(app: AppHandle) -> Result<Option<Vec<Input>>, 
 #[tauri::command]
 pub async fn pick_workflow_destination(app: AppHandle) -> Result<Option<PathBuf>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+        let state = app.state::<Workflow>();
+        let previous = state.destination.lock().map_err(err)?.clone();
+        let source_folder = state
+            .files
+            .lock()
+            .map_err(err)?
+            .first()
+            .and_then(|path| path.parent())
+            .map(Path::to_path_buf);
+        let mut picker = app.dialog().file().set_title("Choose batch output folder");
+        if let Some(folder) = previous.or(source_folder).filter(|path| path.is_dir()) {
+            picker = picker.set_directory(folder);
+        }
+        let Some(folder) = picker.blocking_pick_folder() else {
             return Ok(None);
         };
         let folder = folder
