@@ -129,6 +129,16 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
     }
   }
 
+  async function useSourceFolder() {
+    const first = queued[0];
+    if (!first) return;
+    setError("");
+    setPicking(true);
+    try { setDestination(await invoke<string>("use_workflow_source_folder", { index: first.index })); }
+    catch (cause) { setError(String(cause)); }
+    finally { setPicking(false); }
+  }
+
   async function run() {
     stop.current = false;
     setRunning(true);
@@ -234,6 +244,8 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
         <div className="result-actions">
           <button type="button" className="secondary" disabled={running || picking} onClick={() => void pick(false)}>Choose files</button>
           <button type="button" className="secondary" disabled={running || picking} onClick={() => void pick(true)}>Choose output folder</button>
+          <button type="button" className="secondary" disabled={running || picking || !queued.length}
+            onClick={() => void useSourceFolder()}>Use first file’s folder</button>
         </div>
         <p className="crop-help">{destination || "Choose where to save results. Existing outputs are preserved."}</p>
       </div>

@@ -23,6 +23,7 @@ fn main() {
             app_version,
             workflow::pick_workflow_inputs,
             workflow::pick_workflow_destination,
+            workflow::use_workflow_source_folder,
             workflow::run_workflow_file,
             workflow::cancel_workflow_file,
             workflow::inspect_workflow_file,

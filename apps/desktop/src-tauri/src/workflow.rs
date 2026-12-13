@@ -133,6 +133,23 @@ pub async fn pick_workflow_destination(app: AppHandle) -> Result<Option<PathBuf>
     .map_err(err)?
 }
 
+#[tauri::command]
+pub fn use_workflow_source_folder(
+    state: State<'_, Workflow>,
+    index: usize,
+) -> Result<PathBuf, String> {
+    let folder = state
+        .files
+        .lock()
+        .map_err(err)?
+        .get(index)
+        .and_then(|path| path.parent())
+        .ok_or("Choose an input file first.")?
+        .to_path_buf();
+    *state.destination.lock().map_err(err)? = Some(folder.clone());
+    Ok(folder)
+}
+
 fn process(
     operation: Operation,
     input: &Path,
