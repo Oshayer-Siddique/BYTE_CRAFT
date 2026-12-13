@@ -1216,6 +1216,10 @@ pub fn open_pdf_output(jobs: State<'_, PdfJobs>, containing_folder: bool) -> Res
         }
         &output.path
     };
+    open_local_output(target)
+}
+
+pub(crate) fn open_local_output(target: &std::path::Path) -> Result<(), String> {
     #[cfg(windows)]
     let mut opener = Command::new(
         std::env::var_os("WINDIR")

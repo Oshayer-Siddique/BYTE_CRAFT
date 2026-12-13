@@ -36,6 +36,17 @@ pub enum Operation {
 }
 
 impl Operation {
+    fn label(self) -> &'static str {
+        match self {
+            Self::PdfLossless => "PDF lossless compression",
+            Self::PdfBalanced => "PDF balanced compression",
+            Self::ImagePng => "Convert image to PNG",
+            Self::ImageJpeg => "Convert image to JPEG",
+            Self::VideoLossless => "Video lossless compression",
+            Self::ArchiveExtract => "Extract archive",
+        }
+    }
+
     fn suffix(self) -> &'static str {
         match self {
             Self::PdfLossless | Self::PdfBalanced => "-compressed.pdf",
@@ -221,6 +232,21 @@ pub async fn run_workflow_file(
                 detail: Some(detail),
             },
         };
+        if let Err(error) = crate::workflow_history::record(
+            &app,
+            &input,
+            operation.label(),
+            outcome.status,
+            outcome.output.clone(),
+        ) {
+            let mut outcome = outcome;
+            let note = format!("Could not write recent jobs: {error}");
+            outcome.detail = Some(match outcome.detail {
+                Some(detail) => format!("{detail} {note}"),
+                None => note,
+            });
+            return Ok(outcome);
+        }
         Ok(outcome)
     })
     .await

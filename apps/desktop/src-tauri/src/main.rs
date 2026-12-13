@@ -2,6 +2,7 @@
 
 mod pdf_jobs;
 mod workflow;
+mod workflow_history;
 
 #[tauri::command]
 fn app_version() -> &'static str {
@@ -13,6 +14,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(pdf_jobs::PdfJobs::default())
         .manage(workflow::Workflow::default())
+        .manage(workflow_history::History::default())
         .manage(pdf_jobs::video_jobs::VideoJobs::default())
         .manage(pdf_jobs::data_jobs::DataJobs::default())
         .manage(pdf_jobs::archive_jobs::ArchiveJobs::default())
@@ -23,6 +25,9 @@ fn main() {
             workflow::pick_workflow_destination,
             workflow::run_workflow_file,
             workflow::cancel_workflow_file,
+            workflow_history::recent_workflow_jobs,
+            workflow_history::clear_workflow_history,
+            workflow_history::open_workflow_output_folder,
             pdf_jobs::video_jobs::video_source,
             pdf_jobs::video_jobs::select_video_source,
             pdf_jobs::video_jobs::select_video_clips,

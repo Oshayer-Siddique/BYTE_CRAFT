@@ -18,6 +18,7 @@ type Input = { name: string; bytes: number };
 type Outcome = { status: string; output: string | null; detail: string | null };
 type Item = Input & { index: number; status: string; output?: string | null; detail?: string | null };
 
+type Recent = { id: string; input: string; operation: string; status: string; output: string | null; finished_at: number };
 type Preset = { name: string; operation: Operation; quality: number };
 const presetKey = "bytecraft.batch-presets.v1";
 
@@ -34,6 +35,8 @@ function readPresets(): Preset[] {
 export default function Workflow({ disabled }: { disabled: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const stop = useRef(false);
+  const [history, setHistory] = useState<Recent[]>([]);
+  const [tab, setTab] = useState<"batch" | "recent">("batch");
   const [items, setItems] = useState<Item[]>([]);
   const [operation, setOperation] = useState<Operation>("pdf_lossless");
   const [quality, setQuality] = useState(85);
@@ -69,6 +72,21 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
       setQuality(preset.quality);
       setPresetName(preset.name);
     }
+  }
+
+  async function showRecent() {
+    setTab("recent");
+    setError("");
+    try { setHistory(await invoke<Recent[]>("recent_workflow_jobs")); }
+    catch (cause) { setError(String(cause)); }
+  }
+
+  async function historyAction(command: string, args?: { id: string }) {
+    setError("");
+    try {
+      await invoke(command, args);
+      if (command === "clear_workflow_history") setHistory([]);
+    } catch (cause) { setError(String(cause)); }
   }
 
   async function pick(folder: boolean) {
@@ -128,6 +146,23 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
         <div><h2 id="workflow-title">Batch jobs</h2><p>Apply one operation to up to 32 files. Files run in order.</p></div>
         <button type="button" className="secondary" disabled={running || picking} onClick={() => dialog.current?.close()}>Close</button>
       </header>
+      <nav className="result-actions workflow-tabs" aria-label="Jobs views">
+        <button className="secondary" aria-pressed={tab === "batch"} onClick={() => { setError(""); setTab("batch"); }}>Batch queue</button>
+        <button className="secondary" disabled={running || picking} aria-pressed={tab === "recent"}
+          onClick={() => void showRecent()}>Recent jobs</button>
+      </nav>
+      {tab === "recent" ? <>
+        <p className="crop-help">This device keeps the last 50 batch results.</p>
+        {history.length ? <ul className="workflow-items" aria-label="Recent batch jobs">
+          {history.map(entry => <li key={entry.id}>
+            <div><strong>{entry.input}</strong>
+              <small>{entry.operation} · {entry.status} · {new Date(entry.finished_at * 1000).toLocaleString()}</small>
+            </div>
+            {entry.output && <button className="secondary" onClick={() => void historyAction("open_workflow_output_folder", { id: entry.id })}>Open output folder</button>}
+          </li>)}
+        </ul> : <p>No recent jobs.</p>}
+        <button className="secondary" disabled={!history.length} onClick={() => void historyAction("clear_workflow_history")}>Clear history</button>
+      </> : <>
       <div className="workflow-controls">
         <label>Operation<select disabled={running || picking} value={operation}
           onChange={event => setOperation(event.target.value as Operation)}>
@@ -179,7 +214,6 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
             aria-label={`Remove ${item.name}`} onClick={() => setItems(previous => previous.filter(row => row.index !== item.index))}>Remove</button>}
         </li>)}
       </ul>}
-      {error && <p role="alert" className="error-box">{error}</p>}
       <footer className="result-actions">
         <button type="button" className="primary" disabled={running || picking || !destination || !queued.length || !validQuality} onClick={() => void run()}>Run {queued.length || ""} {queued.length === 1 ? "file" : "files"}</button>
         {running && <button type="button" className="secondary" disabled={stopping} onClick={() => void cancel()}>Cancel batch</button>}
@@ -189,6 +223,8 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
           onClick={() => setItems(previous => previous.filter(item => item.status === "Queued"))}>Clear finished</button>}
         <span role="status">{stopping ? "Stopping batch…" : running ? `${queued.length} waiting` : ""}</span>
       </footer>
+      </>}
+      {error && <p role="alert" className="error-box">{error}</p>}
     </dialog>
   </>;
 }
