@@ -11,16 +11,20 @@ const groups = [
   { name: "Optimize", tools: [
     { id: "compress", label: "Compress", icon: "compress", hint: "Save a smaller image copy" },
     { id: "target", label: "Target size", icon: "target", hint: "Fit a file-size limit" },
-    { id: "metadata", label: "Metadata", icon: "metadata", hint: "Inspect tags and remove location data" },
+    { id: "metadata", label: "Clean metadata", icon: "metadata", hint: "Inspect tags and remove location data" },
   ] },
   { name: "Export", tools: [
     { id: "convert", label: "Convert", icon: "reverse", hint: "Change the image format" },
-    { id: "svg", label: "SVG Converter", icon: "layers", hint: "Render vector artwork as an image" },
-    { id: "gif", label: "GIF Tools", icon: "images", hint: "Create an animation or extract frames" },
+    { id: "svg", label: "Convert SVG", icon: "layers", hint: "Render vector artwork as an image" },
+    { id: "gif", label: "GIF tools", icon: "images", hint: "Create an animation or extract frames" },
   ] },
 ] as const satisfies ReadonlyArray<{ name: string; tools: ReadonlyArray<{ id: string; label: string; icon: IconName; hint: string }> }>;
 
 export type ImageTool = typeof groups[number]["tools"][number]["id"];
+
+export function imageToolDetails(tool: ImageTool) {
+  return groups.flatMap(group => [...group.tools]).find(item => item.id === tool)!;
+}
 
 export function acceptsImageTool(tool: ImageTool, files: SourceFile[]) {
   if (!files.length) return true;
@@ -33,13 +37,13 @@ export function acceptsImageTool(tool: ImageTool, files: SourceFile[]) {
 export function ImageTools({ library = false, files, active, busy, choose }: {
   library?: boolean; files: SourceFile[]; active: ImageTool; busy: boolean; choose: (id: ImageTool) => void;
 }) {
-  return <div className={library ? "image-library" : "image-tool-nav"} aria-label="Image tools">
+  return <div className={library ? "image-library" : "image-tool-strip"} aria-label="Image tools">
     {groups.map(group => {
       const items = group.tools.filter(item => acceptsImageTool(item.id, files));
       if (!items.length) return null;
-      return <section key={group.name}><h3>{group.name}</h3>
+      return <section key={group.name} aria-label={group.name}><h3>{group.name}</h3>
         {items.map(item => <button key={item.id} type="button" disabled={busy}
-          aria-pressed={library ? undefined : item.id === active} onClick={() => choose(item.id)}>
+          aria-pressed={library ? undefined : item.id === active} title={library ? undefined : item.hint} onClick={() => choose(item.id)}>
           <span className="image-tool-icon"><Icon name={item.icon} size={18} /></span>
           <span><strong>{item.label}</strong>{library && <small>{item.hint}</small>}</span>
           {library && <Icon name="chevron" size={14} />}
@@ -47,17 +51,4 @@ export function ImageTools({ library = false, files, active, busy, choose }: {
       </section>;
     })}
   </div>;
-}
-
-export function ImageToolSelect({ active, files, busy, choose }: {
-  active: ImageTool; files: SourceFile[]; busy: boolean; choose: (tool: ImageTool) => void;
-}) {
-  return <label className="mobile-image-tool">Tool
-    <select value={active} disabled={busy} onChange={event => choose(event.target.value as ImageTool)}>
-      {groups.map(group => <optgroup key={group.name} label={group.name}>
-        {group.tools.filter(item => acceptsImageTool(item.id, files)).map(item =>
-          <option key={item.id} value={item.id}>{item.label}</option>)}
-      </optgroup>)}
-    </select>
-  </label>;
 }

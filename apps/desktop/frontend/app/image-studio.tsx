@@ -53,11 +53,14 @@ export default function ImageStudio({ tool, files, order, busy, run, result, onU
   const size: Size = resizeUnit === "percent" ? { kind: "percent", percent: Number(percent) } : {
     kind: "pixels", width: Number(width || preview?.width), height: Number(height || preview?.height), mode: resizeMode,
   };
+  const validDimensions = size.kind === "pixels" && [size.width, size.height]
+    .every(dimension => Number.isInteger(dimension) && dimension >= 1 && dimension <= 16384);
+  const targetAllowed = !targetMode || (targetBytes >= 1 && targetBytes <= 128_000_000);
   let outputSize: [number, number] | null = null;
   if (resizing && preview) {
     if (size.kind === "percent" && size.percent >= 1 && size.percent <= 1000) {
       outputSize = [preview.width, preview.height].map((dimension) => Math.max(1, Math.round(dimension * size.percent / 100))) as [number, number];
-    } else if (size.kind === "pixels" && size.width > 0 && size.height > 0) {
+    } else if (size.kind === "pixels" && validDimensions) {
       const scale = Math.min(size.width / preview.width, size.height / preview.height);
       outputSize = size.mode === "fit"
         ? [Math.max(1, Math.round(preview.width * scale)), Math.max(1, Math.round(preview.height * scale))]
@@ -76,7 +79,7 @@ export default function ImageStudio({ tool, files, order, busy, run, result, onU
   const saved = result?.kind === "saved" ? result : null;
   const savings = saved ? saved.input_bytes - saved.output_bytes : 0;
   return <>
-    {result && <div ref={resultPanel} tabIndex={-1} role="region" aria-label="Image processing result">
+    {result && <div className="image-result" ref={resultPanel} tabIndex={-1} role="region" aria-label="Image processing result">
     {result?.kind === "no_savings" && <section className="result-panel" aria-label="Image result">
       <div className="result-heading"><h2>Original retained</h2></div>
       <p className="crop-help">The candidate was {formatBytes(result.candidate_bytes)}. The original is {formatBytes(result.input_bytes)}.</p>
@@ -113,7 +116,6 @@ export default function ImageStudio({ tool, files, order, busy, run, result, onU
     </section>}
     </div>}
     <section className="editor-panel" aria-label="Image tools">
-      <h2>{tool === "gif" ? "GIF Tools" : tool === "svg" ? "SVG Converter" : tool === "metadata" ? "Image Metadata Cleaner" : tool === "watermark" ? "Image Watermark" : tool === "rotate" ? "Rotate & Flip Image" : tool === "crop" ? "Crop Image" : targetMode ? "Target-Size Image Compression" : compressionMode ? "Image Compressor" : resizing ? "Resize Image" : "Universal Image Converter"}</h2>
       {error ? <p className="error-box" role="alert">{error}</p> : ready && !preview ? <p role="status">Loading image preview…</p> : tool === "gif" ? <GifEditor preview={preview} count={files.length} isGif={isGif} order={order} busy={busy} run={run} />
         : tool === "svg" && !isSvg ? <p className="crop-help">Choose an SVG file to render it as PNG, JPEG, or WebP.</p>
         : tool === "svg" ? preview ? <SvgEditor preview={preview} busy={busy} run={run} />
@@ -124,7 +126,7 @@ export default function ImageStudio({ tool, files, order, busy, run, result, onU
         : tool === "metadata" && preview ? <ImageMetadataEditor preview={preview} busy={busy} run={run} /> :
         <form className="image-workspace" onSubmit={(event) => {
           event.preventDefault();
-          if (preview && !busy && sizeAllowed) {
+          if (preview && !busy && sizeAllowed && targetAllowed) {
             run(targetMode ? { kind: "target", format: targetFormat, bytes: targetBytes, minimum_quality: Number(qualityFloor), allow_resize: allowResize }
               : compressionMode
               ? { kind: "compress", format: compression, quality: Number(compressionQuality) }
@@ -133,7 +135,8 @@ export default function ImageStudio({ tool, files, order, busy, run, result, onU
                 : { kind: "convert", format, quality: Number(quality) });
           }
         }}>
-          <figure className="image-preview">
+          <figure className="image-preview image-source-preview">
+            <span className="image-canvas-label">Original</span>
             {error ? <p role="alert" className="error-box">{error}</p> : preview ? <>
               {/* eslint-disable-next-line @next/next/no-img-element -- a bounded local PNG preview arrives from the desktop bridge */}
               <img src={`data:image/png;base64,${preview.png}`} alt={`Preview of ${files[0].name}`} />
@@ -141,10 +144,18 @@ export default function ImageStudio({ tool, files, order, busy, run, result, onU
             </> : <p role="status">Loading image preview…</p>}
           </figure>
           <div className="workspace-settings image-settings">
+            <h2>Export settings</h2>
             <fieldset className="editor-fields" disabled={busy}>
               {targetMode ? <>
-                <label>Target size<input type="number" min=".01" max="128000" step="any" required value={targetSize} onChange={(event) => setTargetSize(event.target.value)} /></label>
-                <label>Unit<select value={targetUnit} onChange={(event) => setTargetUnit(event.target.value as typeof targetUnit)}><option>KB</option><option>MB</option></select></label>
+                <div className="image-field-pair image-target-input">
+                  <label>Target size<input type="number" min=".001" max={targetUnit === "KB" ? 128000 : 128} step="any" required value={targetSize} onChange={(event) => setTargetSize(event.target.value)} /></label>
+                  <label>Unit<select value={targetUnit} onChange={(event) => setTargetUnit(event.target.value as typeof targetUnit)}><option>KB</option><option>MB</option></select></label>
+                </div>
+                <div className="image-presets" role="group" aria-label="Common file size limits">
+                  {[[250, "KB"], [500, "KB"], [1, "MB"], [2, "MB"]].map(([value, unit]) =>
+                    <button type="button" key={value} aria-pressed={targetSize === String(value) && targetUnit === unit}
+                      onClick={() => { setTargetSize(String(value)); setTargetUnit(unit === "MB" ? "MB" : "KB"); }}>{value} {unit}</button>)}
+                </div>
                 <label>Output format<select value={targetFormat} onChange={(event) => setTargetFormat(event.target.value as typeof targetFormat)}><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label>
                 <label>Minimum quality<input type="number" min="1" max="100" required value={qualityFloor} onChange={(event) => setQualityFloor(event.target.value)} /></label>
                 <label className="check-option"><input type="checkbox" checked={allowResize} onChange={(event) => setAllowResize(event.target.checked)} /><span>Allow smaller dimensions<small>Try resizing only if the quality limit prevents reaching the target.</small></span></label>
@@ -161,14 +172,14 @@ export default function ImageStudio({ tool, files, order, busy, run, result, onU
                 {resizeUnit === "percent"
                   ? <label>Scale (%)<input type="number" min="1" max="1000" required value={percent} onChange={(event) => setPercent(event.target.value)} /></label>
                   : <>
-                    <label>Width (px)<input type="number" min="1" max="16384" placeholder={String(preview?.width ?? "")} value={width} onChange={(event) => setWidth(event.target.value)} /></label>
-                    <label>Height (px)<input type="number" min="1" max="16384" placeholder={String(preview?.height ?? "")} value={height} onChange={(event) => setHeight(event.target.value)} /></label>
+                    <div className="image-field-pair"><label>Width (px)<input type="number" min="1" max="16384" placeholder={String(preview?.width ?? "")} value={width} onChange={(event) => setWidth(event.target.value)} /></label>
+                    <label>Height (px)<input type="number" min="1" max="16384" placeholder={String(preview?.height ?? "")} value={height} onChange={(event) => setHeight(event.target.value)} /></label></div>
                     <label>Fit mode<select value={resizeMode} onChange={(event) => setResizeMode(event.target.value as ResizeMode)}>
                       <option value="fit">Fit inside · keep aspect ratio</option><option value="fill">Fill and crop · keep aspect ratio</option>
                       <option value="exact">Exact size · allow stretching</option>
                     </select></label>
                   </>}
-                {outputSize && <p className="image-output-size">Output <strong>{outputSize[0]} × {outputSize[1]} px</strong></p>}
+                {outputSize && <p className="image-output-size" aria-live="polite">Output <strong>{outputSize[0]} × {outputSize[1]} px</strong></p>}
                 {!sizeAllowed && <p className="page-review">The output must fit within 16 megapixels and 16,384 pixels per side.</p>}
               </>}
               <label>Output format<select value={format} onChange={(event) => setFormat(event.target.value as Format)}>
@@ -184,7 +195,7 @@ export default function ImageStudio({ tool, files, order, busy, run, result, onU
                 ? "The output uses 8-bit color channels."
                 : "The output preserves supported color depth and transparency."}</p>}
             <p className="crop-help">The saved copy contains one still image with the displayed orientation. Source metadata is omitted.</p>
-            <button className="primary" type="submit" disabled={busy || !preview || !sizeAllowed}>{targetMode ? "Find best size" : compressionMode ? "Compress image" : resizing ? "Save resized image" : "Save image copy"}<Icon name="arrow" size={16} /></button>
+            <button className="primary" type="submit" disabled={busy || !preview || !sizeAllowed || !targetAllowed}>{targetMode ? "Compress to target" : compressionMode ? "Compress image" : resizing ? "Save resized copy" : "Save converted copy"}<Icon name="arrow" size={16} /></button>
           </div>
         </form>}
     </section>

@@ -67,6 +67,8 @@ The owner approved starting Image Studio after PDF Studio. The first milestone i
 
 The owner approved completing the seven remaining Image Studio tools. Use separate feature branches for target size, crop, rotate and flip, watermark, metadata cleaning, SVG, and GIF. Keep image operations in the existing bounded Rust workflow. Reuse the installed Chromium raster renderer for SVG and watermark text, and enable GIF in the pinned image codec for frame encoding and decoding.
 
+The owner approved another Image Studio usability pass. BYCR-106 places compatible tools alongside the selected image, shows the active task as the workspace heading, adds common file size presets, and puts resize dimensions and the calculated output size together. GIF tasks offer a file picker for either a GIF or multiple still frames. This update uses the existing desktop architecture and dependencies.
+
 ## Archive Studio
 
 The owner approved starting Archive Studio. BYCR-80 adds Create Archive for ZIP, TAR, and TAR.GZ using streaming Rust libraries. The app accepts up to 4,096 entries and 2 GiB of input, rejects links and duplicate portable paths, and verifies the saved copy before publication. BYCR-81 through BYCR-84 add extraction, conversion, AES-256 protection, and inspection under the existing 70-tool catalog. Creation and conversion support ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, and TAR.ZST. Extraction and inspection also accept standalone GZIP, BZIP2, XZ, and Zstandard streams. Password protection encrypts ZIP and 7Z contents while leaving entry names visible. RAR awaits a verified backend and dependency review.

@@ -13,7 +13,7 @@ import { usePdfPreview } from "./pdf-preview";
 import ResultPanel, { formatBytes, type PdfResult, type SourceFile } from "./pdf-result";
 import ToolSearch from "./tool-search";
 import ImageStudio, { type ImageRequest, type ImageSummary } from "./image-studio";
-import { acceptsImageTool, ImageToolSelect, ImageTools, type ImageTool } from "./image-tools";
+import { acceptsImageTool, ImageTools, imageToolDetails, type ImageTool } from "./image-tools";
 import ImagePlacement from "./pdf-image-placement";
 import { TextPlacement } from "./pdf-placement";
 import PdfEditor, { type PdfAction } from "./pdf-editor";
@@ -230,10 +230,10 @@ export default function Home() {
   function chooseImageTool(id: ImageTool) {
     setMenu(false);
     if (!files.length) { void selectFiles("pick_studio_image", id); return; }
+    if (id === imageTool) return;
     setImageTool(id);
     setImageResult(null);
     setError("");
-    requestAnimationFrame(() => title.current?.focus());
   }
 
   function switchStudio(next: "pdf" | "image" | "archive" | "data" | "video") {
@@ -273,7 +273,14 @@ export default function Home() {
       : (tool ? tool.id === "office" : sourceKind === "office")
         ? { command: "pick_office", label: "Choose Office document", drop: "Drop your Office document here" } as const
         : { command: "pick_pdfs", label: "Choose PDFs", drop: "Drop your PDFs here" } as const;
-  const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy} onClick={() => selectFiles(picker.command)}><Icon name="folder" size={17} />{files.length ? (sourceKind === "document" || sourceKind === "office") ? "Change document" : "Change files" : picker.label}</button>;
+  const imageTask = imageToolDetails(imageTool);
+  const pickingGif = studio === "image" && files.length > 0 && imageTool === "gif";
+  const selectLabel = !files.length ? picker.label : pickingGif ? "Choose GIF or frames"
+    : studio === "image" ? "Change image" : sourceKind === "document" || sourceKind === "office" ? "Change document" : "Change files";
+  const select = <button className={files.length ? "secondary" : "intake-button"} disabled={!desktop || busy}
+    onClick={() => selectFiles(picker.command, pickingGif ? "gif" : undefined)}>
+    <Icon name="folder" size={17} />{selectLabel}
+  </button>;
   const intake = !files.length ? <section className="intake" aria-label="Open files">
     <div className="intake-copy"><h2>{picker.drop}</h2><p>{studio === "image" ? "JPEG, PNG, WebP, BMP, TIFF, SVG, and GIF" : tool ? selectionHint(tool.id) : "Or browse for documents on your computer."}</p>
       {select}{!desktop && <small>File access requires the desktop app.</small>}
@@ -292,7 +299,7 @@ export default function Home() {
   </section>;
 
   return <div className={studio === "image" ? "studio-shell image-shell" : "studio-shell"}>
-    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>Drop to open PDFs, images, or documents</strong>{files.length > 0 && <span>Replace the current selection</span>}</div></div>}
+    {dragging && <div className="drop-overlay"><div><Icon name="folder" size={32} /><strong>{studio === "image" ? "Drop to open your image" : "Drop to open PDFs, images, or documents"}</strong>{files.length > 0 && <span>Replace the current selection</span>}</div></div>}
     {reader && files.length === 1 && <PdfReader name={files[0].name} readerKey={files[0].reader_key} preview={preview} onClose={() => setReader(false)} />}
     <a className="skip-link" href="#content">Skip to workspace</a>
     <aside className={`rail ${menu ? "expanded" : ""}`}>
@@ -304,7 +311,6 @@ export default function Home() {
         <button aria-current={studio === "video" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("video")}><Icon name="images" />Video Studio</button>
         <button aria-current={studio === "archive" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("archive")}><Icon name="archive" />Archive Studio</button>
         <button aria-current={studio === "data" ? "page" : undefined} disabled={busy || utilityBusy} onClick={() => switchStudio("data")}><Icon name="grid" />Data Studio</button>
-        {studio === "image" && files.length > 0 && <ImageTools files={files} active={imageTool} busy={busy} choose={chooseImageTool} />}
         {studio === "pdf" && <>
         <button aria-current={group === "Favorites" ? "page" : undefined} disabled={busy} onClick={() => navigate(null, "Favorites")}><Icon name="star" />Favorites</button>
         <p className="rail-label collection-label">Tool groups</p>
@@ -330,15 +336,18 @@ export default function Home() {
           <ArchiveStudio desktop={desktop} onBusy={setUtilityBusy} />
         </> : <>
         {tool && <button className="back" disabled={busy} onClick={() => navigate(null)}><Icon name="back" size={16} />Back to tools</button>}
-        <header className="page-heading"><div className="title-line"><h1 tabIndex={-1} ref={title}>{studio === "image" ? "Image Studio" : tool?.name ?? group ?? "PDF Studio"}</h1>{tool && <FavoriteButton item={tool} saved={favorites.includes(tool.id)} toggle={() => toggleFavorite(tool.id)} />}</div><p>{studio === "image" ? files.length ? "Edits are saved to a new copy." : "Open an image or choose a tool to get started." : tool?.description ?? (group === "Favorites" ? "Your saved tools, ready to use." : group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>
+        <header className="page-heading"><div className="title-line"><h1 tabIndex={-1} ref={title}>{studio === "image" ? files.length ? imageTask.label : "Image Studio" : tool?.name ?? group ?? "PDF Studio"}</h1>{tool && <FavoriteButton item={tool} saved={favorites.includes(tool.id)} toggle={() => toggleFavorite(tool.id)} />}</div><p>{studio === "image" ? files.length ? imageTask.hint : "Open an image or start with the tool you need." : tool?.description ?? (group === "Favorites" ? "Your saved tools, ready to use." : group ? "Select a tool to work on your documents." : "Organize, edit and compress your documents locally.")}</p></header>
         {(tool || !group || files.length > 0) && intake}
         <div className="feedback" role="status" aria-live="polite">{status && <div className={result || imageResult ? "completion-status" : "progress-box"}>{status}</div>}</div>
-        {studio === "image" && files.length > 0 && <ImageToolSelect active={imageTool} files={files} busy={busy} choose={chooseImageTool} />}
+        {studio === "image" && files.length > 0 && <ImageTools active={imageTool} files={files} busy={busy} choose={chooseImageTool} />}
         {batchProgress && <progress className="batch-progress" aria-label="Batch files complete" value={batchProgress.completed} max={batchProgress.total} />}
         {result && <ResultPanel result={result} selectedBytes={files.reduce((total, file) => total + file.bytes, 0)} busy={busy} onUse={() => selectFiles("select_saved_pdf")} onOpen={openOutput} />}
         {running && <button className="secondary" disabled={cancelling} onClick={cancel}>Cancel job</button>}
         {error && <p className="error-box" role="alert">{error}</p>}
-        {studio === "image" && !files.length ? <ImageTools library files={files} active={imageTool} busy={!desktop || busy} choose={chooseImageTool} />
+        {studio === "image" && !files.length ? <section className="image-start-tools" aria-label="Start with a tool">
+          <h2>Start with a tool</h2>
+          <ImageTools library files={files} active={imageTool} busy={!desktop || busy} choose={chooseImageTool} />
+        </section>
           : studio === "image" ? <ImageStudio tool={imageTool} key={selectionVersion} files={files} order={order} busy={busy} run={processImage}
           result={imageResult} onUse={() => selectFiles("select_saved_image")} onOpen={openOutput} />
           : tool ? files.length > 0 && (acceptsFiles(tool.id, files.length, sourceKind)
