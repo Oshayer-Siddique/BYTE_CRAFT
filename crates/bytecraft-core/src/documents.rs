@@ -19,7 +19,9 @@ const MAX_SOURCE: u64 = 64 * 1024 * 1024;
 const MAX_OUTPUT: u64 = 128 * 1024 * 1024;
 const MAX_TEXT: u64 = 4 * 1024 * 1024;
 const OLE: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
-pub const EXTENSIONS: &[&str] = &["doc", "docx", "odt", "rtf", "txt", "html", "htm"];
+pub const EXTENSIONS: &[&str] = &[
+    "doc", "docx", "odt", "rtf", "txt", "html", "htm", "xls", "xlsx", "ods", "csv", "tsv",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -30,6 +32,11 @@ pub enum DocFormat {
     Rtf,
     Txt,
     Html,
+    Xls,
+    Xlsx,
+    Ods,
+    Csv,
+    Tsv,
 }
 
 impl DocFormat {
@@ -41,6 +48,11 @@ impl DocFormat {
             Self::Rtf => "rtf",
             Self::Txt => "txt",
             Self::Html => "html",
+            Self::Tsv => "tsv",
+            Self::Csv => "csv",
+            Self::Ods => "ods",
+            Self::Xlsx => "xlsx",
+            Self::Xls => "xls",
         }
     }
 
@@ -59,6 +71,11 @@ impl DocFormat {
                 "rtf" => Self::Rtf,
                 "txt" => Self::Txt,
                 "html" | "htm" => Self::Html,
+                "tsv" => Self::Tsv,
+                "csv" => Self::Csv,
+                "ods" => Self::Ods,
+                "xlsx" => Self::Xlsx,
+                "xls" => Self::Xls,
                 _ => {
                     return Err(PdfError::InvalidInput(
                         "Choose a supported DOC Studio file.",
@@ -66,6 +83,21 @@ impl DocFormat {
                 }
             },
         )
+    }
+
+    pub fn spreadsheet(self) -> bool {
+        matches!(
+            self,
+            Self::Xls | Self::Xlsx | Self::Ods | Self::Csv | Self::Tsv
+        )
+    }
+
+    fn flat(self) -> bool {
+        matches!(self, Self::Csv | Self::Tsv)
+    }
+
+    fn delimiter(self) -> u8 {
+        if self == Self::Tsv { b'\t' } else { b',' }
     }
 
     fn filter(self) -> &'static str {
@@ -76,6 +108,10 @@ impl DocFormat {
             Self::Rtf => "rtf:Rich Text Format",
             Self::Txt => "txt:Text (encoded):UTF8",
             Self::Html => "html:HTML (StarWriter)",
+            Self::Xls => "xls:MS Excel 97",
+            Self::Xlsx => "xlsx:Calc MS Excel 2007 XML",
+            Self::Ods => "ods:calc8",
+            Self::Csv | Self::Tsv => "csv:Text - txt - csv (StarCalc)",
         }
     }
 }
@@ -86,6 +122,7 @@ pub struct DocSource {
     pub format: DocFormat,
     pub bytes: u64,
     pub preview: Option<String>,
+    pub sheets: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -167,23 +204,36 @@ fn check_format(path: &Path, format: DocFormat, limit: u64) -> Result<u64, PdfEr
         ));
     }
     match format {
-        DocFormat::Doc => {
+        DocFormat::Doc | DocFormat::Xls => {
             let mut magic = [0; 8];
             File::open(path)?.read_exact(&mut magic)?;
             if magic != OLE {
                 return Err(invalid(
-                    "The file does not have a legacy Word document signature.",
+                    "The file does not have a legacy Office document signature.",
                 ));
             }
         }
-        DocFormat::Docx | DocFormat::Odt => {
+        DocFormat::Docx | DocFormat::Odt | DocFormat::Xlsx | DocFormat::Ods => {
             let mut archive = package(path)?;
-            if format == DocFormat::Docx {
-                archive.by_name("word/document.xml").map_err(zip_error)?;
-            } else if read_part(&mut archive, "mimetype", 200)?
-                != "application/vnd.oasis.opendocument.text"
-            {
-                return Err(invalid("The file is not an OpenDocument text document."));
+            match format {
+                DocFormat::Docx => {
+                    archive.by_name("word/document.xml").map_err(zip_error)?;
+                }
+                DocFormat::Xlsx => {
+                    archive.by_name("xl/workbook.xml").map_err(zip_error)?;
+                }
+                _ => {
+                    let expected = if format == DocFormat::Ods {
+                        "application/vnd.oasis.opendocument.spreadsheet"
+                    } else {
+                        "application/vnd.oasis.opendocument.text"
+                    };
+                    if read_part(&mut archive, "mimetype", 200)? != expected {
+                        return Err(invalid(
+                            "The file contents do not match the selected OpenDocument format.",
+                        ));
+                    }
+                }
             }
         }
         DocFormat::Rtf => {
@@ -193,7 +243,7 @@ fn check_format(path: &Path, format: DocFormat, limit: u64) -> Result<u64, PdfEr
                 return Err(invalid("The file does not have an RTF header."));
             }
         }
-        DocFormat::Txt | DocFormat::Html => {
+        DocFormat::Txt | DocFormat::Html | DocFormat::Csv | DocFormat::Tsv => {
             text_file(path, MAX_TEXT)?;
         }
     }
@@ -225,7 +275,62 @@ pub fn inspect(source: &Path) -> Result<DocSource, PdfError> {
         format,
         bytes,
         preview,
+        sheets: sheet_names(source, format)?,
     })
+}
+
+fn sheet_names(source: &Path, format: DocFormat) -> Result<Vec<String>, PdfError> {
+    let (part, element, parent, namespace) = match format {
+        DocFormat::Xlsx => ("xl/workbook.xml", "sheet", "sheets", None),
+        DocFormat::Ods => (
+            "content.xml",
+            "table",
+            "spreadsheet",
+            Some("urn:oasis:names:tc:opendocument:xmlns:table:1.0"),
+        ),
+        _ => return Ok(Vec::new()),
+    };
+    let text = read_part(&mut package(source)?, part, 16 * 1024 * 1024)?;
+    let doc = roxmltree::Document::parse(&text).map_err(zip_error)?;
+    let sheets: Vec<_> = doc
+        .descendants()
+        .filter(|node| {
+            node.has_tag_name(element)
+                && node.parent().is_some_and(|node| node.has_tag_name(parent))
+        })
+        .filter_map(|node| match namespace {
+            Some(ns) => node.attribute((ns, "name")),
+            None => node.attribute("name"),
+        })
+        .take(257)
+        .map(str::to_owned)
+        .collect();
+    if sheets.is_empty() || sheets.len() > 256 {
+        return Err(invalid(
+            "This workbook must have between 1 and 256 worksheets.",
+        ));
+    }
+    Ok(sheets)
+}
+
+fn flat_columns(path: &Path, format: DocFormat) -> Result<usize, PdfError> {
+    let text = text_file(path, MAX_TEXT)?;
+    let mut reader = csv::ReaderBuilder::new()
+        .delimiter(format.delimiter())
+        .has_headers(false)
+        .flexible(true)
+        .from_reader(text.as_bytes());
+    let mut columns = 0;
+    for row in reader.records() {
+        columns = columns.max(row.map_err(zip_error)?.len());
+        if columns > 256 {
+            return Err(invalid("Delimited input supports up to 256 columns."));
+        }
+    }
+    if columns == 0 {
+        return Err(invalid("The delimited input is empty."));
+    }
+    Ok(columns)
 }
 
 fn check(deadline: Instant, cancelled: &impl Fn() -> bool) -> Result<(), PdfError> {
@@ -267,9 +372,13 @@ pub fn convert(
     destination: &Path,
     target: DocFormat,
     soffice: &Path,
+    sheet: Option<u16>,
     cancelled: impl Fn() -> bool,
 ) -> Result<DocResult, PdfError> {
     let format = DocFormat::from_path(source)?;
+    if format.spreadsheet() != target.spreadsheet() {
+        return Err(invalid("Choose an output from the same document family."));
+    }
     if format == target {
         return Err(invalid("Choose a different output format."));
     }
@@ -294,13 +403,46 @@ pub fn convert(
     if format == DocFormat::Html {
         fs::write(&source_copy, safe_html(&text_file(&source_copy, MAX_TEXT)?))?;
     }
+    let mut filter = target.filter().to_owned();
+    let mut import = None;
+    if format.flat() {
+        let columns = flat_columns(&source_copy, format)?;
+        let types = (1..=columns)
+            .map(|column| format!("{column}/2"))
+            .collect::<Vec<_>>()
+            .join("/");
+        import = Some(format!(
+            "Text - txt - csv (StarCalc):{},34,76,1,{types},0,false,false,false,false,false,0,false",
+            format.delimiter()
+        ));
+    }
+    if target.flat() {
+        let sheet = sheet.unwrap_or(1);
+        let names = sheet_names(&source_copy, format)?;
+        if sheet == 0
+            || sheet > 256
+            || (format.flat() && sheet != 1)
+            || (!names.is_empty() && usize::from(sheet) > names.len())
+        {
+            return Err(invalid("Choose a worksheet within the workbook."));
+        }
+        filter.push_str(&format!(
+            ":{},34,76,1,,0,false,true,true,false,false,{sheet}",
+            target.delimiter()
+        ));
+    }
     let candidate = run_conversion(
         soffice,
         working,
         &source_copy,
         &exported,
-        target.filter(),
-        target.extension(),
+        &filter,
+        if target.flat() {
+            "csv"
+        } else {
+            target.extension()
+        },
+        import.as_deref(),
         deadline,
         &cancelled,
     )?;
@@ -325,10 +467,14 @@ fn run_conversion(
     exported: &Path,
     filter: &str,
     extension: &str,
+    import: Option<&str>,
     deadline: Instant,
     cancelled: &impl Fn() -> bool,
 ) -> Result<PathBuf, PdfError> {
     let mut command = office_command(soffice, working, &working.join("profile"))?;
+    if let Some(import) = import {
+        command.arg(format!("--infilter={import}"));
+    }
     command
         .args(["--convert-to", filter, "--outdir"])
         .arg(qpdf_path(exported)?)
