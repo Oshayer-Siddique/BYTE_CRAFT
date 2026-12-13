@@ -1299,7 +1299,7 @@ async fn preview_source(
     }).await.map_err(|error| error.to_string())?
 }
 
-fn configured_qpdf() -> Result<Qpdf, String> {
+pub(crate) fn configured_qpdf() -> Result<Qpdf, String> {
     let executable = std::env::var_os("BYTECRAFT_QPDF")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())

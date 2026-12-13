@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod pdf_jobs;
+mod workflow;
 
 #[tauri::command]
 fn app_version() -> &'static str {
@@ -11,12 +12,17 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(pdf_jobs::PdfJobs::default())
+        .manage(workflow::Workflow::default())
         .manage(pdf_jobs::video_jobs::VideoJobs::default())
         .manage(pdf_jobs::data_jobs::DataJobs::default())
         .manage(pdf_jobs::archive_jobs::ArchiveJobs::default())
         .on_window_event(pdf_jobs::file_drop)
         .invoke_handler(tauri::generate_handler![
             app_version,
+            workflow::pick_workflow_inputs,
+            workflow::pick_workflow_destination,
+            workflow::run_workflow_file,
+            workflow::cancel_workflow_file,
             pdf_jobs::video_jobs::video_source,
             pdf_jobs::video_jobs::select_video_source,
             pdf_jobs::video_jobs::select_video_clips,

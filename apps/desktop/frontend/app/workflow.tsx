@@ -1,0 +1,122 @@
+"use client";
+
+import { invoke } from "@tauri-apps/api/core";
+import { useRef, useState } from "react";
+import { formatBytes } from "./pdf-result";
+
+const operations = {
+  pdf_lossless: "PDF · Compress losslessly",
+  pdf_balanced: "PDF · Balanced compression",
+  image_png: "Image · Convert to PNG",
+  image_jpeg: "Image · Convert to JPEG (quality 85)",
+  video_lossless: "Video · Maximum lossless MKV",
+  archive_extract: "Archive · Extract without a password",
+} as const;
+
+type Operation = keyof typeof operations;
+type Input = { name: string; bytes: number };
+type Outcome = { status: string; output: string | null; detail: string | null };
+type Item = Input & { index: number; status: string; output?: string | null; detail?: string | null };
+
+export default function Workflow({ disabled }: { disabled: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const stop = useRef(false);
+  const [items, setItems] = useState<Item[]>([]);
+  const [operation, setOperation] = useState<Operation>("pdf_lossless");
+  const [destination, setDestination] = useState("");
+  const [picking, setPicking] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState("");
+  const queued = items.filter(item => item.status === "Queued");
+  const failed = items.filter(item => item.status === "Failed" || item.status === "Cancelled");
+
+  async function pick(folder: boolean) {
+    setPicking(true);
+    setError("");
+    try {
+      if (folder) {
+        const path = await invoke<string | null>("pick_workflow_destination");
+        if (path) setDestination(path);
+      } else {
+        const files = await invoke<Input[] | null>("pick_workflow_inputs");
+        if (files) setItems(files.map((file, index) => ({ ...file, index, status: "Queued" })));
+      }
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setPicking(false);
+    }
+  }
+
+  async function run() {
+    stop.current = false;
+    setRunning(true);
+    setError("");
+    function update(index: number, change: Partial<Item>) {
+      setItems(previous => previous.map(item => item.index === index ? { ...item, ...change } : item));
+    }
+    try {
+      for (const item of queued) {
+        if (stop.current) break;
+        update(item.index, { status: "Running" });
+        try {
+          const result = await invoke<Outcome>("run_workflow_file", { index: item.index, operation });
+          update(item.index, result);
+        } catch (cause) {
+          update(item.index, { status: "Failed", detail: String(cause) });
+        }
+      }
+    } finally {
+      setRunning(false);
+      setStopping(false);
+    }
+  }
+
+  async function cancel() {
+    stop.current = true;
+    setStopping(true);
+    try { await invoke("cancel_workflow_file"); }
+    catch (cause) { setError(String(cause)); }
+  }
+
+  return <>
+    <button type="button" className="secondary" disabled={disabled} onClick={() => dialog.current?.showModal()}>Jobs</button>
+    <dialog ref={dialog} className="workflow-dialog" aria-labelledby="workflow-title"
+      onCancel={event => { if (running || picking) event.preventDefault(); }}>
+      <header className="section-line">
+        <div><h2 id="workflow-title">Batch jobs</h2><p>Apply one operation to up to 32 files. Files run in order.</p></div>
+        <button type="button" className="secondary" disabled={running || picking} onClick={() => dialog.current?.close()}>Close</button>
+      </header>
+      <div className="workflow-controls">
+        <label>Operation<select disabled={running || picking} value={operation}
+          onChange={event => setOperation(event.target.value as Operation)}>
+          {Object.entries(operations).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <div className="result-actions">
+          <button type="button" className="secondary" disabled={running || picking} onClick={() => void pick(false)}>Choose files</button>
+          <button type="button" className="secondary" disabled={running || picking} onClick={() => void pick(true)}>Choose output folder</button>
+        </div>
+        <p className="crop-help">{destination || "Choose where to save results. Existing outputs are preserved."}</p>
+      </div>
+      {items.length > 0 && <ul className="workflow-items" aria-label="Files in this batch">
+        {items.map(item => <li key={item.index}>
+          <div><strong>{item.name}</strong><small>{formatBytes(item.bytes)} · {item.status}</small>
+          {item.detail && <p>{item.detail}</p>}{item.output && <small>{item.output}</small>}</div>
+          {item.status === "Queued" && <button type="button" className="secondary" disabled={running || picking}
+            aria-label={`Remove ${item.name}`} onClick={() => setItems(previous => previous.filter(row => row.index !== item.index))}>Remove</button>}
+        </li>)}
+      </ul>}
+      {error && <p role="alert" className="error-box">{error}</p>}
+      <footer className="result-actions">
+        <button type="button" className="primary" disabled={running || picking || !destination || !queued.length} onClick={() => void run()}>Run {queued.length || ""} {queued.length === 1 ? "file" : "files"}</button>
+        {running && <button type="button" className="secondary" disabled={stopping} onClick={() => void cancel()}>Cancel batch</button>}
+        {!running && failed.length > 0 && <button type="button" className="secondary" disabled={picking}
+          onClick={() => setItems(previous => previous.map(item => failed.includes(item) ? { ...item, status: "Queued", detail: null } : item))}>Requeue failed or cancelled</button>}
+        {items.some(item => !["Queued", "Running"].includes(item.status)) && <button type="button" className="secondary" disabled={running || picking}
+          onClick={() => setItems(previous => previous.filter(item => item.status === "Queued"))}>Clear finished</button>}
+        <span role="status">{stopping ? "Stopping batch…" : running ? `${queued.length} waiting` : ""}</span>
+      </footer>
+    </dialog>
+  </>;
+}

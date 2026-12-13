@@ -1,0 +1,229 @@
+use bytecraft_core::{
+    archive,
+    pdf::{CompressionMode, CompressionResult},
+    raster_image,
+    video::{LosslessResult, VideoEngine},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+const MAX_INPUTS: usize = 32;
+
+#[derive(Default)]
+pub struct Workflow {
+    files: Mutex<Vec<PathBuf>>,
+    destination: Mutex<Option<PathBuf>>,
+    active: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    PdfLossless,
+    PdfBalanced,
+    ImagePng,
+    ImageJpeg,
+    VideoLossless,
+    ArchiveExtract,
+}
+
+impl Operation {
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::PdfLossless | Self::PdfBalanced => "-compressed.pdf",
+            Self::ImagePng => "-converted.png",
+            Self::ImageJpeg => "-converted.jpg",
+            Self::VideoLossless => "-lossless.mkv",
+            Self::ArchiveExtract => "-extracted",
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct Input {
+    name: String,
+    bytes: u64,
+}
+
+#[derive(Serialize)]
+pub struct Outcome {
+    status: &'static str,
+    output: Option<PathBuf>,
+    detail: Option<String>,
+}
+
+fn err(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+#[tauri::command]
+pub async fn pick_workflow_inputs(app: AppHandle) -> Result<Option<Vec<Input>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(files) = app.dialog().file().blocking_pick_files() else {
+            return Ok(None);
+        };
+        if files.is_empty() || files.len() > MAX_INPUTS {
+            return Err(format!("Choose 1 to {MAX_INPUTS} files."));
+        }
+        let mut paths = Vec::with_capacity(files.len());
+        let mut inputs = Vec::with_capacity(files.len());
+        for file in files {
+            let path = file.into_path().map_err(err)?.canonicalize().map_err(err)?;
+            let metadata = path.metadata().map_err(err)?;
+            if !metadata.is_file() || paths.contains(&path) {
+                return Err("Choose distinct regular files.".into());
+            }
+            inputs.push(Input {
+                name: path
+                    .file_name()
+                    .ok_or("Missing file name.")?
+                    .to_string_lossy()
+                    .into_owned(),
+                bytes: metadata.len(),
+            });
+            paths.push(path);
+        }
+        *app.state::<Workflow>().files.lock().map_err(err)? = paths;
+        Ok(Some(inputs))
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub async fn pick_workflow_destination(app: AppHandle) -> Result<Option<PathBuf>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+            return Ok(None);
+        };
+        let folder = folder
+            .into_path()
+            .map_err(err)?
+            .canonicalize()
+            .map_err(err)?;
+        if !folder.is_dir() {
+            return Err("Choose a folder.".into());
+        }
+        *app.state::<Workflow>().destination.lock().map_err(err)? = Some(folder.clone());
+        Ok(Some(folder))
+    })
+    .await
+    .map_err(err)?
+}
+
+fn process(
+    operation: Operation,
+    input: &Path,
+    output: &Path,
+    cancelled: impl Fn() -> bool,
+) -> Result<bool, String> {
+    match operation {
+        Operation::PdfLossless | Operation::PdfBalanced => {
+            let mode = if matches!(operation, Operation::PdfBalanced) {
+                CompressionMode::Balanced
+            } else {
+                CompressionMode::Lossless
+            };
+            crate::pdf_jobs::configured_qpdf()?
+                .compress(input, mode, output, cancelled)
+                .map(|result| matches!(result, CompressionResult::Compressed { .. }))
+                .map_err(err)
+        }
+        Operation::ImagePng | Operation::ImageJpeg => {
+            let format = if matches!(operation, Operation::ImagePng) {
+                raster_image::RasterImageFormat::Png
+            } else {
+                raster_image::RasterImageFormat::Jpeg
+            };
+            raster_image::convert(input, output, format, 85, cancelled)
+                .map(|_| true)
+                .map_err(err)
+        }
+        Operation::VideoLossless => VideoEngine::default()
+            .compress_lossless(input, output, cancelled, |_| {})
+            .map(|result| matches!(result, LosslessResult::Saved { .. }))
+            .map_err(err),
+        Operation::ArchiveExtract => archive::extract_archive(input, output, None, cancelled)
+            .map(|_| true)
+            .map_err(err),
+    }
+}
+
+#[tauri::command]
+pub async fn run_workflow_file(
+    app: AppHandle,
+    operation: Operation,
+    index: usize,
+) -> Result<Outcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Workflow>();
+        let input = state
+            .files
+            .lock()
+            .map_err(err)?
+            .get(index)
+            .cloned()
+            .ok_or("Choose an input file first.")?;
+        let folder = state
+            .destination
+            .lock()
+            .map_err(err)?
+            .clone()
+            .ok_or("Choose an output folder first.")?;
+        let stem = input
+            .file_stem()
+            .ok_or("Missing file name.")?
+            .to_string_lossy();
+        let output = folder.join(format!("{stem}{}", operation.suffix()));
+        let token = Arc::new(AtomicBool::new(false));
+        {
+            let mut active = state.active.lock().map_err(err)?;
+            if active.is_some() {
+                return Err("A batch file is already running.".into());
+            }
+            *active = Some(token.clone());
+        }
+        let result = process(operation, &input, &output, || token.load(Ordering::Relaxed));
+        *state.active.lock().map_err(err)? = None;
+        let outcome = match result {
+            Ok(true) => Outcome {
+                status: "Saved",
+                output: Some(output),
+                detail: None,
+            },
+            Ok(false) => Outcome {
+                status: "Original retained",
+                output: None,
+                detail: None,
+            },
+            Err(detail) => Outcome {
+                status: if token.load(Ordering::Relaxed) {
+                    "Cancelled"
+                } else {
+                    "Failed"
+                },
+                output: None,
+                detail: Some(detail),
+            },
+        };
+        Ok(outcome)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub fn cancel_workflow_file(state: State<'_, Workflow>) -> Result<(), String> {
+    if let Some(token) = state.active.lock().map_err(err)?.as_ref() {
+        token.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}

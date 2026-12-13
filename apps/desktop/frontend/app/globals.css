@@ -739,3 +739,38 @@ html[data-theme=dark] .archive-studio {
 .video-job-progress { margin: 0 16px 14px; display: grid; gap: 5px; }
 .video-job-progress progress { width: 100%; height: 9px; accent-color: var(--archive-accent); }
 .video-job-progress > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; color: var(--muted); font-size: .75rem; }
+
+.workflow-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(720px, calc(100vw - 24px));
+  max-height: 90vh;
+  padding: clamp(14px, 3vw, 25px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  overflow: auto;
+}
+.workflow-dialog::backdrop { background: #12182d80; }
+.workflow-dialog h2 { font-size: 1.35rem; font-weight: 650; }
+.workflow-dialog header p, .workflow-items small { color: var(--muted); font-size: .82rem; }
+.workflow-controls { display: grid; gap: 10px; margin: 18px 0; overflow-wrap: anywhere; }
+.workflow-controls label { display: grid; gap: 5px; font-size: .85rem; }
+.workflow-controls select, .workflow-controls input {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--input-line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  min-width: 0;
+}
+.workflow-items { margin: 12px 0; max-height: 40vh; overflow: auto; }
+.workflow-items li {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 10px; padding: 9px 0; border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.workflow-items small { display: block; }
+.workflow-dialog footer { align-items: center; }

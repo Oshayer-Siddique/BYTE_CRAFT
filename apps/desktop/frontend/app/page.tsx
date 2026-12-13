@@ -7,6 +7,7 @@ import ArchiveStudio from "./archive-studio";
 import DataStudio from "./data-studio";
 import VideoStudio from "./video-studio";
 import AppearanceControl from "./appearance";
+import Workflow from "./workflow";
 import ComparePdf from "./compare-pdf";
 import PdfReader from "./pdf-reader";
 import { usePdfPreview } from "./pdf-preview";
@@ -161,6 +162,7 @@ export default function Home() {
   }
 
   const onFileDrag = useEffectEvent((phase: string) => {
+    if (document.querySelector(".workflow-dialog[open]")) return;
     if (studio === "archive" || studio === "data" || studio === "video") return;
     setDragging(phase === "enter" && !interaction.current);
     if (phase === "drop" && !interaction.current) {
@@ -320,7 +322,7 @@ export default function Home() {
       <AppearanceControl />
     </aside>
     <main id="content" className="workspace">
-      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>{studio === "video" ? "Video Studio" : studio === "data" ? "Data Studio" : studio === "archive" ? "Archive Studio" : studio === "image" ? "Image Studio" : "PDF Studio"}</b></div><div className="top-actions">{studio === "pdf" && <ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} />}<span className="local-indicator"><i />On device</span></div></header>
+      <header className="topline"><div className="crumb"><Icon name="grid" size={15} /><span>Workspace</span><Icon name="chevron" size={12} /><b>{studio === "video" ? "Video Studio" : studio === "data" ? "Data Studio" : studio === "archive" ? "Archive Studio" : studio === "image" ? "Image Studio" : "PDF Studio"}</b></div><div className="top-actions"><Workflow disabled={!desktop || busy || utilityBusy || reader} />{studio === "pdf" && <ToolSearch items={compatible} disabled={busy || reader} onChoose={(item) => navigate(item, null)} />}<span className="local-indicator"><i />On device</span></div></header>
       <div className={studio === "image" && files.length ? "desk image-editing" : "desk"}>
         {studio === "video" ? <>
           <header className="page-heading"><h1 tabIndex={-1} ref={title}>Video Studio</h1>
