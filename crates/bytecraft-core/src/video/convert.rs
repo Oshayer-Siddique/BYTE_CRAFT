@@ -29,7 +29,7 @@ impl VideoFormat {
         }
     }
 
-    fn can_copy(self, info: &VideoInfo, video: &Stream) -> bool {
+    pub(super) fn can_copy(self, info: &VideoInfo, video: &Stream) -> bool {
         let codec = video.codec_name.as_deref();
         match self {
             Self::Mkv => true,

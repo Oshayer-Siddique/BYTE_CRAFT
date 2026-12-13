@@ -14,7 +14,9 @@ mod encode;
 pub use convert::VideoFormat;
 mod padding;
 mod target;
+mod trim;
 pub use encode::{AudioMode, EncodeOptions, ExportResult, VideoCodec, VideoRate};
+pub use trim::ClipRange;
 
 const INPUT_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts";
 const MAX_INPUT: u64 = 16 * 1024 * 1024 * 1024;
@@ -259,27 +261,38 @@ impl VideoEngine {
     }
 
     fn command(&self, path: &Path) -> Command {
+        self.command_input(path, None, true)
+    }
+
+    fn seek_command(&self, path: &Path, seek: Option<f64>) -> Command {
+        self.command_input(path, seek, false)
+    }
+
+    fn command_input(&self, path: &Path, seek: Option<f64>, keep_times: bool) -> Command {
         let mut command = Command::new(&self.ffmpeg);
-        command
-            .args([
-                "-hide_banner",
-                "-nostdin",
-                "-v",
-                "error",
-                "-xerror",
-                "-max_alloc",
-                "536870912",
-                "-threads",
-                "4",
-                "-protocol_whitelist",
-                "file",
-                "-format_whitelist",
-                INPUT_FORMATS,
-                "-copyts",
-                "-noautorotate",
-                "-i",
-            ])
-            .arg(path);
+        command.args([
+            "-hide_banner",
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            "-max_alloc",
+            "536870912",
+            "-threads",
+            "4",
+            "-protocol_whitelist",
+            "file",
+            "-format_whitelist",
+            INPUT_FORMATS,
+            "-noautorotate",
+        ]);
+        if keep_times {
+            command.arg("-copyts");
+        }
+        if let Some(seconds) = seek {
+            command.arg("-ss").arg(format!("{seconds:.6}"));
+        }
+        command.arg("-i").arg(path);
         command
     }
 
