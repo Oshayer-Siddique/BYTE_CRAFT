@@ -104,6 +104,8 @@ The owner approved the seven Audio Studio tools. BYCR-111 reuses the installed F
 - Normalize using FFmpeg loudnorm with an integrated loudness target and a −1.5 dB true peak target. Change speed from 0.5× to 2× using atempo to preserve pitch. Both save WAV copies.
 - Edit common tags and keep, replace, or remove cover art for supported MP3, M4A, and FLAC files. Verify the audio packet hash after editing. Exports use staged outputs with cancellation, format and duration verification, and collision protection.
 
+Real audio integration checks exercised all seven tools and eight export formats on Windows and Ubuntu. Native desktop checks loaded a waveform preview and exported an accurate 1.50-second WAV trim, confirmed by FFprobe, with the original preserved. Windows also verified playback and checked the layout at 390 pixels.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |
