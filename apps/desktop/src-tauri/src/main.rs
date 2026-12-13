@@ -25,6 +25,7 @@ fn main() {
             workflow::pick_workflow_destination,
             workflow::run_workflow_file,
             workflow::cancel_workflow_file,
+            workflow::inspect_workflow_file,
             workflow_history::recent_workflow_jobs,
             workflow_history::clear_workflow_history,
             workflow_history::open_workflow_output_folder,

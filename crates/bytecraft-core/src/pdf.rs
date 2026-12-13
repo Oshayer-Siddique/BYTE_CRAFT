@@ -159,6 +159,16 @@ pub struct Qpdf {
 }
 
 impl Qpdf {
+    pub fn inspect_page_count(
+        &self,
+        input: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<u32, PdfError> {
+        self.operation(&cancelled)?
+            .inspect_input(input, 1)
+            .map(|(_, pages)| pages)
+    }
+
     /// The application supplies a trusted executable path.
     pub fn new(executable: &Path, timeout: Duration) -> io::Result<Self> {
         let executable = executable.canonicalize()?;

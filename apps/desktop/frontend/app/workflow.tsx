@@ -10,10 +10,12 @@ const operations = {
   image_png: "Image · Convert to PNG",
   image_jpeg: "Image · Convert to JPEG",
   video_lossless: "Video · Maximum lossless MKV",
+  csv_json: "Data · Convert CSV with headers to JSON",
   archive_extract: "Archive · Extract without a password",
 } as const;
 
 type Operation = keyof typeof operations;
+type FileDetails = { format: string; properties: string[]; warning: string | null };
 type Input = { name: string; bytes: number };
 type Outcome = { status: string; output: string | null; detail: string | null };
 type Item = Input & { index: number; status: string; output?: string | null; detail?: string | null };
@@ -35,6 +37,8 @@ function readPresets(): Preset[] {
 export default function Workflow({ disabled }: { disabled: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const stop = useRef(false);
+  const [remember, setRemember] = useState(true);
+  const [selectedDetails, setSelectedDetails] = useState<{ index: number; value?: FileDetails } | null>(null);
   const [history, setHistory] = useState<Recent[]>([]);
   const [tab, setTab] = useState<"batch" | "recent">("batch");
   const [items, setItems] = useState<Item[]>([]);
@@ -69,6 +73,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
     const preset = presets.find(item => item.name === name);
     if (preset) {
       setOperation(preset.operation);
+      setSelectedDetails(null);
       setQuality(preset.quality);
       setPresetName(preset.name);
     }
@@ -89,6 +94,20 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
     } catch (cause) { setError(String(cause)); }
   }
 
+  async function inspect(index: number) {
+    if (selectedDetails?.index === index) { setSelectedDetails(null); return; }
+    setSelectedDetails({ index });
+    setPicking(true);
+    setError("");
+    try {
+      const value = await invoke<FileDetails>("inspect_workflow_file", { index, operation });
+      setSelectedDetails({ index, value });
+    } catch (cause) {
+      setSelectedDetails(null);
+      setError(String(cause));
+    } finally { setPicking(false); }
+  }
+
   async function pick(folder: boolean) {
     setPicking(true);
     setError("");
@@ -98,7 +117,10 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
         if (path) setDestination(path);
       } else {
         const files = await invoke<Input[] | null>("pick_workflow_inputs");
-        if (files) setItems(files.map((file, index) => ({ ...file, index, status: "Queued" })));
+        if (files) {
+          setSelectedDetails(null);
+          setItems(files.map((file, index) => ({ ...file, index, status: "Queued" })));
+        }
       }
     } catch (cause) {
       setError(String(cause));
@@ -119,7 +141,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
         if (stop.current) break;
         update(item.index, { status: "Running" });
         try {
-          const result = await invoke<Outcome>("run_workflow_file", { index: item.index, operation, quality });
+          const result = await invoke<Outcome>("run_workflow_file", { index: item.index, operation, quality, remember });
           update(item.index, result);
         } catch (cause) {
           update(item.index, { status: "Failed", detail: String(cause) });
@@ -139,7 +161,11 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
   }
 
   return <>
-    <button type="button" className="secondary" disabled={disabled} onClick={() => { setPresets(readPresets()); dialog.current?.showModal(); }}>Jobs</button>
+    <button type="button" className="secondary" disabled={disabled} onClick={() => {
+      setPresets(readPresets());
+      try { setRemember(localStorage.getItem("bytecraft.batch-history") !== "off"); } catch {}
+      dialog.current?.showModal();
+    }}>Jobs</button>
     <dialog ref={dialog} className="workflow-dialog" aria-labelledby="workflow-title"
       onCancel={event => { if (running || picking) event.preventDefault(); }}>
       <header className="section-line">
@@ -152,7 +178,12 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
           onClick={() => void showRecent()}>Recent jobs</button>
       </nav>
       {tab === "recent" ? <>
-        <p className="crop-help">This device keeps the last 50 batch results.</p>
+        <p className="crop-help">This device keeps up to 50 batch results.</p>
+        <label className="workflow-history-option"><input type="checkbox" checked={remember} onChange={event => {
+          const checked = event.target.checked;
+          setRemember(checked);
+          try { localStorage.setItem("bytecraft.batch-history", checked ? "on" : "off"); } catch {}
+        }} /> Remember batch results on this device</label>
         {history.length ? <ul className="workflow-items" aria-label="Recent batch jobs">
           {history.map(entry => <li key={entry.id}>
             <div><strong>{entry.input}</strong>
@@ -165,7 +196,7 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
       </> : <>
       <div className="workflow-controls">
         <label>Operation<select disabled={running || picking} value={operation}
-          onChange={event => setOperation(event.target.value as Operation)}>
+          onChange={event => { setSelectedDetails(null); setOperation(event.target.value as Operation); }}>
           {Object.entries(operations).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
         {operation === "image_jpeg" && <label>JPEG quality
@@ -209,9 +240,20 @@ export default function Workflow({ disabled }: { disabled: boolean }) {
       {items.length > 0 && <ul className="workflow-items" aria-label="Files in this batch">
         {items.map(item => <li key={item.index}>
           <div><strong>{item.name}</strong><small>{formatBytes(item.bytes)} · {item.status}</small>
-          {item.detail && <p>{item.detail}</p>}{item.output && <small>{item.output}</small>}</div>
+          {item.detail && <p>{item.detail}</p>}{item.output && <small>{item.output}</small>}
+          {selectedDetails?.index === item.index && <div className="workflow-file-details" role="status">
+            {selectedDetails.value ? <>
+              <strong>{selectedDetails.value.format}</strong>
+              {selectedDetails.value.properties.map((property, index) => <small key={index}>{property}</small>)}
+              {selectedDetails.value.warning && <p>{selectedDetails.value.warning}</p>}
+            </> : "Inspecting file…"}
+          </div>}</div>
+          <div className="result-actions">
+          <button type="button" className="secondary" disabled={running || picking}
+            aria-expanded={selectedDetails?.index === item.index} onClick={() => void inspect(item.index)}>File details</button>
           {item.status === "Queued" && <button type="button" className="secondary" disabled={running || picking}
             aria-label={`Remove ${item.name}`} onClick={() => setItems(previous => previous.filter(row => row.index !== item.index))}>Remove</button>}
+          </div>
         </li>)}
       </ul>}
       <footer className="result-actions">

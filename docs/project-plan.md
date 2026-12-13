@@ -108,3 +108,7 @@ The first set of editing and encoding routes operates on SDR video and limits pr
 See the [28-day roadmap](roadmap.md), [tool catalog](tool-catalog.md), [security plan](security.md), and [testing plan](testing.md). If schedule pressure grows, reduce optional format breadth before reducing data safety or verification.
 
 The owner requested a usability redesign after the ten tools shipped. BYCR-79 provides file-first and tool-first entry, a compatible tool list alongside the image, and a compact tool selector on small screens. The desktop bundles the Namib Dune photograph for offline use. [Image credit: NASA/JPL-Caltech/MSSS](https://science.nasa.gov/photojournal/two-sizes-of-ripples-on-surface-of-martian-sand-dune/)
+
+## Shared jobs workspace
+
+The owner approved a batch queue, named presets, recent jobs, and file capability details. The Jobs workspace uses the existing processing adapters and native file dialogs. BYCR-107 runs a reviewed selection of up to 32 files sequentially with cancellation and per-file results. BYCR-108 saves named operation settings on the device. BYCR-109 records up to 50 recent batch results with an opt-out, a clear action, and output folder access. BYCR-110 adds file inspection before processing and CSV to JSON batching. The shared operations cover PDF compression, image conversion, video lossless compression, archive extraction, and CSV conversion.

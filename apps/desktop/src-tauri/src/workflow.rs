@@ -1,5 +1,5 @@
 use bytecraft_core::{
-    archive,
+    archive, data,
     pdf::{CompressionMode, CompressionResult},
     raster_image,
     video::{LosslessResult, VideoEngine},
@@ -33,6 +33,7 @@ pub enum Operation {
     ImageJpeg,
     VideoLossless,
     ArchiveExtract,
+    CsvJson,
 }
 
 impl Operation {
@@ -44,6 +45,7 @@ impl Operation {
             Self::ImageJpeg => "Convert image to JPEG",
             Self::VideoLossless => "Video lossless compression",
             Self::ArchiveExtract => "Extract archive",
+            Self::CsvJson => "Convert CSV to JSON",
         }
     }
 
@@ -54,6 +56,7 @@ impl Operation {
             Self::ImageJpeg => "-converted.jpg",
             Self::VideoLossless => "-lossless.mkv",
             Self::ArchiveExtract => "-extracted",
+            Self::CsvJson => "-converted.json",
         }
     }
 }
@@ -163,6 +166,21 @@ fn process(
             .compress_lossless(input, output, cancelled, |_| {})
             .map(|result| matches!(result, LosslessResult::Saved { .. }))
             .map_err(err),
+        Operation::CsvJson => data::convert_table(
+            input,
+            output,
+            data::TableFormat::Csv,
+            data::TableFormat::Json,
+            data::TableOptions {
+                header: true,
+                input_delimiter: None,
+                output_delimiter: None,
+                quote: '"',
+            },
+            cancelled,
+        )
+        .map(|_| true)
+        .map_err(err),
         Operation::ArchiveExtract => archive::extract_archive(input, output, None, cancelled)
             .map(|_| true)
             .map_err(err),
@@ -175,6 +193,7 @@ pub async fn run_workflow_file(
     operation: Operation,
     index: usize,
     quality: u8,
+    remember: bool,
 ) -> Result<Outcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if !(1..=100).contains(&quality) {
@@ -232,13 +251,15 @@ pub async fn run_workflow_file(
                 detail: Some(detail),
             },
         };
-        if let Err(error) = crate::workflow_history::record(
-            &app,
-            &input,
-            operation.label(),
-            outcome.status,
-            outcome.output.clone(),
-        ) {
+        if remember
+            && let Err(error) = crate::workflow_history::record(
+                &app,
+                &input,
+                operation.label(),
+                outcome.status,
+                outcome.output.clone(),
+            )
+        {
             let mut outcome = outcome;
             let note = format!("Could not write recent jobs: {error}");
             outcome.detail = Some(match outcome.detail {
@@ -259,4 +280,112 @@ pub fn cancel_workflow_file(state: State<'_, Workflow>) -> Result<(), String> {
         token.store(true, Ordering::Relaxed);
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+pub struct FileDetails {
+    format: String,
+    properties: Vec<String>,
+    warning: Option<String>,
+}
+
+#[tauri::command]
+pub async fn inspect_workflow_file(
+    app: AppHandle,
+    operation: Operation,
+    index: usize,
+) -> Result<FileDetails, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use bytecraft_core::format::{FileFormat, detect};
+        use std::{
+            fs::File,
+            time::{Duration, Instant},
+        };
+        let path = app
+            .state::<Workflow>()
+            .files
+            .lock()
+            .map_err(err)?
+            .get(index)
+            .cloned()
+            .ok_or("Choose an input file first.")?;
+        let detection = detect(File::open(&path).map_err(err)?, Some(&path)).map_err(err)?;
+        let mut format = detection
+            .format
+            .map(|kind| format!("{kind:?}"))
+            .unwrap_or_else(|| "Unconfirmed format".into());
+        let mut properties = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let timed_out = || Instant::now() >= deadline;
+        let probe: Result<(), String> = (|| {
+            match operation {
+                Operation::PdfLossless | Operation::PdfBalanced => {
+                    if detection.format != Some(FileFormat::Pdf) {
+                        return Err("The file does not have a PDF signature.".into());
+                    }
+                    let pages = crate::pdf_jobs::configured_qpdf()?
+                        .inspect_page_count(&path, timed_out)
+                        .map_err(err)?;
+                    properties.push(format!("{pages} pages"));
+                }
+                Operation::ImagePng | Operation::ImageJpeg => {
+                    let preview = raster_image::preview(&path, timed_out).map_err(err)?;
+                    format = preview.format.extension().to_uppercase();
+                    properties.push(format!("{} × {} pixels", preview.width, preview.height));
+                }
+                Operation::VideoLossless => {
+                    let info = VideoEngine::default().inspect(&path).map_err(err)?;
+                    format = "Video".into();
+                    if let Some(seconds) = info.format.duration {
+                        properties.push(format!("{seconds} seconds"));
+                    }
+                    for stream in info.streams.iter().take(16) {
+                        let mut label = format!(
+                            "{} · {}",
+                            stream.codec_type,
+                            stream.codec_name.as_deref().unwrap_or("unknown codec")
+                        );
+                        if let (Some(width), Some(height)) = (stream.width, stream.height) {
+                            label.push_str(&format!(" · {width} × {height} pixels"));
+                        }
+                        properties.push(label);
+                    }
+                    if info.streams.len() > 16 {
+                        properties.push(format!("{} additional tracks", info.streams.len() - 16));
+                    }
+                }
+                Operation::ArchiveExtract => {
+                    let report =
+                        archive::inspect_archive(&path, None, false, timed_out).map_err(err)?;
+                    format = report.format.into();
+                    properties.push(format!("{} entries", report.entries.len()));
+                    properties.extend(report.entries.into_iter().take(8).map(|entry| entry.path));
+                }
+                Operation::CsvJson => {
+                    if detection.format.is_some() {
+                        return Err("Choose a UTF-8 CSV file with a header row.".into());
+                    }
+                    properties.push("This operation expects UTF-8 CSV with a header row.".into());
+                }
+            }
+            Ok(())
+        })();
+        let warning = if detection.extension_conflict {
+            Some(match probe {
+                Ok(()) => "The file extension differs from the detected signature.".into(),
+                Err(error) => {
+                    format!("The file extension differs from the detected signature. {error}")
+                }
+            })
+        } else {
+            probe.err()
+        };
+        Ok(FileDetails {
+            format,
+            properties,
+            warning,
+        })
+    })
+    .await
+    .map_err(err)?
 }

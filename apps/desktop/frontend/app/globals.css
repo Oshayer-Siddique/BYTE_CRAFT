@@ -780,3 +780,5 @@ html[data-theme=dark] .archive-studio {
 .workflow-presets form { align-items: end; }
 .workflow-tabs { margin: 12px 0; }
 .workflow-tabs button[aria-pressed=true] { background: var(--active-bg); color: var(--active-ink); }
+.workflow-file-details { margin-top: 6px; background: var(--well); border-radius: 6px; padding: 8px; }
+.workflow-history-option { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
