@@ -383,6 +383,58 @@ pub async fn video_compression_advice(
     .map_err(|error| error.to_string())?
 }
 
+fn pack_media(
+    metadata: &impl Serialize,
+    clips: impl IntoIterator<Item = Vec<u8>>,
+) -> Result<tauri::ipc::Response, String> {
+    let metadata = serde_json::to_vec(metadata).map_err(|error| error.to_string())?;
+    let mut bytes = (metadata.len() as u32).to_le_bytes().to_vec();
+    bytes.extend(metadata);
+    for clip in clips {
+        bytes.extend((clip.len() as u32).to_le_bytes());
+        bytes.extend(clip);
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn sample_video_compression(
+    app: AppHandle,
+    options: EncodeOptions,
+    goal: bytecraft_core::video::SampleGoal,
+    start: f64,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = app.state::<PdfJobs>();
+        let _interaction = Interaction::acquire(&workspace.interaction)?;
+        let jobs = app.state::<VideoJobs>();
+        let input = jobs
+            .source
+            .lock()
+            .map_err(lock_error)?
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .ok_or("Choose a video first.")?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        *jobs.cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
+        let sample = VideoEngine::default().compression_sample(
+            &input,
+            options,
+            goal,
+            start,
+            || cancel.load(Ordering::Acquire),
+            |stage| {
+                let _ = app.emit("video-job-stage", stage);
+            },
+        );
+        *jobs.cancel.lock().map_err(lock_error)? = None;
+        let sample = sample.map_err(|error| error.to_string())?;
+        pack_media(&sample.estimate, [sample.original, sample.compressed])
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn preview_video_frame(app: AppHandle, time: f64) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {

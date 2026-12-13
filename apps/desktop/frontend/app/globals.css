@@ -684,3 +684,10 @@ html[data-theme=dark] .archive-studio {
 .video-advice strong { display: block; font-size: .85rem; margin-block: 6px 3px; }
 .video-advice p { color: var(--muted); font-size: .76rem; line-height: 1.5; }
 .video-advice button { margin-top: 9px; }
+.video-comparison { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--surface); }
+.video-comparison-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.video-comparison-grid video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #101318; border-radius: 8px; }
+.video-comparison figcaption, .video-estimate { color: var(--muted); font-size: .78rem; margin-top: 6px; }
+.video-estimate strong { color: var(--text); }
+.video-play-controls { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.video-play-controls input { flex: 1; min-width: 30px; accent-color: var(--archive-accent); }

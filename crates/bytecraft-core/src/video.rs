@@ -10,6 +10,8 @@ use std::{
 };
 
 mod advice;
+mod comparison;
+pub use comparison::{CompressionSample, SampleGoal};
 mod audio;
 pub use advice::CompressionAdvice;
 mod convert;

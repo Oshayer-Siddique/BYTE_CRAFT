@@ -62,6 +62,21 @@ pub enum ExportResult {
     },
 }
 
+impl VideoRate {
+    pub(super) fn apply(self, command: &mut Command) -> io::Result<()> {
+        match self {
+            VideoRate::Quality { crf } if (14..=40).contains(&crf) => {
+                command.arg("-crf").arg(crf.to_string());
+            }
+            VideoRate::Bitrate { kbps } if (64..=200_000).contains(&kbps) => {
+                command.arg("-b:v").arg(format!("{kbps}k"));
+            }
+            _ => return Err(invalid("Choose a supported quality or bitrate.")),
+        }
+        Ok(())
+    }
+}
+
 impl VideoInfo {
     pub(super) fn audios(&self) -> impl Iterator<Item = &Stream> {
         self.streams.iter().filter(|s| s.codec_type == "audio")
@@ -115,7 +130,7 @@ impl EncodeOptions {
         }
     }
 
-    fn video_args(self, command: &mut Command) {
+    pub(super) fn video_args(self, command: &mut Command) {
         command.args([
             "-map",
             "0:v:0",
@@ -177,15 +192,7 @@ impl VideoEngine {
         let staged = StagedOutput::new(destination)?;
         let mut command = self.encode_command(&input, options);
         options.audio_args(&mut command);
-        match rate {
-            VideoRate::Quality { crf } if (14..=40).contains(&crf) => {
-                command.arg("-crf").arg(crf.to_string());
-            }
-            VideoRate::Bitrate { kbps } if (64..=200_000).contains(&kbps) => {
-                command.arg("-b:v").arg(format!("{kbps}k"));
-            }
-            _ => return Err(invalid("Choose a supported quality or bitrate.")),
-        }
+        rate.apply(&mut command)?;
         progress("Compressing video");
         mp4(&mut command, staged.path(), options.codec);
         if job

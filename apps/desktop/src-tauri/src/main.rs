@@ -23,6 +23,7 @@ fn main() {
             pdf_jobs::video_jobs::run_video_job,
             pdf_jobs::video_jobs::video_compression_advice,
             pdf_jobs::video_jobs::preview_video_frame,
+            pdf_jobs::video_jobs::sample_video_compression,
             pdf_jobs::video_jobs::cancel_video_job,
             pdf_jobs::data_jobs::select_data_source,
             pdf_jobs::data_jobs::data_source,

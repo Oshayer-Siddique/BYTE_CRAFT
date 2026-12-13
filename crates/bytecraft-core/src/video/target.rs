@@ -31,22 +31,7 @@ impl VideoEngine {
         let original = self.probe(&input, &job)?;
         options.check(&original)?;
         let duration = original.seconds()?;
-        let audio_kbps = match options.audio {
-            AudioMode::Remove => 0.0,
-            AudioMode::Aac { kbps } => f64::from(kbps) * original.audios().count() as f64,
-            AudioMode::Copy => original.audios().try_fold(0.0, |total, stream| {
-                stream.bit_rate.as_deref().and_then(|s| s.parse::<u64>().ok()).filter(|v| *v > 0)
-                    .map(|v| total + v as f64 / 1000.0)
-                    .ok_or_else(|| invalid("The original audio bitrate is unavailable. Choose an AAC bitrate or remove audio."))
-            })?,
-        };
-        let budget = target_bytes as f64 * 0.965 * 8.0 / (duration * 1000.0);
-        if budget - audio_kbps < 48.0 {
-            return Err(invalid(
-                "This target leaves too little room for video. Increase the size or lower the audio bitrate.",
-            ));
-        }
-        let mut rate = (budget - audio_kbps).floor().clamp(48.0, 200_000.0) as u32;
+        let (mut rate, audio_kbps) = target_budget(&original, options, target_bytes)?;
         let mut best = None;
         for round in 0..3 {
             let staged = StagedOutput::new(destination)?;
@@ -127,7 +112,35 @@ impl VideoEngine {
     }
 }
 
-fn pass(command: &mut Command, codec: VideoCodec, number: u8) {
+pub(super) fn target_budget(
+    original: &VideoInfo,
+    options: EncodeOptions,
+    target_bytes: u64,
+) -> io::Result<(u32, f64)> {
+    if !(64 * 1024..=MAX_INPUT).contains(&target_bytes) {
+        return Err(invalid("Choose a target from 64 KiB to 16 GiB."));
+    }
+    let duration = original.seconds()?;
+    let audio_kbps = match options.audio {
+            AudioMode::Remove => 0.0,
+            AudioMode::Aac { kbps } => f64::from(kbps) * original.audios().count() as f64,
+            AudioMode::Copy => original.audios().try_fold(0.0, |total, stream| {
+                stream.bit_rate.as_deref().and_then(|s| s.parse::<u64>().ok()).filter(|v| *v > 0)
+                    .map(|v| total + v as f64 / 1000.0)
+                    .ok_or_else(|| invalid("The original audio bitrate is unavailable. Choose an AAC bitrate or remove audio."))
+            })?,
+        };
+    let budget = target_bytes as f64 * 0.965 * 8.0 / (duration * 1000.0);
+    if budget - audio_kbps < 48.0 {
+        return Err(invalid(
+            "This target leaves too little room for video. Increase the size or lower the audio bitrate.",
+        ));
+    }
+    let rate = (budget - audio_kbps).floor().clamp(48.0, 200_000.0) as u32;
+    Ok((rate, audio_kbps))
+}
+
+pub(super) fn pass(command: &mut Command, codec: VideoCodec, number: u8) {
     match codec {
         VideoCodec::H264 => {
             command

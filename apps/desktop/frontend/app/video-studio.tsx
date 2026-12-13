@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatBytes } from "./pdf-result";
 import { Icon } from "./studio-icon";
+import { ComparisonPlayer, unpackMedia, type Comparison, type RawMedia, type SampleInfo } from "./video-media";
 
 const tools = [
   { id: "compress", title: "Compress", hint: "Smaller video files", icon: "compress", action: "Save compressed copy" },
@@ -52,6 +53,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
   const [audioFormat, setAudioFormat] = useState("m4a");
   const [audioTrack, setAudioTrack] = useState(0);
   const [frameMode, setFrameMode] = useState("single");
+  const [sample, setSample] = useState<Comparison | null>(null);
   const [preview, setPreview] = useState<{ url: string; time: string } | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [activity, setActivity] = useState("");
@@ -97,6 +99,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
           setAdvice(null);
           setSource(next);
           setPreview(null);
+          setSample(null);
           setMode(next.padding_supported ? "padding" : "lossless");
           setAudioTrack(0);
           if (next.audio.some(codec => codec !== "aac")) setAudioMode("aac");
@@ -162,6 +165,34 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
     });
   }
 
+  function encodingOptions(values: FormData) {
+    return {
+      codec: values.get("codec"),
+      height: Number(values.get("height")) || null,
+      fps: Number(values.get("fps")) || null,
+      audio: { mode: audioMode, kbps: Number(values.get("audio-kbps")) },
+    };
+  }
+
+  function encodingRate(values: FormData) {
+    return { mode: rate, crf: Number(values.get("crf")), kbps: Number(values.get("video-kbps")) };
+  }
+
+  function showComparison(form: HTMLFormElement | null) {
+    if (!form || !form.reportValidity()) return;
+    const values = new FormData(form);
+    void run("Preparing a comparison…", async () => {
+      const response = await invoke<RawMedia>("sample_video_compression", {
+        start: seconds(String(values.get("sample-start") ?? "").trim()),
+        options: encodingOptions(values),
+        goal: tool === "target"
+          ? { kind: "target", bytes: Math.round(Number(values.get("megabytes")) * 1_000_000) }
+          : { kind: "quality", rate: encodingRate(values) },
+      });
+      setSample(unpackMedia<SampleInfo>(response, 2));
+    });
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
@@ -169,14 +200,11 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
     const number = (key: string) => Number(value(key));
     const time = (key: string) => seconds(value(key).trim());
     const range = () => ({ start: time("start"), end: time("end") });
-    const options = () => ({
-      codec: value("codec"), height: number("height") || null, fps: number("fps") || null,
-      audio: { mode: audioMode, kbps: number("audio-kbps") },
-    });
+    const options = () => encodingOptions(values);
     const request = () => {
       switch (tool) {
         case "compress": return mode === "compress"
-          ? { tool, options: options(), rate: { mode: rate, crf: number("crf"), kbps: number("video-kbps") } }
+          ? { tool, options: options(), rate: encodingRate(values) }
           : { tool: mode };
         case "target": return { tool, options: options(), bytes: Math.round(number("megabytes") * 1_000_000) };
         case "convert": return { tool, format: value("container"), copy: value("conversion") === "copy" };
@@ -205,7 +233,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
     {dragging && <div className="drop-overlay"><div><Icon name="file" size={32} /><strong>{tool === "merge" ? "Drop two to eight clips" : "Drop a video to open it"}</strong></div></div>}
     <nav className="archive-tools video-tools" aria-label="Video tools">
       {tools.map(entry => <button key={entry.id} type="button" aria-pressed={tool === entry.id} disabled={Boolean(activity)}
-        onClick={() => { setTool(entry.id); setResult(null); setPreview(null); setError(""); }}>
+        onClick={() => { setTool(entry.id); setResult(null); setSample(null); setPreview(null); setError(""); }}>
         <span className="archive-tool-icon"><Icon name={entry.icon} size={18} /></span>
         <span><strong>{entry.title}</strong><small>{entry.hint}</small></span>
       </button>)}
@@ -265,7 +293,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
         </section>
         <form className="archive-settings" key={[tool, source?.name, source?.bytes, source?.duration].join(":")} onSubmit={submit}>
           <div className="archive-panel-heading"><h3>Settings</h3></div>
-          <fieldset className="editor-fields video-fields" disabled={Boolean(activity)} onChange={() => setResult(null)}>
+          <fieldset className="editor-fields video-fields" disabled={Boolean(activity)} onChange={() => { setResult(null); setSample(null); }}>
             {tool === "compress" && <>
               <label>Compression method<select value={mode} onChange={e => setMode(e.target.value as Mode)}>
                 {padding && <option value="padding">Optimize MP4 · keep original quality</option>}
@@ -295,6 +323,8 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
                 <label>Video height<select name="height"><option value="">Keep original</option>{[360,480,720,1080,1440,2160].filter(height => !source || height < source.height).map(height => <option key={height} value={height}>{height}p</option>)}</select></label>
                 <label>Frame rate<select name="fps"><option value="">Keep original</option>{[15,24,25,30,60].map(fps => <option key={fps} value={fps}>{fps} fps</option>)}</select></label>
               </details>
+              <label>Comparison start (seconds or time)<input name="sample-start" defaultValue={Math.max(0, Math.floor((duration - 5) / 2))} /></label>
+              <button type="button" className="secondary" disabled={!source} onClick={event => showComparison(event.currentTarget.form)}>Compare a sample</button>
             </>}
             {tool === "convert" && <>
               <label>Output format<select name="container"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="mov">MOV</option><option value="webm">WebM</option><option value="avi">AVI</option></select></label>
@@ -345,6 +375,7 @@ export default function VideoStudio({ desktop, onBusy }: { desktop: boolean; onB
       <div className="archive-feedback" role="status">{cancelling ? "Cancelling…" : stage || activity}</div>
       {error && <p className="error-box" role="alert">{error}</p>}
     </section>
+    {sample && encode && <ComparisonPlayer key={sample.urls[0]} sample={sample} />}
     {result && <section className="result-panel archive-result" aria-label="Video result" ref={resultPanel} tabIndex={-1}>
       <div className="result-heading"><span className="result-check"><Icon name="check" size={17} /></span>
         <h2>{result.kind === "saved" ? "Output saved" : result.target_bytes && result.input_bytes <= result.target_bytes ? "Original already meets the target" : "No smaller copy found"}</h2>

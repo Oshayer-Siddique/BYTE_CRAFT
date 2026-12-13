@@ -305,6 +305,7 @@ dependencies = [
  "base64 0.22.1",
  "bytecraft-core",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
