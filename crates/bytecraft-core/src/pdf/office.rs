@@ -1,4 +1,4 @@
-use super::{Operation, PdfError, PdfResult, Qpdf, StagedOutput, qpdf_path};
+use super::{PdfError, PdfResult, Qpdf, StagedOutput, qpdf_path};
 use std::{
     fs::{self, File},
     io::{self, Read},
@@ -70,48 +70,13 @@ impl Qpdf {
             .persist_noclobber(&source)
             .map_err(|error| error.error)?;
 
-        let profile = working.join("profile");
-        let user = profile.join("user");
-        fs::create_dir_all(&user)?;
-        fs::write(
-            user.join("registrymodifications.xcu"),
-            include_str!("office/locked-profile.xcu"),
-        )?;
-        let profile_url =
-            Url::from_directory_path(Path::new(qpdf_path(&profile)?)).map_err(|()| {
-                PdfError::InvalidInput("Could not create an isolated LibreOffice profile")
-            })?;
         let exported = working.join("document.pdf");
-        let mut command = Command::new(soffice.canonicalize()?);
+        let mut command = office_command(soffice, working, &working.join("profile"))?;
         command
-            .arg(format!("-env:UserInstallation={profile_url}"))
-            .args([
-                "--headless",
-                "--nologo",
-                "--nodefault",
-                "--norestore",
-                "--convert-to",
-                filter,
-                "--outdir",
-            ])
+            .args(["--convert-to", filter, "--outdir"])
             .arg(qpdf_path(working)?)
-            .arg(qpdf_path(&source)?)
-            .current_dir(working)
-            .env("SAL_USE_VCLPLUGIN", "svp")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
-        let status = run_office(&operation, &mut command, &exported)?;
+            .arg(qpdf_path(&source)?);
+        let status = run_office(|| operation.check_active(), &mut command, working)?;
         if !status.success() {
             return Err(PdfError::ExternalFailed {
                 engine: "LibreOffice converter",
@@ -141,12 +106,47 @@ impl Qpdf {
     }
 }
 
-fn run_office(
-    operation: &Operation<'_>,
+pub(crate) fn office_command(
+    soffice: &Path,
+    working: &Path,
+    profile: &Path,
+) -> Result<Command, PdfError> {
+    let user = profile.join("user");
+    fs::create_dir_all(&user)?;
+    fs::write(
+        user.join("registrymodifications.xcu"),
+        include_str!("office/locked-profile.xcu"),
+    )?;
+    let profile_url = Url::from_directory_path(Path::new(qpdf_path(profile)?))
+        .map_err(|()| PdfError::InvalidInput("Could not create an isolated LibreOffice profile"))?;
+    let mut command = Command::new(soffice.canonicalize()?);
+    command
+        .arg(format!("-env:UserInstallation={profile_url}"))
+        .args(["--headless", "--nologo", "--nodefault", "--norestore"])
+        .current_dir(working)
+        .env("SAL_USE_VCLPLUGIN", "svp")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    Ok(command)
+}
+
+pub(crate) fn run_office(
+    check: impl Fn() -> Result<(), PdfError>,
     command: &mut Command,
-    output: &Path,
+    output_folder: &Path,
 ) -> Result<ExitStatus, PdfError> {
-    operation.check_active()?;
+    check()?;
     #[cfg(windows)]
     let job = windows_job::new()?;
     let mut process = OfficeProcess {
@@ -158,12 +158,19 @@ fn run_office(
     #[cfg(windows)]
     windows_job::attach(process.job.as_ref().expect("job exists"), &process.child)?;
     loop {
-        operation.check_active()?;
+        check()?;
         if let Some(status) = process.child.try_wait()? {
             process.finished = true;
             return Ok(status);
         }
-        if fs::metadata(output).is_ok_and(|metadata| metadata.len() > MAX_OUTPUT) {
+        if fs::read_dir(output_folder)?
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.metadata().ok())
+            .filter(|metadata| metadata.is_file())
+            .map(|metadata| metadata.len())
+            .fold(0_u64, u64::saturating_add)
+            > MAX_OUTPUT + MAX_SOURCE
+        {
             return Err(PdfError::InvalidOutput("Office export exceeds 128 MiB"));
         }
         thread::sleep(Duration::from_millis(25));

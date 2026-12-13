@@ -1,0 +1,358 @@
+use crate::{
+    output::StagedOutput,
+    pdf::{
+        PdfError,
+        office::{office_command, run_office},
+        qpdf_path,
+    },
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{self, BufReader, Read, Seek, Write},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use zip::{ZipArchive, read::Config, unstable::read::ZipIterable};
+
+const MAX_SOURCE: u64 = 64 * 1024 * 1024;
+const MAX_OUTPUT: u64 = 128 * 1024 * 1024;
+const MAX_TEXT: u64 = 4 * 1024 * 1024;
+const OLE: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+pub const EXTENSIONS: &[&str] = &["doc", "docx", "odt", "rtf", "txt", "html", "htm"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocFormat {
+    Doc,
+    Docx,
+    Odt,
+    Rtf,
+    Txt,
+    Html,
+}
+
+impl DocFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Doc => "doc",
+            Self::Docx => "docx",
+            Self::Odt => "odt",
+            Self::Rtf => "rtf",
+            Self::Txt => "txt",
+            Self::Html => "html",
+        }
+    }
+
+    fn from_path(path: &Path) -> Result<Self, PdfError> {
+        Ok(
+            match path
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "doc" => Self::Doc,
+                "docx" => Self::Docx,
+                "odt" => Self::Odt,
+                "rtf" => Self::Rtf,
+                "txt" => Self::Txt,
+                "html" | "htm" => Self::Html,
+                _ => {
+                    return Err(PdfError::InvalidInput(
+                        "Choose a supported DOC Studio file.",
+                    ));
+                }
+            },
+        )
+    }
+
+    fn filter(self) -> &'static str {
+        match self {
+            Self::Doc => "doc:MS Word 97",
+            Self::Docx => "docx:Office Open XML Text",
+            Self::Odt => "odt:writer8",
+            Self::Rtf => "rtf:Rich Text Format",
+            Self::Txt => "txt:Text (encoded):UTF8",
+            Self::Html => "html:HTML (StarWriter)",
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct DocSource {
+    pub name: String,
+    pub format: DocFormat,
+    pub bytes: u64,
+    pub preview: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct DocResult {
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+fn invalid(message: &'static str) -> PdfError {
+    PdfError::InvalidInput(message)
+}
+fn zip_error(error: impl std::fmt::Display) -> PdfError {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string()).into()
+}
+
+fn package(path: &Path) -> Result<ZipArchive<BufReader<File>>, PdfError> {
+    let mut file = BufReader::new(File::open(path)?);
+    let directory = ZipIterable::try_new(&mut file, Config::default()).map_err(zip_error)?;
+    if directory.len() > 4096 {
+        return Err(invalid("Office packages may contain up to 4,096 parts."));
+    }
+    file.rewind()?;
+    let mut archive = ZipArchive::new(file).map_err(zip_error)?;
+    if archive.has_duplicate_names() || archive.has_overlapping_entries().map_err(zip_error)? {
+        return Err(invalid(
+            "The Office package has duplicate or overlapping parts.",
+        ));
+    }
+    let mut expanded = 0_u64;
+    for index in 0..archive.len() {
+        let part = archive.by_index_raw(index).map_err(zip_error)?;
+        expanded = expanded.saturating_add(part.size());
+        if expanded > 256 * 1024 * 1024 || part.encrypted() {
+            return Err(invalid(
+                "This Office package is encrypted or exceeds the expansion limit.",
+            ));
+        }
+    }
+    Ok(archive)
+}
+
+fn read_part(
+    archive: &mut ZipArchive<BufReader<File>>,
+    name: &str,
+    limit: u64,
+) -> Result<String, PdfError> {
+    let part = archive.by_name(name).map_err(zip_error)?;
+    let mut text = String::new();
+    part.take(limit + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > limit {
+        return Err(invalid("An Office metadata part exceeds the size limit."));
+    }
+    Ok(text)
+}
+
+fn text_file(path: &Path, limit: u64) -> Result<String, PdfError> {
+    let mut text = String::new();
+    File::open(path)?
+        .take(limit + 1)
+        .read_to_string(&mut text)
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidData {
+                invalid("Choose a UTF-8 text file.")
+            } else {
+                error.into()
+            }
+        })?;
+    if text.len() as u64 > limit || text.contains('\0') {
+        return Err(invalid("Choose a UTF-8 text file within the size limit."));
+    }
+    Ok(text.trim_start_matches('\u{feff}').to_owned())
+}
+
+fn check_format(path: &Path, format: DocFormat, limit: u64) -> Result<u64, PdfError> {
+    let metadata = path.symlink_metadata()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > limit {
+        return Err(invalid(
+            "Choose a non-empty regular file within the size limit.",
+        ));
+    }
+    match format {
+        DocFormat::Doc => {
+            let mut magic = [0; 8];
+            File::open(path)?.read_exact(&mut magic)?;
+            if magic != OLE {
+                return Err(invalid(
+                    "The file does not have a legacy Word document signature.",
+                ));
+            }
+        }
+        DocFormat::Docx | DocFormat::Odt => {
+            let mut archive = package(path)?;
+            if format == DocFormat::Docx {
+                archive.by_name("word/document.xml").map_err(zip_error)?;
+            } else if read_part(&mut archive, "mimetype", 200)?
+                != "application/vnd.oasis.opendocument.text"
+            {
+                return Err(invalid("The file is not an OpenDocument text document."));
+            }
+        }
+        DocFormat::Rtf => {
+            let mut magic = [0; 5];
+            File::open(path)?.read_exact(&mut magic)?;
+            if &magic != br"{\rtf" {
+                return Err(invalid("The file does not have an RTF header."));
+            }
+        }
+        DocFormat::Txt | DocFormat::Html => {
+            text_file(path, MAX_TEXT)?;
+        }
+    }
+    Ok(metadata.len())
+}
+
+fn safe_html(input: &str) -> String {
+    let body = ammonia::Builder::default()
+        .rm_tags(&["img", "video", "audio", "source", "iframe", "svg", "math"])
+        .url_schemes(std::collections::HashSet::new())
+        .clean(input);
+    format!("<!doctype html><html><head><meta charset=\"utf-8\"></head><body>{body}</body></html>")
+}
+
+pub fn inspect(source: &Path) -> Result<DocSource, PdfError> {
+    let format = DocFormat::from_path(source)?;
+    let bytes = check_format(source, format, MAX_SOURCE)?;
+    let preview = if format == DocFormat::Txt {
+        Some(text_file(source, MAX_TEXT)?.chars().take(1400).collect())
+    } else {
+        None
+    };
+    Ok(DocSource {
+        name: source
+            .file_name()
+            .ok_or_else(|| invalid("Choose a named document."))?
+            .to_string_lossy()
+            .into_owned(),
+        format,
+        bytes,
+        preview,
+    })
+}
+
+fn check(deadline: Instant, cancelled: &impl Fn() -> bool) -> Result<(), PdfError> {
+    if cancelled() {
+        Err(PdfError::Cancelled)
+    } else if Instant::now() >= deadline {
+        Err(PdfError::Timeout)
+    } else {
+        Ok(())
+    }
+}
+
+fn snapshot(
+    source: &Path,
+    target: &Path,
+    deadline: Instant,
+    cancelled: &impl Fn() -> bool,
+) -> Result<(), PdfError> {
+    let mut input = File::open(source)?;
+    let mut output = File::create(target)?;
+    let mut block = [0; 64 * 1024];
+    let mut total = 0_u64;
+    loop {
+        check(deadline, cancelled)?;
+        let read = input.read(&mut block)?;
+        if read == 0 {
+            return Ok(());
+        }
+        total += read as u64;
+        if total > MAX_SOURCE {
+            return Err(invalid("The source exceeds 64 MiB."));
+        }
+        output.write_all(&block[..read])?;
+    }
+}
+
+pub fn convert(
+    source: &Path,
+    destination: &Path,
+    target: DocFormat,
+    soffice: &Path,
+    cancelled: impl Fn() -> bool,
+) -> Result<DocResult, PdfError> {
+    let format = DocFormat::from_path(source)?;
+    if format == target {
+        return Err(invalid("Choose a different output format."));
+    }
+    if !destination
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(target.extension()))
+    {
+        return Err(invalid(
+            "The destination extension must match the chosen format.",
+        ));
+    }
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let output = StagedOutput::new(destination)?;
+    let directory = tempfile::tempdir_in(output.path().parent().expect("staged output directory"))?;
+    let working = directory.path();
+    let source_copy = working.join(format!("document.{}", format.extension()));
+    let exported = working.join("export");
+    fs::create_dir(&exported)?;
+    snapshot(source, &source_copy, deadline, &cancelled)?;
+    check_format(&source_copy, format, MAX_SOURCE)?;
+    if format == DocFormat::Html {
+        fs::write(&source_copy, safe_html(&text_file(&source_copy, MAX_TEXT)?))?;
+    }
+    let candidate = run_conversion(
+        soffice,
+        working,
+        &source_copy,
+        &exported,
+        target.filter(),
+        target.extension(),
+        deadline,
+        &cancelled,
+    )?;
+    check_format(&candidate, target, MAX_OUTPUT)?;
+    if target == DocFormat::Html {
+        fs::write(output.path(), safe_html(&text_file(&candidate, MAX_TEXT)?))?;
+    } else {
+        fs::copy(candidate, output.path())?;
+    }
+    let (path, bytes) = output.validate_and_publish(|path| {
+        check(deadline, &cancelled)?;
+        check_format(path, target, MAX_OUTPUT)
+    })?;
+    Ok(DocResult { path, bytes })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_conversion(
+    soffice: &Path,
+    working: &Path,
+    source: &Path,
+    exported: &Path,
+    filter: &str,
+    extension: &str,
+    deadline: Instant,
+    cancelled: &impl Fn() -> bool,
+) -> Result<PathBuf, PdfError> {
+    let mut command = office_command(soffice, working, &working.join("profile"))?;
+    command
+        .args(["--convert-to", filter, "--outdir"])
+        .arg(qpdf_path(exported)?)
+        .arg(qpdf_path(source)?);
+    let status = run_office(|| check(deadline, cancelled), &mut command, exported)?;
+    if !status.success() {
+        return Err(PdfError::ExternalFailed {
+            engine: "LibreOffice converter",
+            status,
+        });
+    }
+    let mut outputs = fs::read_dir(exported)?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|found| found.eq_ignore_ascii_case(extension))
+        });
+    let path = outputs.next().ok_or_else(|| invalid("LibreOffice could not produce this format. Check for password protection or a damaged document."))?.path();
+    if outputs.next().is_some() {
+        return Err(invalid(
+            "LibreOffice returned more than one matching output.",
+        ));
+    }
+    Ok(path)
+}

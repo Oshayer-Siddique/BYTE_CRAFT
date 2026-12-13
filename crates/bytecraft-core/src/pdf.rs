@@ -9,7 +9,7 @@ mod image_export;
 mod images;
 mod metadata;
 mod ocr;
-mod office;
+pub(crate) mod office;
 mod optimize;
 mod overlay;
 mod protection;
@@ -984,7 +984,7 @@ fn range_length(range: &RangeInclusive<u32>, pages: u32) -> Result<u32, PdfError
     Ok(end - start + 1)
 }
 
-fn qpdf_path(path: &Path) -> Result<&OsStr, PdfError> {
+pub(crate) fn qpdf_path(path: &Path) -> Result<&OsStr, PdfError> {
     #[cfg(windows)]
     let path = {
         use std::path::{Component, Prefix};
