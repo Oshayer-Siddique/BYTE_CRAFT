@@ -85,7 +85,11 @@ The owner approved starting with Maximum Lossless and Target Size, followed by f
 
 An initial CPU comparison used two-second, 320×240 synthetic clips with matching decoded pixel hashes. FFV1 and x265 lossless produced 268,729 and 245,305 bytes on motion, and 37,906 and 5,281 bytes on a static clip. On a 69,109-byte H.264 MP4, lossless re-encoding grew to 582,409 bytes with FFV1 and 419,551 bytes with x265. Remuxing took 68,781 bytes. These short samples justify keeping stream copy in the comparison and testing x265 on longer real footage before enabling it.
 
-Target Size will use a measured bitrate budget with two-pass H.264 as the default and HEVC where supported. Retry within a fixed budget from the source, keep the original resolution and frame rate unless the user allows changes, and show the actual size. Format conversion will remux compatible tracks and explain when a requested output needs re-encoding.
+BYCR-93 adds packet verified H.264 padding removal for compatible MP4 recordings and optional H.264 or HEVC re-encoding with quality, bitrate, resolution, frame rate, and audio controls. BYCR-94 budgets audio and container overhead before two-pass encoding. It retries within a fixed budget and reports the achieved size. BYCR-95 adds MP4, MKV, MOV, WebM, and AVI conversion, with an explicit choice between compatible stream copy and re-encoding.
+
+BYCR-96 adds accurate trimming and fast copy for supported keyframe boundaries. BYCR-97 joins ordered clips. Its re-encode mode matches resolution, frame rate, and audio settings, and its stream copy mode requires compatible tracks and timestamps. BYCR-98 exports an individual audio track as M4A, MP3, WAV, FLAC, or Opus. BYCR-99 creates short GIFs with a generated palette. BYCR-100 saves a PNG frame, thumbnail, or up to 60 periodic stills. BYCR-101 brings the eight workflows into one desktop workspace with file drop, per-tool settings, timestamp previews, progress, cancellation, and output handoff.
+
+The first set of editing and encoding routes operates on SDR video and limits program tracks. It rejects unsupported track structures rather than discarding them. The desktop uses compatible FFmpeg and FFprobe binaries from PATH or the configured engine paths.
 
 ## Delivery milestones
 

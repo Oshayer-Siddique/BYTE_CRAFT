@@ -10,6 +10,33 @@ pub struct FrameOptions {
 }
 
 impl VideoEngine {
+    pub fn preview_frame(&self, input: &Path, time: f64) -> io::Result<Vec<u8>> {
+        let input = local_input(input)?;
+        let job = Job {
+            deadline: Instant::now() + Duration::from_secs(20),
+            cancelled: &|| false,
+        };
+        let info = self.probe(&input, &job)?;
+        let video = info.lossless_video()?;
+        if !time.is_finite() || time < 0.0 || time >= info.seconds()? {
+            return Err(invalid("Choose a timestamp inside the clip."));
+        }
+        let width = video.width.unwrap_or_default().min(480);
+        let height = video.height.unwrap_or_default();
+        let width = width
+            .min((1280u64 * u64::from(video.width.unwrap_or_default()) / u64::from(height)) as u32)
+            .max(1);
+        let work = tempfile::Builder::new()
+            .prefix("bytecraft-preview-")
+            .tempdir()?;
+        let path = work.path().join("preview.png");
+        self.png_frame(&input, &path, time, Some(width as u16), &job)?;
+        if path.metadata()?.len() > 3 * 1024 * 1024 {
+            return Err(invalid("The preview exceeded its size limit."));
+        }
+        fs::read(path)
+    }
+
     pub fn extract_frames(
         &self,
         input: &Path,
