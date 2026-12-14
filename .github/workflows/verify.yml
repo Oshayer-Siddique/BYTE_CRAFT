@@ -20,6 +20,23 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v4
+      - name: Check version consistency
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+        run: |
+          app=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          npm_version=$(node -p "require('./apps/desktop/package.json').version")
+          cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "$app" != "$npm_version" ] || [ "$app" != "$cargo_version" ]; then
+            echo "::error::Versions differ: tauri.conf.json $app, package.json $npm_version, Cargo.toml $cargo_version"
+            exit 1
+          fi
+          if [ -n "$RELEASE_TAG" ] && [[ "$RELEASE_TAG" != "v$app-beta."* ]]; then
+            echo "::error::Release tag $RELEASE_TAG does not match app version $app. Use v$app-beta.<n>."
+            exit 1
+          fi
+          echo "App version $app"
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc

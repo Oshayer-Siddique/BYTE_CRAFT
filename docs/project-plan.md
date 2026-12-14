@@ -128,6 +128,8 @@ The owner approved a one-click Windows install on BYCR-125. The NSIS installer r
 
 BYCR-126 rewrites the README for end users with the Windows download, a one-command Ubuntu install, first steps, a summary of each Studio and troubleshooting. Detailed tool instructions move to the [user guide](user-guide.md) and build and test notes to the [development notes](development.md).
 
+BYCR-127 moves the app to version 0.1.1. Installers compare app versions, and a pre-release such as 0.1.0-beta.3 sorts below the installed 0.1.0, so the Windows installer would refuse it. Each beta now raises the patch version, and its tag takes the form `v<version>-beta.<n>`. CI checks that the Tauri, npm and Cargo versions agree and that a release tag matches them before building.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |
