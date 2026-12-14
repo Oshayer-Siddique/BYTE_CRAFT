@@ -3,10 +3,12 @@ use serde_json::Value;
 use std::{env, fs, path::Path, process::Command, time::Duration};
 
 #[test]
-#[ignore = "requires QPDF, Chromium, and the desktop Mermaid bundle"]
+#[ignore = "requires QPDF, Chromium, Poppler, and the desktop Mermaid bundle"]
 fn paginates_wide_documents_and_keeps_the_source() -> Result<(), Box<dyn std::error::Error>> {
     let qpdf = env::var_os("BYTECRAFT_QPDF").expect("BYTECRAFT_QPDF");
     let chrome = env::var_os("BYTECRAFT_CHROMIUM").expect("BYTECRAFT_CHROMIUM");
+    let poppler = env::var_os("BYTECRAFT_POPPLER").expect("BYTECRAFT_POPPLER");
+    let pdftotext = Path::new(&poppler).join(format!("pdftotext{}", env::consts::EXE_SUFFIX));
     let bundle = env::var_os("BYTECRAFT_MERMAID").expect("BYTECRAFT_MERMAID");
     let mermaid = fs::read_to_string(bundle)?;
     let work = tempfile::tempdir()?;
@@ -65,17 +67,67 @@ fn paginates_wide_documents_and_keeps_the_source() -> Result<(), Box<dyn std::er
     fs::write(&inspected_preview, preview)?;
     assert_eq!(page_sizes(Path::new(&qpdf), &inspected_preview)?, sizes);
     assert!(sizes[0].0 < sizes[0].1, "{sizes:?}");
+    assert!(sizes.iter().all(|size| *size == sizes[0]), "{sizes:?}");
+    assert!((sizes[0].0 - 595.3).abs() < 2.0 && (sizes[0].1 - 841.9).abs() < 2.0);
+    let text = Command::new(&pdftotext)
+        .args(["-layout"])
+        .arg(&md_pdf)
+        .arg("-")
+        .output()?;
+    assert!(text.status.success());
+    let text = String::from_utf8(text.stdout)?;
+    for word in [
+        "SummaryPortrait",
+        "Column14 Header:",
+        "Row01Col01",
+        "Row85Col14",
+        "Step01",
+        "Step11",
+        "FinalPortrait",
+    ] {
+        assert!(text.contains(word), "Missing PDF text {word}");
+    }
+    let vertical = dir.join("vertical.md");
+    let vertical_pdf = dir.join("vertical.pdf");
+    fs::write(
+        &vertical,
+        "# Vertical chart\n\n```mermaid\nflowchart LR\n  A[FirstStage detailed chart label] --> B[SecondStage detailed chart label] --> C[ThirdStage detailed chart label] --> D[FourthStage detailed chart label] --> E[FifthStage detailed chart label]\n```\n",
+    )?;
+    render(&vertical, &vertical_pdf, DocumentPaper::Letter)?;
     assert!(
-        sizes.last().unwrap().0 < sizes.last().unwrap().1,
-        "{sizes:?}"
-    );
-    assert!(
-        sizes
+        page_sizes(Path::new(&qpdf), &vertical_pdf)?
             .iter()
-            .filter(|(width, height)| width > height)
-            .count()
-            >= 3,
-        "{sizes:?}"
+            .all(|size| *size == (612., 792.))
+    );
+    let bbox = Command::new(&pdftotext)
+        .arg("-bbox")
+        .arg(&vertical_pdf)
+        .arg("-")
+        .output()?;
+    assert!(bbox.status.success());
+    let bbox = String::from_utf8(bbox.stdout)?;
+    let tree = roxmltree::Document::parse_with_options(
+        &bbox,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )?;
+    let position = |word| -> Result<(f64, f64), Box<dyn std::error::Error>> {
+        let node = tree
+            .descendants()
+            .find(|node| node.has_tag_name("word") && node.text() == Some(word))
+            .ok_or_else(|| format!("missing chart label {word}: {bbox}"))?;
+        Ok((
+            node.attribute("xMin").ok_or("missing x")?.parse()?,
+            node.attribute("yMin").ok_or("missing y")?.parse()?,
+        ))
+    };
+    let first = position("FirstStage")?;
+    let last = position("FifthStage")?;
+    assert!(
+        (first.0 - last.0).abs() < 25.0 && last.1 - first.1 > 100.0,
+        "{first:?} {last:?}"
     );
     assert_eq!(fs::read_to_string(&md)?, markdown);
 
@@ -132,6 +184,7 @@ fn paginates_wide_documents_and_keeps_the_source() -> Result<(), Box<dyn std::er
         fs::create_dir_all(retain)?;
         for (name, path) in [
             ("wide.pdf", md_pdf),
+            ("vertical.pdf", vertical_pdf),
             ("chart.pdf", html_pdf),
             ("plain.pdf", txt_pdf),
         ] {

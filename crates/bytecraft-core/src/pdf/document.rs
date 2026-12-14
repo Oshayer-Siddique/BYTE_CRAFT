@@ -136,7 +136,11 @@ impl Qpdf {
             DocumentPaper::A4 => (793.7, 1122.52),
             DocumentPaper::Letter => (816., 1056.),
         };
-        let layout = format!("{}({width},{height})", include_str!("document/layout.js"));
+        let portrait_markdown = matches!(format, SourceFormat::Markdown);
+        let layout = format!(
+            "{}({width},{height},{portrait_markdown})",
+            include_str!("document/layout.js")
+        );
         let output = StagedOutput::new(destination)?;
         let profile = tempfile::Builder::new()
             .prefix("bytecraft-browser-")

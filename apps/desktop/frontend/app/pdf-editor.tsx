@@ -360,7 +360,7 @@ function StandardEditor({ id, order, busy, run, preview, showThumbnails, setShow
       {action && ("ranges" in action || action.kind === "reverse") && id !== "insert" && (
         <AffectedPages ranges={"ranges" in action ? action.ranges : action.range} total={preview.pdf?.numPages} />
       )}
-      {id === "document" && <p className="crop-help">Wide tables and charts get more page space automatically. Long tables repeat their headers across pages. Markdown supports Mermaid diagrams. Export uses a local Chromium, Chrome, or Edge installation.</p>}
+      {id === "document" && <p className="crop-help">Markdown stays portrait, with wide tables wrapped or stacked and Mermaid charts fitted to the page. HTML can use wider pages where needed. Export uses a local Chromium, Chrome, or Edge installation.</p>}
       {id === "images" && <p className="crop-help">One page per file, in the order shown above. Fill can crop image edges. For TIFF files and animated images, only the first frame is used.</p>}
       {id === "target" && <p className="crop-help">ByteCraft tries lossless compression first. If it misses the target, the results show the smallest file found under your settings.</p>}
       {id === "compress" && <p className="crop-help">{compressMode === "lossless"

@@ -179,7 +179,8 @@ export default function DocStudio({ desktop, onBusy }: { desktop: boolean; onBus
             {flat ? "CSV and TSV save text and displayed values from one sheet. Formulas, charts, formatting, and other sheets are omitted."
               : target === "txt" ? "Plain text keeps readable content and removes layout, styling, and images."
               : target === "html" ? "HTML keeps basic structure and tables. Scripts, embedded images, and external resources are removed."
-              : textPdf ? "Wide tables can use a wider page. Markdown Mermaid charts render locally."
+              : textPdf && source.format === "md" ? "Pages stay portrait. Wide tables wrap or stack and wide Mermaid flowcharts can run top to bottom."
+              : textPdf ? "HTML tables and charts can use a wider page when needed."
               : target === "pdf" ? "PDF preserves the printed view rather than editable document elements."
               : ["doc", "xls", "ppt"].includes(target) ? "Older Office formats have fewer features. Review the copy for changes to layout and embedded content."
               : "Fonts, layout, or advanced features can change when converting between formats."}

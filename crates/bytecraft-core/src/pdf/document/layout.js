@@ -1,8 +1,10 @@
-(async (pageWidth, pageHeight) => {
+(async (pageWidth, pageHeight, portraitMarkdown) => {
     const root = document.getElementById("bc-document");
     const margin = 45;
     const maxWidth = 1920;
     const maxHeight = 1800;
+    const portraitWidth = pageWidth - 2 * margin;
+    const portraitHeight = pageHeight - 2 * margin;
     const rules = document.createElement("style");
     rules.textContent = `
         @page { size: ${pageWidth}px ${pageHeight}px; margin: ${margin}px; }
@@ -34,6 +36,7 @@
     `;
     document.head.append(rules);
 
+    const mermaidSources = new WeakMap();
     const diagrams = [...root.querySelectorAll("pre > code.language-mermaid")];
     if (diagrams.length > 50) throw new Error("A document can contain up to 50 Mermaid diagrams.");
     if (diagrams.length > 0) {
@@ -53,9 +56,21 @@
                 throw new Error(`Mermaid diagram ${index + 1} uses embedded configuration. Remove the configuration and export again.`);
             }
             try {
-                const result = await globalThis.mermaid.render(`bc-mermaid-${index}`, source);
                 const figure = document.createElement("figure");
+                const result = await globalThis.mermaid.render(`bc-mermaid-${index}`, source);
                 figure.innerHTML = result.svg;
+                const svg = figure.querySelector("svg");
+                const direction = /^(\s*(?:flowchart|graph)\s+)(?:LR|RL)\b/m;
+                if (portraitMarkdown && (svg?.viewBox.baseVal.width ?? 0) > portraitWidth && direction.test(source)) {
+                    const vertical = source.replace(direction, "$1TB");
+                    try {
+                        const reflowed = await globalThis.mermaid.render(`bc-mermaid-portrait-${index}`, vertical);
+                        figure.innerHTML = reflowed.svg;
+                    } catch {
+                        // Preserve the original diagram if Mermaid cannot lay it out vertically.
+                    }
+                }
+                mermaidSources.set(figure, source);
                 diagram.parentElement.replaceWith(figure);
             } catch {
                 throw new Error(`Mermaid diagram ${index + 1} could not be rendered. Check its syntax and size.`);
@@ -71,6 +86,173 @@
         return img.decode().catch(() => {});
     }));
 
+    if (portraitMarkdown) {
+        // Embedded Markdown CSS can style content, but it cannot override the selected paper.
+        function removePageRules(sheet) {
+            for (let index = sheet.cssRules.length - 1; index >= 0; index--) {
+                const rule = sheet.cssRules[index];
+                if (rule.type === CSSRule.PAGE_RULE) sheet.deleteRule(index);
+                else if (rule.cssRules) removePageRules(rule);
+            }
+        }
+        for (const style of root.querySelectorAll("style")) {
+            if (style.sheet) removePageRules(style.sheet);
+        }
+        for (const styled of root.querySelectorAll("[style]")) {
+            if (styled.style.getPropertyValue("page")) set(styled, "page", "auto");
+        }
+        rules.textContent += `
+            #bc-document :is(p,li,blockquote,td,th) { overflow-wrap: anywhere !important; }
+            #bc-document .bc-stacked-caption { font-weight: 650; margin: 0.7em 0 0.3em; break-after: avoid; }
+            #bc-document .bc-stacked-table { margin: 0.7em 0; }
+            #bc-document .bc-stacked-heading {
+                margin: 0.75em 0 0.25em; padding: 4px 8px; border-top: 1px solid #b9c2cc;
+                background: #eef1f4; font-weight: 650; break-after: avoid;
+            }
+            #bc-document .bc-stacked-field { padding: 2px 8px; overflow-wrap: anywhere; }
+            #bc-document .bc-stacked-field > strong { margin-inline-end: 0.4em; }
+            #bc-document * { page: auto !important; }
+            #bc-document .bc-diagram-source { margin: 0.5em 0 1em; }
+            #bc-document .bc-diagram-source > p { margin-bottom: 0.25em; break-after: avoid; }
+        `;
+        set(root, "width", px(portraitWidth));
+
+        const boundedParents = new Set();
+        for (const item of root.querySelectorAll("table,img,svg")) {
+            for (let parent = item.parentElement; parent !== root; parent = parent.parentElement) {
+                if (!parent.matches("svg") && !parent.closest("svg")) boundedParents.add(parent);
+            }
+        }
+        for (const parent of boundedParents) {
+            set(parent, "max-width", "100%");
+            set(parent, "min-width", "0");
+            if (getComputedStyle(parent).overflow !== "visible") {
+                set(parent, "overflow", "visible");
+                set(parent, "height", "auto");
+                set(parent, "max-height", "none");
+            }
+        }
+
+        // Use the source headings as field labels when a record needs more
+        // columns than the page can carry comfortably.
+        function stackTable(table) {
+            const block = document.createElement("div");
+            block.className = "bc-stacked-table";
+            if (table.caption) {
+                const caption = document.createElement("div");
+                caption.className = "bc-stacked-caption";
+                caption.append(...table.caption.childNodes);
+                block.append(caption);
+            }
+            const headerRows = [...(table.tHead?.rows ?? [])];
+            const stackLabels = new Map();
+            const occupied = new Map();
+            let bodyRow = 0;
+            for (const [rowIndex, row] of [...table.rows].entries()) {
+                const header = headerRows.includes(row);
+                const footer = row.parentElement === table.tFoot;
+                const title = document.createElement("div");
+                title.className = "bc-stacked-heading";
+                if (!header) {
+                    title.textContent = footer ? "Table summary" : `Row ${++bodyRow}`;
+                    block.append(title);
+                }
+                let column = 0;
+                for (const cell of [...row.cells]) {
+                    while ((occupied.get(column) ?? 0) > rowIndex) column++;
+                    const span = Math.min(cell.colSpan, 1000);
+                    const label = cell.textContent.trim().replace(/\s+/g, " ");
+                    if (header && label) {
+                        for (let offset = 0; offset < span; offset++) {
+                            const key = column + offset;
+                            const previous = stackLabels.get(key);
+                            stackLabels.set(key, previous ? `${previous} / ${label}` : label);
+                        }
+                    }
+                    if (cell.rowSpan > 1 || cell.rowSpan === 0) {
+                        const until = cell.rowSpan === 0 ? table.rows.length : rowIndex + cell.rowSpan;
+                        for (let offset = 0; offset < span; offset++) occupied.set(column + offset, until);
+                    }
+                    if (!header) {
+                        const field = document.createElement("div");
+                        field.className = "bc-stacked-field";
+                        const name = document.createElement("strong");
+                        name.textContent = `${stackLabels.get(column) || `Column ${column + 1}`}:`;
+                        field.append(name, ...cell.childNodes);
+                        block.append(field);
+                    }
+                    column += span;
+                }
+            }
+            table.replaceWith(block);
+        }
+
+        // Work from the innermost tables outward so nested markup stays intact.
+        for (const table of [...root.querySelectorAll("table")].reverse()) {
+            let columns = 0;
+            for (const row of table.rows) {
+                let columnCount = 0;
+                for (const cell of row.cells) columnCount += cell.colSpan;
+                columns = Math.max(columns, columnCount);
+            }
+            const containerWidth = Math.min(portraitWidth, table.parentElement.getBoundingClientRect().width || portraitWidth);
+            const boxes = [table, ...table.querySelectorAll("col,colgroup,tr,td,th")];
+            for (const box of boxes) {
+                set(box, "min-width", "0");
+                set(box, "width", "auto");
+                set(box, "height", "auto");
+            }
+            set(table, "width", "100%");
+            set(table, "max-width", "100%");
+            set(table, "table-layout", "fixed");
+            for (const cell of table.querySelectorAll("td,th")) {
+                set(cell, "white-space", "normal");
+                set(cell, "overflow-wrap", "anywhere");
+            }
+            const header = table.tHead?.getBoundingClientRect().height ?? 0;
+            const footer = table.tFoot?.getBoundingClientRect().height ?? 0;
+            const tall = [...table.rows].some(row =>
+                row.getBoundingClientRect().height + header + footer > portraitHeight - 20);
+            const overflow = table.scrollWidth > table.getBoundingClientRect().width + 2;
+            if (columns * 94 > containerWidth || tall || overflow) stackTable(table);
+        }
+
+        const graphics = [...root.querySelectorAll("svg,img")].filter(node => !node.parentElement.closest("svg"));
+        for (const node of graphics) {
+            const bounds = node.getBoundingClientRect();
+            const view = node.viewBox?.baseVal;
+            const width = view?.width || node.naturalWidth || bounds.width;
+            const height = view?.height || node.naturalHeight || bounds.height;
+            if (!(width > 0 && height > 0)) continue;
+            if (view && !view.width) node.setAttribute("viewBox", `0 0 ${width} ${height}`);
+            const figure = node.closest("figure");
+            const caption = figure?.querySelector("figcaption")?.getBoundingClientRect().height ?? 0;
+            const containerWidth = Math.min(portraitWidth, node.parentElement.getBoundingClientRect().width || portraitWidth);
+            const scale = Math.min(1, (containerWidth - 2) / width, Math.max(40, portraitHeight - caption - 32) / height);
+            set(node, "display", "block");
+            set(node, "width", px(width * scale));
+            set(node, "height", px(height * scale));
+            set(node, "min-width", "0");
+            set(node, "min-height", "0");
+            set(node, "max-width", "100%");
+            set(node, "max-height", "none");
+            set(node, "object-fit", "contain");
+            const source = figure && mermaidSources.get(figure);
+            if (source && scale < 0.72) {
+                const description = document.createElement("div");
+                description.className = "bc-diagram-source";
+                const title = document.createElement("p");
+                title.textContent = "Diagram details";
+                const code = document.createElement("pre");
+                code.textContent = source;
+                description.append(title, code);
+                figure.after(description);
+            }
+        }
+        root.style.removeProperty("width");
+        return "ready";
+    }
+
     const graphicSizes = new WeakMap();
     const pageNames = new Map();
     function assignPage(group, width, height) {
@@ -84,7 +266,6 @@
         set(group, "page", pageNames.get(size));
     }
 
-    const portraitWidth = pageWidth - 2 * margin;
     set(root, "width", px(portraitWidth));
     for (const group of root.children) {
         const tables = [...(group.matches("table") ? [group] : []), ...group.querySelectorAll("table")];
