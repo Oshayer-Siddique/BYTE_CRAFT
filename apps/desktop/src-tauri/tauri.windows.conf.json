@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../../../scripts/setup-windows-engines.ps1": "setup-windows-engines.ps1"
+    }
+  }
+}

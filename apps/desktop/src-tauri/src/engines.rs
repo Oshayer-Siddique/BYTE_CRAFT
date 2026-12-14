@@ -39,7 +39,20 @@ pub fn executable(
         .filter(|path| path.is_absolute())
         .map(|path| path.join(&filename))
         .find(|candidate| candidate.is_file())
-        .ok_or_else(|| install_hint.to_owned())
+        .ok_or_else(|| missing_engine_message(name, install_hint))
+}
+
+#[cfg(windows)]
+fn missing_engine_message(name: &str, _install_hint: &str) -> String {
+    format!(
+        "This tool needs {name}, which is not set up yet. Run the ByteCraft installer again \
+         while connected to the Internet to download it."
+    )
+}
+
+#[cfg(not(windows))]
+fn missing_engine_message(_name: &str, install_hint: &str) -> String {
+    install_hint.to_owned()
 }
 
 pub fn video_engine() -> Result<VideoEngine, String> {

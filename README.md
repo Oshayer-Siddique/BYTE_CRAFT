@@ -1,6 +1,20 @@
 # ByteCraft
 
-[Download ByteCraft](https://github.com/Oshayer-Siddique/BYTE_CRAFT/releases/tag/v0.1.0-beta.1) for Windows x64 or Ubuntu 24.04 x64. See the [installation guide](docs/install.md).
+ByteCraft converts, compresses and organizes your files on your own computer. No account, no uploads.
+
+## Download
+
+### [⬇ Download ByteCraft for Windows](https://github.com/Oshayer-Siddique/BYTE_CRAFT/releases/latest/download/ByteCraft-windows-x64-setup.exe)
+
+1. Click the link above. The installer downloads straight away.
+2. Open `ByteCraft-windows-x64-setup.exe` from your Downloads folder.
+3. If Windows shows **"Windows protected your PC"**, click **More info**, then **Run anyway**. This appears because the beta installer isn't signed yet.
+4. Click **Install**. Stay connected to the Internet: the installer also downloads the PDF, audio and video engines, which takes a few minutes.
+5. Open **ByteCraft** from the Start menu and drop a file into the window.
+
+Windows 10 or 11 (64-bit) is required. Ubuntu users can [download the .deb package](https://github.com/Oshayer-Siddique/BYTE_CRAFT/releases/latest/download/ByteCraft-ubuntu-24.04-amd64.deb). The [installation guide](docs/install.md) covers optional extras, checksums and uninstalling.
+
+## About
 
 ByteCraft is a local desktop application for converting, compressing, and organizing files on Windows and Linux. The [master specification](ByteCraft_Codex_Master_Spec.md) and [project plan](docs/project-plan.md) describe the v0.1 scope and development status.
 

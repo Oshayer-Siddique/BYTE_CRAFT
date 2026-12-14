@@ -2,6 +2,9 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+# The progress bar slows Invoke-WebRequest considerably in Windows PowerShell 5.1.
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 if (!$env:LOCALAPPDATA) { throw 'Run this script from a Windows user account.' }
 
 $root = Join-Path $env:LOCALAPPDATA 'ByteCraft/beta-engines'
@@ -22,13 +25,25 @@ function Install-Engine {
         return
     }
     if (Test-Path -LiteralPath $destination) {
-        throw "The engine directory is incomplete. Move it aside and run setup again. $destination"
+        # Only a verified engine is moved into place, so this is a damaged copy.
+        Write-Output "Replacing the incomplete $Name directory."
+        Remove-Item -LiteralPath $destination -Recurse -Force
     }
     $work = Join-Path $root ([Guid]::NewGuid().ToString())
     New-Item -Path $work -ItemType Directory | Out-Null
     try {
         $archive = Join-Path $work ([IO.Path]::GetFileName(([uri]$Uri).AbsolutePath))
-        Invoke-WebRequest -Uri $Uri -OutFile $archive -UseBasicParsing
+        Write-Output "Downloading $Name..."
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                Invoke-WebRequest -Uri $Uri -OutFile $archive -UseBasicParsing
+                break
+            } catch {
+                if ($attempt -ge 3) { throw }
+                Write-Output "Download attempt $attempt for $Name failed. Retrying."
+                Start-Sleep -Seconds (5 * $attempt)
+            }
+        }
         if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $Hash) {
             throw "$Name did not match the expected SHA-256 checksum."
         }
@@ -52,7 +67,24 @@ function Install-Engine {
     }
 }
 
-Install-Engine 'qpdf-12.4.3' 'https://github.com/qpdf/qpdf/releases/download/v12.4.3/qpdf-12.4.3-msvc64.zip' 'CA71E0CF021BA87613D791AC4C5CE735C10B6E21AEE3ED1DAE40A87F48CB7E30' 'qpdf.exe'
-Install-Engine 'ffmpeg-9.0.2' 'https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.7z' '4705843CCAAF54257C16AD90F3E952ECE33C17DF964ECF7BFDBB0F49C7171077' 'ffmpeg.exe' -UseTar
-Install-Engine 'poppler-26.09.0' 'https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip' '7A6F256A0DDF7536182246A5733331BF4677CBCC34F4663774947AD34556C8D0' 'pdftocairo.exe'
-Install-Engine 'webp-1.6.0' 'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0-windows-x64.zip' '48886F506B21F62E4661F0F4CBFCA19800897C385128E8902542D29A950C93F1' 'cwebp.exe'
+$engines = @(
+    { Install-Engine 'qpdf-12.4.3' 'https://github.com/qpdf/qpdf/releases/download/v12.4.3/qpdf-12.4.3-msvc64.zip' 'CA71E0CF021BA87613D791AC4C5CE735C10B6E21AEE3ED1DAE40A87F48CB7E30' 'qpdf.exe' },
+    { Install-Engine 'ffmpeg-9.0.2' 'https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.7z' '4705843CCAAF54257C16AD90F3E952ECE33C17DF964ECF7BFDBB0F49C7171077' 'ffmpeg.exe' -UseTar },
+    { Install-Engine 'poppler-26.09.0' 'https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip' '7A6F256A0DDF7536182246A5733331BF4677CBCC34F4663774947AD34556C8D0' 'pdftocairo.exe' },
+    { Install-Engine 'webp-1.6.0' 'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0-windows-x64.zip' '48886F506B21F62E4661F0F4CBFCA19800897C385128E8902542D29A950C93F1' 'cwebp.exe' }
+)
+
+$failures = 0
+foreach ($engine in $engines) {
+    try {
+        & $engine
+    } catch {
+        $failures++
+        Write-Output "Setup failed: $($_.Exception.Message)"
+    }
+}
+if ($failures -gt 0) {
+    Write-Output "$failures engine(s) could not be installed. Check the Internet connection and run setup again."
+    exit 1
+}
+Write-Output 'All ByteCraft engines are ready.'

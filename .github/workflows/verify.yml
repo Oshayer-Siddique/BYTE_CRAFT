@@ -210,11 +210,11 @@ jobs:
             env GDK_BACKEND=x11 GTK_MODULES=gail:atk-bridge WEBKIT_DISABLE_COMPOSITING_MODE=1 \
             /usr/bin/python3 scripts/smoke_linux_drop.py ./target/debug/bytecraft-desktop
       - name: Build Windows installer
-        if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-124')
+        if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-125')
         working-directory: apps/desktop
         run: npm run tauri -- build --bundles nsis
       - name: Install and smoke-test Windows package
-        if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-124')
+        if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-125')
         shell: pwsh
         run: |
           $package = Get-ChildItem target/release/bundle/nsis -Filter '*-setup.exe' -File
@@ -222,6 +222,18 @@ jobs:
           $installation = Join-Path $env:RUNNER_TEMP 'bytecraft-beta-install'
           $installer = Start-Process -FilePath $package.FullName -ArgumentList '/S', "/D=$installation" -Wait -PassThru
           if ($installer.ExitCode -ne 0) { throw "Installer exited with $($installer.ExitCode)." }
+          if (!(Test-Path -LiteralPath (Join-Path $installation 'setup-windows-engines.ps1') -PathType Leaf)) {
+            throw 'The installer did not include the engine setup script.'
+          }
+          $engines = Join-Path $env:LOCALAPPDATA 'ByteCraft/beta-engines'
+          foreach ($program in 'qpdf-12.4.3/bin/qpdf.exe', 'ffmpeg-9.0.2/bin/ffmpeg.exe', 'ffmpeg-9.0.2/bin/ffprobe.exe', 'poppler-26.09.0/bin/pdftocairo.exe', 'webp-1.6.0/bin/cwebp.exe') {
+            $path = Join-Path $engines $program
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "The installer did not set up $program." }
+          }
+          & (Join-Path $engines 'qpdf-12.4.3/bin/qpdf.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw 'The installed QPDF did not run.' }
+          & (Join-Path $engines 'ffmpeg-9.0.2/bin/ffprobe.exe') -version
+          if ($LASTEXITCODE -ne 0) { throw 'The installed FFprobe did not run.' }
           Remove-Item Env:BYTECRAFT_* -ErrorAction SilentlyContinue
           $app = Start-Process -FilePath (Join-Path $installation 'bytecraft-desktop.exe') -PassThru
           try {
@@ -230,15 +242,19 @@ jobs:
           } finally {
             if (!$app.HasExited) { Stop-Process -Id $app.Id }
           }
+          Start-Sleep -Seconds 2
+          $uninstaller = Start-Process -FilePath (Join-Path $installation 'uninstall.exe') -ArgumentList '/S', '/DELETEAPPDATA', "_?=$installation" -Wait -PassThru
+          if ($uninstaller.ExitCode -ne 0) { throw "Uninstaller exited with $($uninstaller.ExitCode)." }
+          if (Test-Path -LiteralPath $engines) { throw 'Uninstalling with app data removal left the downloaded engines.' }
           New-Item -ItemType Directory -Path release | Out-Null
           Copy-Item $package.FullName release/ByteCraft-windows-x64-setup.exe
           Copy-Item scripts/setup-windows-engines.ps1 release/
       - name: Build Ubuntu package
-        if: runner.os == 'Linux' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-124')
+        if: runner.os == 'Linux' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-125')
         working-directory: apps/desktop
         run: npm run tauri -- build --bundles deb
       - name: Install and smoke-test Ubuntu package
-        if: runner.os == 'Linux' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-124')
+        if: runner.os == 'Linux' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-125')
         run: |
           shopt -s nullglob
           packages=(target/release/bundle/deb/*.deb)
@@ -250,7 +266,7 @@ jobs:
           mkdir release
           cp "${packages[0]}" release/ByteCraft-ubuntu-24.04-amd64.deb
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-124'
+        if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-125'
         with:
           name: bytecraft-${{ runner.os }}
           path: release/
@@ -285,6 +301,6 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           sha256sum ByteCraft-windows-x64-setup.exe ByteCraft-ubuntu-24.04-amd64.deb setup-windows-engines.ps1 > SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "ByteCraft $RELEASE_TAG" \
+          gh release create "$RELEASE_TAG" --verify-tag --latest --title "ByteCraft $RELEASE_TAG" \
             --notes-file ../docs/install.md \
             ByteCraft-windows-x64-setup.exe ByteCraft-ubuntu-24.04-amd64.deb setup-windows-engines.ps1 SHA256SUMS.txt

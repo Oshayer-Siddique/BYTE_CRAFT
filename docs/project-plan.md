@@ -124,6 +124,8 @@ Real LibreOffice round trips passed on Windows and Ubuntu, including selected-sh
 
 The owner approved the Windows x64 NSIS installer and Ubuntu 24.04 amd64 Debian package on BYCR-124. The Windows beta uses a separate checksum-verified setup script for QPDF, FFmpeg, Poppler, and cwebp. Ubuntu uses distribution dependencies. LibreOffice, OCR and Chromium use installed system tools. GitHub publishes the verified packages and checksums on a beta tag after native engine checks and installer smoke tests pass. See the [installation guide](install.md).
 
+The owner approved a one-click Windows install on BYCR-125. The NSIS installer runs the checksum-verified engine setup after copying ByteCraft, so users don't run a separate script. Failed downloads leave a working installation and a prompt to rerun the installer, which fetches only missing engines. Uninstalling with app data removal also removes the downloaded engines. The installers don't redistribute the engine binaries. The README links directly to the latest release assets, and releases are published as the latest release so those links stay stable.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |
