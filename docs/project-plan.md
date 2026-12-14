@@ -132,6 +132,8 @@ BYCR-127 moves the app to version 0.1.1. Installers compare app versions, and a 
 
 The owner chose the MIT License and SignPath Foundation code signing on BYCR-128. The release workflow signs the Windows installer through SignPath once its token is configured, checks the Authenticode signature and otherwise publishes unsigned. The [code signing page](code-signing.md) records the policy, privacy statement and setup steps.
 
+BYCR-130 skips CI for branch pushes and pull requests that change only Markdown files or the `docs` folder. Any code or workflow change still runs the full checks, and release tags always do. A required status check on pull requests would wait indefinitely for a docs-only change, so revisit this filter before requiring checks.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |
