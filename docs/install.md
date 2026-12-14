@@ -30,11 +30,13 @@ Open **Settings → Apps → Installed apps**, find **ByteCraft** and choose **U
 
 ## Ubuntu 24.04 (64-bit)
 
-[Download the Ubuntu package](https://github.com/Oshayer-Siddique/BYTE_CRAFT/releases/latest/download/ByteCraft-ubuntu-24.04-amd64.deb), then install it from a terminal in your Downloads folder:
+Open a terminal (**Ctrl+Alt+T**), paste this line and press **Enter**. Type your password when asked:
 
 ```bash
-sudo apt install ./ByteCraft-ubuntu-24.04-amd64.deb
+cd /tmp && wget -O bytecraft.deb https://github.com/Oshayer-Siddique/BYTE_CRAFT/releases/latest/download/ByteCraft-ubuntu-24.04-amd64.deb && sudo apt install -y ./bytecraft.deb
 ```
+
+To uninstall, run `sudo apt remove byte-craft`.
 
 Launch ByteCraft from the applications menu. APT installs QPDF, FFmpeg, Poppler and the WebP tools. Office conversion and OCR use recommended distribution packages. Markdown PDF and SVG rendering require Chromium, Chrome or Edge.
 

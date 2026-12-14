@@ -12,7 +12,19 @@ ByteCraft converts, compresses and organizes your files on your own computer. No
 4. Click **Install**. Stay connected to the Internet: the installer also downloads the PDF, audio and video engines, which takes a few minutes.
 5. Open **ByteCraft** from the Start menu and drop a file into the window.
 
-Windows 10 or 11 (64-bit) is required. Ubuntu users can [download the .deb package](https://github.com/Oshayer-Siddique/BYTE_CRAFT/releases/latest/download/ByteCraft-ubuntu-24.04-amd64.deb). The [installation guide](docs/install.md) covers optional extras, checksums and uninstalling.
+Windows 10 or 11 (64-bit) is required.
+
+### Ubuntu 24.04: one command
+
+Open a terminal (**Ctrl+Alt+T**), paste this line and press **Enter**. Type your password when asked.
+
+```bash
+cd /tmp && wget -O bytecraft.deb https://github.com/Oshayer-Siddique/BYTE_CRAFT/releases/latest/download/ByteCraft-ubuntu-24.04-amd64.deb && sudo apt install -y ./bytecraft.deb
+```
+
+It downloads the latest ByteCraft package and installs it with everything it needs. Then open **ByteCraft** from your applications menu.
+
+The [installation guide](docs/install.md) covers optional extras, checksums and uninstalling.
 
 ## About
 
