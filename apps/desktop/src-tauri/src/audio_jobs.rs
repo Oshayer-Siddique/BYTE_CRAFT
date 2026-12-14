@@ -91,7 +91,7 @@ pub async fn select_audio_files(
         if paths.is_empty() || paths.len() > 8 || (!multiple && paths.len() != 1) {
             return Err("Choose one audio file, or up to eight files in Merge.".into());
         }
-        let engine = VideoEngine::default();
+        let engine = crate::engines::video_engine()?;
         let mut files = Vec::with_capacity(paths.len());
         for (index, path) in paths.iter().enumerate() {
             if paths[..index].contains(path) {
@@ -152,7 +152,7 @@ pub async fn preview_audio_clip(
             .get(index)
             .cloned()
             .ok_or("Choose an audio file first.")?;
-        let pcm = VideoEngine::default()
+        let pcm = crate::engines::video_engine()?
             .preview_audio(&source, start, || false)
             .map_err(|error| error.to_string())?;
         Ok(tauri::ipc::Response::new(pcm))
@@ -191,7 +191,7 @@ pub async fn run_audio_job(
             ]
         };
         let input = &sources[0];
-        let engine = VideoEngine::default();
+        let engine = crate::engines::video_engine()?;
         let info = engine
             .inspect_audio(input)
             .map_err(|error| error.to_string())?;
@@ -281,7 +281,7 @@ pub async fn compare_audio_clip(
             .first()
             .cloned()
             .ok_or("Choose an audio file first.")?;
-        let sample = VideoEngine::default()
+        let sample = crate::engines::video_engine()?
             .compare_audio_sample(&source, start, settings, || false)
             .map_err(|error| error.to_string())?;
         let mut response = Vec::with_capacity(28 + sample.original.len() + sample.compressed.len());
@@ -308,6 +308,7 @@ pub async fn inspect_audio_waveform(app: AppHandle) -> Result<tauri::ipc::Respon
             .first()
             .cloned()
             .ok_or("Choose an audio file first.")?;
+        let engine = crate::engines::video_engine()?;
         let token = Arc::new(AtomicBool::new(false));
         if let Some(previous) = state
             .waveform
@@ -317,8 +318,7 @@ pub async fn inspect_audio_waveform(app: AppHandle) -> Result<tauri::ipc::Respon
         {
             previous.store(true, Ordering::Relaxed);
         }
-        let result =
-            VideoEngine::default().audio_waveform(&source, || token.load(Ordering::Relaxed));
+        let result = engine.audio_waveform(&source, || token.load(Ordering::Relaxed));
         let mut running = state.waveform.lock().map_err(lock_error)?;
         if running
             .as_ref()
@@ -346,7 +346,7 @@ pub async fn detect_audio_silence(app: AppHandle, threshold: i8) -> Result<[f64;
             .first()
             .cloned()
             .ok_or("Choose an audio file first.")?;
-        let range = VideoEngine::default()
+        let range = crate::engines::video_engine()?
             .detect_audio_edges(&source, threshold, || false)
             .map_err(|error| error.to_string())?;
         Ok([range.start, range.end])

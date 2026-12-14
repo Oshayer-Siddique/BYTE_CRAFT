@@ -2,7 +2,7 @@ use bytecraft_core::{
     archive, data,
     pdf::{CompressionMode, CompressionResult},
     raster_image,
-    video::{AudioJob, AudioStudioFormat, ExportResult, LosslessResult, VideoEngine},
+    video::{AudioJob, AudioStudioFormat, ExportResult, LosslessResult},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -228,7 +228,7 @@ fn process(
                 },
                 _ => unreachable!("only audio batch operations"),
             };
-            VideoEngine::default()
+            crate::engines::video_engine()?
                 .export_audio_studio(
                     &[input.to_path_buf()],
                     output,
@@ -240,7 +240,7 @@ fn process(
                 .map(|result| matches!(result, ExportResult::Saved { .. }))
                 .map_err(err)
         }
-        Operation::VideoLossless => VideoEngine::default()
+        Operation::VideoLossless => crate::engines::video_engine()?
             .compress_lossless(input, output, cancelled, |_| {})
             .map(|result| matches!(result, LosslessResult::Saved { .. }))
             .map_err(err),
@@ -421,7 +421,9 @@ pub async fn inspect_workflow_file(
                 | Operation::AudioWav
                 | Operation::AudioMp3
                 | Operation::AudioOpus => {
-                    let info = VideoEngine::default().inspect_audio(&path).map_err(err)?;
+                    let info = crate::engines::video_engine()?
+                        .inspect_audio(&path)
+                        .map_err(err)?;
                     format = info.codec.to_uppercase();
                     properties.push(format!(
                         "{:.2} seconds · {} Hz · {} channels",
@@ -435,7 +437,9 @@ pub async fn inspect_workflow_file(
                     }
                 }
                 Operation::VideoLossless => {
-                    let info = VideoEngine::default().inspect(&path).map_err(err)?;
+                    let info = crate::engines::video_engine()?
+                        .inspect(&path)
+                        .map_err(err)?;
                     format = "Video".into();
                     if let Some(seconds) = info.format.duration {
                         properties.push(format!("{seconds} seconds"));

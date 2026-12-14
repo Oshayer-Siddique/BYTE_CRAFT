@@ -1,5 +1,7 @@
 # ByteCraft
 
+[Download ByteCraft](https://github.com/Oshayer-Siddique/BYTE_CRAFT/releases/tag/v0.1.0-beta.1) for Windows x64 or Ubuntu 24.04 x64. See the [installation guide](docs/install.md).
+
 ByteCraft is a local desktop application for converting, compressing, and organizing files on Windows and Linux. The [master specification](ByteCraft_Codex_Master_Spec.md) and [project plan](docs/project-plan.md) describe the v0.1 scope and development status.
 
 <picture>

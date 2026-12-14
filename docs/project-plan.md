@@ -120,6 +120,10 @@ The owner approved the name DOC Studio and the five document conversion tools. B
 
 Real LibreOffice round trips passed on Windows and Ubuntu, including selected-sheet exports and literal CSV values. Ubuntu desktop verification reopened a converted workbook and read its sheet list. Windows desktop verification exported Markdown to DOCX and the existing report to a five-page PDF, and checked the layout at 390 pixels. The existing Office PDF regression checks passed on Ubuntu.
 
+## Beta installers
+
+The owner approved the Windows x64 NSIS installer and Ubuntu 24.04 amd64 Debian package on BYCR-124. The Windows beta uses a separate checksum-verified setup script for QPDF, FFmpeg, Poppler, and cwebp. Ubuntu uses distribution dependencies. LibreOffice, OCR and Chromium use installed system tools. GitHub publishes the verified packages and checksums on a beta tag after native engine checks and installer smoke tests pass. See the [installation guide](install.md).
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

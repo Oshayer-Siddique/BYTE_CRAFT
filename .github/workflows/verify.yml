@@ -3,6 +3,7 @@ name: Verify ByteCraft
 on:
   push:
     branches: [main, "BYCR-*"]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -208,3 +209,82 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- \
             env GDK_BACKEND=x11 GTK_MODULES=gail:atk-bridge WEBKIT_DISABLE_COMPOSITING_MODE=1 \
             /usr/bin/python3 scripts/smoke_linux_drop.py ./target/debug/bytecraft-desktop
+      - name: Build Windows installer
+        if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-124')
+        working-directory: apps/desktop
+        run: npm run tauri -- build --bundles nsis
+      - name: Install and smoke-test Windows package
+        if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-124')
+        shell: pwsh
+        run: |
+          $package = Get-ChildItem target/release/bundle/nsis -Filter '*-setup.exe' -File
+          if (@($package).Count -ne 1) { throw 'Expected a single NSIS installer.' }
+          $installation = Join-Path $env:RUNNER_TEMP 'bytecraft-beta-install'
+          $installer = Start-Process -FilePath $package.FullName -ArgumentList '/S', "/D=$installation" -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Installer exited with $($installer.ExitCode)." }
+          Remove-Item Env:BYTECRAFT_* -ErrorAction SilentlyContinue
+          $app = Start-Process -FilePath (Join-Path $installation 'bytecraft-desktop.exe') -PassThru
+          try {
+            Start-Sleep -Seconds 8
+            if ($app.HasExited) { throw "Installed ByteCraft exited with $($app.ExitCode)." }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
+          New-Item -ItemType Directory -Path release | Out-Null
+          Copy-Item $package.FullName release/ByteCraft-windows-x64-setup.exe
+          Copy-Item scripts/setup-windows-engines.ps1 release/
+      - name: Build Ubuntu package
+        if: runner.os == 'Linux' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-124')
+        working-directory: apps/desktop
+        run: npm run tauri -- build --bundles deb
+      - name: Install and smoke-test Ubuntu package
+        if: runner.os == 'Linux' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-124')
+        run: |
+          shopt -s nullglob
+          packages=(target/release/bundle/deb/*.deb)
+          test "${#packages[@]}" -eq 1
+          sudo apt-get install -y --no-install-recommends "$PWD/${packages[0]}"
+          xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- \
+            env -u BYTECRAFT_QPDF PATH=/usr/bin:/bin GDK_BACKEND=x11 GTK_MODULES=gail:atk-bridge WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+            /usr/bin/python3 scripts/smoke_linux_drop.py /usr/bin/bytecraft-desktop
+          mkdir release
+          cp "${packages[0]}" release/ByteCraft-ubuntu-24.04-amd64.deb
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/BYCR-124'
+        with:
+          name: bytecraft-${{ runner.os }}
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: desktop
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify release commit and tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          head_sha=$(git rev-parse HEAD)
+          main_sha=$(git ls-remote origin refs/heads/main | cut -f1)
+          test "$head_sha" = "$main_sha"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bytecraft-*
+          merge-multiple: true
+          path: release
+      - name: Publish verified beta installers
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum ByteCraft-windows-x64-setup.exe ByteCraft-ubuntu-24.04-amd64.deb setup-windows-engines.ps1 > SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "ByteCraft $RELEASE_TAG" \
+            --notes-file ../docs/install.md \
+            ByteCraft-windows-x64-setup.exe ByteCraft-ubuntu-24.04-amd64.deb setup-windows-engines.ps1 SHA256SUMS.txt

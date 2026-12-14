@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod engines;
 mod pdf_jobs;
 mod workflow;
 mod workflow_history;

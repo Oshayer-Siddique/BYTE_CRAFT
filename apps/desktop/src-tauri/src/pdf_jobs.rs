@@ -950,33 +950,21 @@ fn poppler_program(name: &str) -> Result<PathBuf, String> {
             "Set BYTECRAFT_POPPLER to the absolute folder containing {filename}."
         ));
     }
-    #[cfg(not(windows))]
-    for folder in ["/usr/bin", "/usr/local/bin"] {
-        let path = PathBuf::from(folder).join(&filename);
-        if path.is_file() {
-            return Ok(path);
-        }
-    }
-    Err(format!(
-        "Install Poppler utilities and set BYTECRAFT_POPPLER to the folder containing {filename}."
-    ))
+    crate::engines::executable(
+        None,
+        name,
+        "poppler-26.09.0/bin",
+        "Install the Poppler utilities using the ByteCraft installation guide.",
+    )
 }
 
 fn webp_program() -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("BYTECRAFT_CWEBP").map(PathBuf::from) {
-        if path.is_absolute() && path.is_file() {
-            return Ok(path);
-        }
-        return Err("Set BYTECRAFT_CWEBP to the absolute path of cwebp.".into());
-    }
-    #[cfg(not(windows))]
-    for path in ["/usr/bin/cwebp", "/usr/local/bin/cwebp"] {
-        let executable = PathBuf::from(path);
-        if executable.is_file() {
-            return Ok(executable);
-        }
-    }
-    Err("Install the cwebp encoder and set BYTECRAFT_CWEBP to its absolute path.".into())
+    crate::engines::executable(
+        Some("BYTECRAFT_CWEBP"),
+        "cwebp",
+        "webp-1.6.0/bin",
+        "Install the WebP tools using the ByteCraft installation guide.",
+    )
 }
 
 fn find_document_browser() -> Result<PathBuf, String> {
@@ -1377,12 +1365,12 @@ pub fn close_pdf_preview(jobs: State<'_, PdfJobs>, id: u32) -> Result<(), String
 }
 
 pub(crate) fn configured_qpdf() -> Result<Qpdf, String> {
-    let executable = std::env::var_os("BYTECRAFT_QPDF")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .ok_or_else(|| {
-            "Set BYTECRAFT_QPDF to the absolute path of your QPDF executable.".to_owned()
-        })?;
+    let executable = crate::engines::executable(
+        Some("BYTECRAFT_QPDF"),
+        "qpdf",
+        "qpdf-12.4.3/bin",
+        "Install QPDF using the ByteCraft installation guide.",
+    )?;
     Qpdf::new(&executable, Duration::from_secs(120))
         .map_err(|error| format!("Could not open QPDF: {error}"))
 }

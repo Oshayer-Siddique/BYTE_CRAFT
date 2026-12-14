@@ -2,7 +2,7 @@ use super::{Interaction, PdfJobs, SavedOutput, lock_error};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytecraft_core::video::{
     AudioExport, ClipRange, EncodeOptions, ExportResult, FrameOptions, GifOptions, LosslessResult,
-    VideoEngine, VideoFormat, VideoRate,
+    VideoFormat, VideoRate,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -80,7 +80,7 @@ pub async fn select_video_source(
         let Some(path) = path else {
             return Ok(None);
         };
-        let info = VideoEngine::default()
+        let info = crate::engines::video_engine()?
             .inspect(&path)
             .map_err(|e| e.to_string())?;
         let video = info
@@ -202,7 +202,7 @@ pub async fn select_video_clips(
         if !(2..=8).contains(&paths.len()) {
             return Err("Choose two to eight videos.".into());
         }
-        let engine = VideoEngine::default();
+        let engine = crate::engines::video_engine()?;
         for path in &paths {
             engine.inspect(path).map_err(|error| error.to_string())?;
         }
@@ -276,6 +276,7 @@ pub async fn run_video_job(
                 .map(|(path, _)| path.clone())
                 .ok_or("Choose a video first.")?
         };
+        let engine = crate::engines::video_engine()?;
         let (suffix, extension) = request.output();
         let stem = input.file_stem().unwrap_or_default().to_string_lossy();
         let folder =
@@ -317,7 +318,7 @@ pub async fn run_video_job(
             let _ = app.emit("video-job-stage", stage);
         };
         let reporter = app.clone();
-        let engine = VideoEngine::default().with_progress(move |update| {
+        let engine = engine.with_progress(move |update| {
             let _ = reporter.emit("video-job-progress", update);
         });
         let result = match request {
@@ -379,7 +380,7 @@ pub async fn video_compression_advice(
             .as_ref()
             .map(|(path, _)| path.clone())
             .ok_or("Choose a video first.")?;
-        VideoEngine::default()
+        crate::engines::video_engine()?
             .compression_advice(&input)
             .map_err(|error| error.to_string())
     })
@@ -419,9 +420,10 @@ pub async fn sample_video_compression(
             .as_ref()
             .map(|(path, _)| path.clone())
             .ok_or("Choose a video first.")?;
+        let engine = crate::engines::video_engine()?;
         let cancel = Arc::new(AtomicBool::new(false));
         *jobs.cancel.lock().map_err(lock_error)? = Some(Arc::clone(&cancel));
-        let sample = VideoEngine::default().compression_sample(
+        let sample = engine.compression_sample(
             &input,
             options,
             goal,
@@ -453,6 +455,7 @@ pub async fn preview_video_segment(
             .as_ref()
             .map(|(path, _)| path.clone())
             .ok_or("Choose a video first.")?;
+        let engine = crate::engines::video_engine()?;
         let token = Arc::new(AtomicBool::new(false));
         {
             let mut playback = jobs.playback.lock().map_err(lock_error)?;
@@ -460,8 +463,7 @@ pub async fn preview_video_segment(
                 older.store(true, Ordering::Release);
             }
         }
-        let result =
-            VideoEngine::default().playback_segment(&input, time, || token.load(Ordering::Acquire));
+        let result = engine.playback_segment(&input, time, || token.load(Ordering::Acquire));
         let mut playback = jobs.playback.lock().map_err(lock_error)?;
         if playback
             .as_ref()
@@ -490,7 +492,7 @@ pub async fn video_trim_keyframes(
             .as_ref()
             .map(|(path, _)| path.clone())
             .ok_or("Choose a video first.")?;
-        VideoEngine::default()
+        crate::engines::video_engine()?
             .trim_keyframes(&input, time)
             .map_err(|error| error.to_string())
     })
@@ -511,7 +513,7 @@ pub async fn preview_video_frame(app: AppHandle, time: f64) -> Result<String, St
             .as_ref()
             .map(|(path, _)| path.clone())
             .ok_or("Choose a video first.")?;
-        VideoEngine::default()
+        crate::engines::video_engine()?
             .preview_frame(&input, time)
             .map(|bytes| format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
             .map_err(|error| error.to_string())

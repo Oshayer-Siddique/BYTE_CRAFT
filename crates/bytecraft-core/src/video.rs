@@ -262,6 +262,14 @@ impl Default for VideoEngine {
 }
 
 impl VideoEngine {
+    pub fn new(ffmpeg: PathBuf, ffprobe: PathBuf) -> Self {
+        Self {
+            ffmpeg,
+            ffprobe,
+            progress: None,
+        }
+    }
+
     pub fn inspect(&self, path: &Path) -> io::Result<VideoInfo> {
         self.probe(
             &local_input(path)?,
