@@ -126,6 +126,8 @@ The owner approved the Windows x64 NSIS installer and Ubuntu 24.04 amd64 Debian 
 
 The owner approved a one-click Windows install on BYCR-125. The NSIS installer runs the checksum-verified engine setup after copying ByteCraft, so users don't run a separate script. Failed downloads leave a working installation and a prompt to rerun the installer, which fetches only missing engines. Uninstalling with app data removal also removes the downloaded engines. The installers don't redistribute the engine binaries. The README links directly to the latest release assets, and releases are published as the latest release so those links stay stable.
 
+BYCR-126 rewrites the README for end users with the Windows download, a one-command Ubuntu install, first steps, a summary of each Studio and troubleshooting. Detailed tool instructions move to the [user guide](user-guide.md) and build and test notes to the [development notes](development.md).
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

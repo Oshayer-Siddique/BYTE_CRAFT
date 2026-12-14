@@ -30,7 +30,7 @@ Open **Settings → Apps → Installed apps**, find **ByteCraft** and choose **U
 
 ## Ubuntu 24.04 (64-bit)
 
-Open a terminal (**Ctrl+Alt+T**), paste this line and press **Enter**. Type your password when asked:
+Open a terminal (**Ctrl+Alt+T**), paste this line with **Ctrl+Shift+V** and press **Enter**. Type your login password when asked. Nothing appears on screen while you type it:
 
 ```bash
 cd /tmp && wget -O bytecraft.deb https://github.com/Oshayer-Siddique/BYTE_CRAFT/releases/latest/download/ByteCraft-ubuntu-24.04-amd64.deb && sudo apt install -y ./bytecraft.deb
@@ -38,7 +38,7 @@ cd /tmp && wget -O bytecraft.deb https://github.com/Oshayer-Siddique/BYTE_CRAFT/
 
 To uninstall, run `sudo apt remove byte-craft`.
 
-Launch ByteCraft from the applications menu. APT installs QPDF, FFmpeg, Poppler and the WebP tools. Office conversion and OCR use recommended distribution packages. Markdown PDF and SVG rendering require Chromium, Chrome or Edge.
+Launch ByteCraft from the applications menu. APT installs QPDF, FFmpeg, Poppler and the WebP tools, plus LibreOffice and Tesseract with English and Bangla data as recommended packages. Markdown PDF and SVG rendering require Chromium, Chrome or Edge. To add Chromium, run `sudo snap install chromium`.
 
 Balanced, Strong and Custom PDF image recompression require QPDF 12.1 or newer. Ubuntu 24.04 supplies QPDF 11.9, which supports the app's lossless PDF tools. To use image recompression, install the [upstream Linux QPDF release](https://github.com/qpdf/qpdf/releases/tag/v12.4.3), keep its `bin` and `lib` directories together, and launch ByteCraft with that `bin` directory first on PATH.
 
