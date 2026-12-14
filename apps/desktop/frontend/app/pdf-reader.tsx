@@ -191,7 +191,7 @@ export default function PdfReader({ name, readerKey, preview: { pdf, error }, on
 
   function renderPage(number: number) {
     if (!pdf) return null;
-    return <PageCanvas key={`${number}-${layoutKey}-${heights[number - 1]}`} pdf={pdf} page={number} width={width} height={heights[number - 1]}
+    return <PageCanvas key={`${number}-${layoutKey}-${heights[number - 1]}`} pdf={pdf} page={number} priority width={width} height={heights[number - 1]}
       overlay={<div className="reader-highlights" aria-hidden="true">
         {matches.map((match, index) => match.page === number && match.rectangles.map((rect, part) => (
           <span className={index === matchIndex ? "current" : ""} key={`${index}-${part}`} style={{
@@ -267,7 +267,7 @@ export default function PdfReader({ name, readerKey, preview: { pdf, error }, on
           ? <div className="reader-scroll">
             {heights.map((height, index) => (
               <div className="reader-slot" key={index + 1} style={{ height: height + GAP }} data-reader-page={index + 1} aria-label={`Page ${index + 1}`}>
-                {Math.abs(page - index - 1) <= 2 && renderPage(index + 1)}
+                {Math.abs(page - index - 1) <= 1 && renderPage(index + 1)}
               </div>
             ))}
           </div>

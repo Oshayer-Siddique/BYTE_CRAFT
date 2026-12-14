@@ -245,7 +245,7 @@ kbd { display: inline-block; border: 1px solid var(--input-line); border-radius:
 .filmstrip button[aria-current] { border-color: #788bd5; background: var(--active-bg); color: var(--active-ink); }
 .mini-sheet { height: 85px; width: 100%; display: grid; place-items: center; }
 .mini-sheet canvas, .reader-sheet canvas { background: #fff; box-shadow: 0 1px 5px #20283833; max-width: none; }
-.reader-area { flex: 1; min-width: 0; overflow: auto; scrollbar-gutter: stable; background: #e7e9ee; }
+.reader-area { flex: 1; min-width: 0; overflow: auto; overflow-anchor: none; scrollbar-gutter: stable; background: #e7e9ee; }
 .reader-sheet { display: grid; place-items: center; padding: 16px; min-width: 100%; min-height: 100%; width: max-content; }
 .reader-sheet p, .reader-sheet .thumb-placeholder { padding: 14px; }
 @media (max-width: 660px) {
