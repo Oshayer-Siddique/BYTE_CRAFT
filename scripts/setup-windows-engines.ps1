@@ -9,6 +9,8 @@ if (!$env:LOCALAPPDATA) { throw 'Run this script from a Windows user account.' }
 
 $root = Join-Path $env:LOCALAPPDATA 'ByteCraft/beta-engines'
 New-Item -Path $root -ItemType Directory -Force | Out-Null
+# Keep a record of the most recent setup for troubleshooting.
+Start-Transcript -Path (Join-Path $env:LOCALAPPDATA 'ByteCraft/engine-setup.log') -Force | Out-Null
 
 function Install-Engine {
     param(
@@ -85,6 +87,8 @@ foreach ($engine in $engines) {
 }
 if ($failures -gt 0) {
     Write-Output "$failures engine(s) could not be installed. Check the Internet connection and run setup again."
+    Stop-Transcript | Out-Null
     exit 1
 }
 Write-Output 'All ByteCraft engines are ready.'
+Stop-Transcript | Out-Null

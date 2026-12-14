@@ -30,6 +30,7 @@
   ${AndIf} $UpdateMode <> 1
     SetShellVarContext current
     RmDir /r "$LOCALAPPDATA\ByteCraft\beta-engines"
+    Delete "$LOCALAPPDATA\ByteCraft\engine-setup.log"
     RmDir "$LOCALAPPDATA\ByteCraft"
   ${EndIf}
 !macroend

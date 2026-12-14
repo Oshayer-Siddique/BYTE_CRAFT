@@ -226,6 +226,8 @@ jobs:
             throw 'The installer did not include the engine setup script.'
           }
           $engines = Join-Path $env:LOCALAPPDATA 'ByteCraft/beta-engines'
+          $setupLog = Join-Path $env:LOCALAPPDATA 'ByteCraft/engine-setup.log'
+          if (Test-Path -LiteralPath $setupLog) { Get-Content -LiteralPath $setupLog } else { Write-Output 'No engine setup log was written, so the installer hook did not run the script.' }
           foreach ($program in 'qpdf-12.4.3/bin/qpdf.exe', 'ffmpeg-9.0.2/bin/ffmpeg.exe', 'ffmpeg-9.0.2/bin/ffprobe.exe', 'poppler-26.09.0/bin/pdftocairo.exe', 'webp-1.6.0/bin/cwebp.exe') {
             $path = Join-Path $engines $program
             if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "The installer did not set up $program." }
