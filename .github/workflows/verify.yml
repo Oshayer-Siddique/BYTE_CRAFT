@@ -4,7 +4,11 @@ on:
   push:
     branches: [main, "BYCR-*"]
     tags: ["v*"]
+    # Skip pushes that change only documentation. GitHub does not apply path
+    # filters to tag pushes, so every release still runs the full checks.
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
 
 permissions:
   contents: read
