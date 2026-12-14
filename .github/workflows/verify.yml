@@ -39,6 +39,7 @@ jobs:
           unzip -q "$archive" -d "$directory"
           "$directory/bin/qpdf" --help=--jpeg-quality
           echo "BYTECRAFT_QPDF=$directory/bin/qpdf" >> "$GITHUB_ENV"
+          echo "$directory/bin" >> "$GITHUB_PATH"
       - name: Install pinned FFmpeg on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -178,9 +179,21 @@ jobs:
       - name: Verify PDF operations against QPDF on Linux
         if: runner.os == 'Linux'
         run: BYTECRAFT_POPPLER=/usr/bin BYTECRAFT_CWEBP=/usr/bin/cwebp BYTECRAFT_SOFFICE=/usr/bin/soffice BYTECRAFT_TESSERACT=/usr/bin/tesseract cargo test --locked -p bytecraft-core -- --ignored
-      - name: Verify PDF operations against QPDF on Windows
+      - name: Verify native engine operations on Windows
         if: runner.os == 'Windows'
-        run: cargo test --locked -p bytecraft-core -- --ignored
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'bytecraft-engine-tests.log'
+          cargo test --color never --locked -p bytecraft-core --no-fail-fast -- --ignored --test-threads=2 2>&1 | Tee-Object -FilePath $log
+          $result = $LASTEXITCODE
+          if ($result -ne 0) {
+            Select-String -Path $log -Pattern '^test .+ FAILED', '^Error:', '^thread .+ panicked', '^assertion' |
+              Select-Object -First 20 | ForEach-Object {
+                $message = $_.Line.Replace('%', '%25')
+                Write-Output "::error::$message"
+              }
+          }
+          exit $result
       - name: Inspect text and layout in the exported document PDFs
         shell: bash
         run: |
