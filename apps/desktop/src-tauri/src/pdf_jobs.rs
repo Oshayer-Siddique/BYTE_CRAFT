@@ -32,9 +32,10 @@ use bytecraft_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     num::{NonZeroU16, NonZeroU32, NonZeroU64, NonZeroUsize},
     ops::RangeInclusive,
     path::PathBuf,
@@ -43,7 +44,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, Window, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
@@ -72,6 +73,7 @@ pub struct PdfJobs {
     image_preview: AtomicBool,
     image_cancel: Mutex<Option<Arc<AtomicBool>>>,
     document_preview: Mutex<Option<Arc<AtomicBool>>>,
+    pdf_previews: Mutex<PdfPreviews>,
     dropped: Mutex<Option<Result<Vec<PathBuf>, String>>>,
     queue: Mutex<(JobQueue, Option<JobId>)>,
     interaction: AtomicBool,
@@ -87,6 +89,7 @@ impl Default for PdfJobs {
             image_preview: AtomicBool::new(false),
             image_cancel: Mutex::default(),
             document_preview: Mutex::default(),
+            pdf_previews: Mutex::default(),
             queue: Mutex::new((JobQueue::new(NonZeroUsize::MIN, NonZeroUsize::MIN), None)),
             interaction: AtomicBool::new(false),
         }
@@ -1255,58 +1258,122 @@ pub(crate) fn open_local_output(target: &std::path::Path) -> Result<(), String> 
     Ok(())
 }
 
-#[tauri::command]
-pub async fn preview_pdf(app: AppHandle) -> Result<tauri::ipc::Response, String> {
-    preview_source(app, None).await
+const MAX_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_RANGE_BYTES: u64 = 1024 * 1024;
+
+#[derive(Default)]
+struct PdfPreviews {
+    next_id: u32,
+    files: HashMap<u32, Arc<Mutex<PreviewFile>>>,
+}
+
+struct PreviewFile {
+    file: File,
+    length: u64,
+    modified: SystemTime,
+}
+
+#[derive(Serialize)]
+pub struct PdfPreviewSource {
+    id: u32,
+    length: u64,
 }
 
 #[tauri::command]
-pub async fn preview_comparison_pdf(
-    app: AppHandle,
-    index: usize,
-) -> Result<tauri::ipc::Response, String> {
-    preview_source(app, Some(index)).await
-}
-
-async fn preview_source(
+pub async fn open_pdf_preview(
     app: AppHandle,
     index: Option<usize>,
-) -> Result<tauri::ipc::Response, String> {
-    const MAX_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
-
+) -> Result<PdfPreviewSource, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let jobs = app.state::<PdfJobs>();
         let path = {
             let selection = jobs.selection.lock().map_err(lock_error)?;
-            let path = match (index, selection.paths.as_slice()) {
+            match (index, selection.paths.as_slice()) {
                 (None, [path]) => Some(path),
                 (Some(index), [_, _]) => selection.paths.get(index),
                 _ => None,
-            }.filter(|_| selection.kind == Some(SourceKind::Pdf))
-                .ok_or_else(|| "Choose the required PDF files to preview.".to_owned())?;
-            path.canonicalize().map_err(|error| error.to_string())?
+            }
+            .filter(|_| selection.kind == Some(SourceKind::Pdf))
+            .cloned()
+            .ok_or("Choose the required PDF files to preview.")?
         };
-
-        let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
-        let too_large = "Preview supports PDFs up to 32 MiB. You can still use the editing tools.";
+        let path = path.canonicalize().map_err(|error| error.to_string())?;
+        if !path.is_file() {
+            return Err("Select a regular file to preview.".to_owned());
+        }
+        let mut file = File::open(&path).map_err(|error| error.to_string())?;
+        let metadata = file.metadata().map_err(|error| error.to_string())?;
         if !metadata.is_file() {
             return Err("Select a regular file to preview.".to_owned());
         }
-        if metadata.len() > MAX_PREVIEW_BYTES {
-            return Err(too_large.to_owned());
+        let length = metadata.len();
+        if length > MAX_PREVIEW_BYTES {
+            return Err("Preview supports PDFs up to 32 MiB. You can still use the editing tools.".to_owned());
         }
-        let mut bytes = Vec::new();
-        File::open(&path)
-            .and_then(|file| file.take(MAX_PREVIEW_BYTES + 1).read_to_end(&mut bytes))
-            .map_err(|error| error.to_string())?;
-        if bytes.len() as u64 > MAX_PREVIEW_BYTES {
-            return Err(too_large.to_owned());
-        }
-        if !matches!(detect(bytes.as_slice(), Some(&path)), Ok(detection) if detection.format == Some(FileFormat::Pdf)) {
+        if !matches!(detect(&mut file, Some(&path)), Ok(detection) if detection.format == Some(FileFormat::Pdf)) {
             return Err("The selected file is not a recognized PDF.".to_owned());
         }
-        Ok(tauri::ipc::Response::new(bytes))
+        let modified = metadata.modified().map_err(|error| error.to_string())?;
+        let mut previews = jobs.pdf_previews.lock().map_err(lock_error)?;
+        if previews.files.len() >= 8 {
+            return Err("Close a PDF preview before opening another.".to_owned());
+        }
+        let id = previews.next_id;
+        previews.next_id = id.checked_add(1).ok_or("Restart ByteCraft to open another PDF preview.")?;
+        previews.files.insert(id, Arc::new(Mutex::new(PreviewFile { file, length, modified })));
+        Ok(PdfPreviewSource { id, length })
     }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn read_pdf_preview(
+    app: AppHandle,
+    id: u32,
+    begin: u64,
+    end: u64,
+) -> Result<tauri::ipc::Response, String> {
+    let size = end
+        .checked_sub(begin)
+        .filter(|n| (1..=MAX_RANGE_BYTES).contains(n))
+        .ok_or("Invalid PDF preview range.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = app.state::<PdfJobs>();
+        let preview = jobs
+            .pdf_previews
+            .lock()
+            .map_err(lock_error)?
+            .files
+            .get(&id)
+            .cloned()
+            .ok_or("The PDF preview is closed.")?;
+        let mut preview = preview.lock().map_err(lock_error)?;
+        if end > preview.length {
+            return Err("Invalid PDF preview range.".to_owned());
+        }
+        let metadata = preview.file.metadata().map_err(|error| error.to_string())?;
+        if metadata.len() != preview.length || metadata.modified().ok() != Some(preview.modified) {
+            return Err("The PDF changed. Reopen the preview.".to_owned());
+        }
+        let mut bytes = vec![0; size as usize];
+        preview
+            .file
+            .seek(SeekFrom::Start(begin))
+            .and_then(|_| preview.file.read_exact(&mut bytes))
+            .map_err(|error| error.to_string())?;
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn close_pdf_preview(jobs: State<'_, PdfJobs>, id: u32) -> Result<(), String> {
+    jobs.pdf_previews
+        .lock()
+        .map_err(lock_error)?
+        .files
+        .remove(&id);
+    Ok(())
 }
 
 pub(crate) fn configured_qpdf() -> Result<Qpdf, String> {

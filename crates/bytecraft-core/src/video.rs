@@ -17,7 +17,7 @@ mod audio_studio;
 pub use advice::CompressionAdvice;
 pub use audio_studio::{
     AudioComparison, AudioCompressionSettings, AudioJob, AudioSourceInfo, AudioStudioFormat,
-    AudioTags,
+    AudioTags, FlacEffort,
 };
 mod convert;
 mod encode;

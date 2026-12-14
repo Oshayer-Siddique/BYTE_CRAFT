@@ -217,6 +217,7 @@ async fn run_conversion(
             .dialog()
             .file()
             .set_title("Save converted file")
+            .add_filter(extension.to_ascii_uppercase(), &[extension])
             .set_file_name(format!("{name}-converted.{extension}"))
             .blocking_save_file()
         else {

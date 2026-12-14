@@ -210,7 +210,9 @@ fn process(
         | Operation::AudioMp3
         | Operation::AudioOpus => {
             let action = match operation {
-                Operation::AudioLossless => AudioJob::Lossless,
+                Operation::AudioLossless => AudioJob::Lossless {
+                    effort: Default::default(),
+                },
                 Operation::AudioWav => AudioJob::Convert {
                     format: AudioStudioFormat::Wav,
                 },

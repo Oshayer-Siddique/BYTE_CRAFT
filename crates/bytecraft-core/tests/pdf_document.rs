@@ -87,6 +87,40 @@ fn paginates_wide_documents_and_keeps_the_source() -> Result<(), Box<dyn std::er
     ] {
         assert!(text.contains(word), "Missing PDF text {word}");
     }
+    let long = dir.join("long.md");
+    let long_pdf = dir.join("long.pdf");
+    let paragraphs = (1..=125)
+        .map(|line| format!("<p>OversizeLine{line:03}</p>"))
+        .collect::<String>();
+    fs::write(
+        &long,
+        format!(
+            "<table><thead><tr><th>Details</th></tr></thead><tbody><tr><td>{paragraphs}</td></tr></tbody></table>"
+        ),
+    )?;
+    render(&long, &long_pdf, DocumentPaper::Letter)?;
+    let long_text = Command::new(&pdftotext)
+        .arg("-layout")
+        .arg(&long_pdf)
+        .arg("-")
+        .output()?;
+    assert!(long_text.status.success());
+    let long_text = String::from_utf8(long_text.stdout)?;
+    let occupied_pages: Vec<_> = long_text
+        .split('\x0c')
+        .filter(|page| page.contains("OversizeLine"))
+        .collect();
+    assert!(occupied_pages.len() > 1);
+    assert!(
+        occupied_pages.iter().all(|page| page.contains("Row 1")),
+        "{long_text}"
+    );
+    for line in 1..=125 {
+        assert_eq!(
+            long_text.matches(&format!("OversizeLine{line:03}")).count(),
+            1
+        );
+    }
     let vertical = dir.join("vertical.md");
     let vertical_pdf = dir.join("vertical.pdf");
     fs::write(

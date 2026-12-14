@@ -35,6 +35,8 @@ The owner prioritized HTML, Markdown, and TXT export with readable wide tables a
 
 BYCR-122 updates Markdown export and its layout preview to keep every page at the selected portrait size. Moderate tables wrap their text. Wider tables stack each row into labeled fields, and wide Mermaid flowcharts are laid out top to bottom when possible. Graphics fit within the page, with readable Mermaid source below diagrams that need substantial reduction. Windows and Ubuntu regression checks used a 14-column table, verified that the last column remained extractable, and checked portrait dimensions and the vertical positions of a Mermaid flowchart’s labels.
 
+BYCR-123 addresses the cross-platform audit findings within the approved local processing architecture. Markdown PDF records stay together when they fit and repeat the row heading when they span pages. The PDF reader loads the selected file in bounded ranges and measures nearby pages for Fit Width. Video comparison uses a faster lossless proxy configuration. Audio offers fast and maximum-effort FLAC with decoded-sample verification, and Data Studio uses the output format in its save filter. CI provisions the required engines, and Windows staging can reduce FFmpeg disk allocation with reversible NTFS compression.
+
 ## PDF page placement
 
 The owner approved placing new text, photos, and visible signatures through the page preview. BYCR-41 adds selectable text with font, size, color, and rotation controls. BYCR-42 uses the same placement controls for PNG, JPEG, and WebP images and for visible signatures drawn in the app or loaded from an image file. Placement saves a PDF copy and uses the existing PDF tool IDs. Certificate signing and direct editing of existing text are outside the v0.1 scope.

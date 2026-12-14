@@ -20,3 +20,13 @@ Installation observations are from the [environment report](environment-report.m
 | JBIG2 and JPEG 2000 | Unverified | Candidate benchmark dependencies only | Verify exact codec build, licensing and Windows/Linux reader compatibility |
 
 Use the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), [QPDF manual](https://qpdf.readthedocs.io/en/stable/cli.html), and [FFmpeg legal guidance](https://ffmpeg.org/legal.html). Record each shipped binary version, build flags, provenance, license text, and notices in the release licensing record. System detection is a development aid until the installer and capability tests establish an end-user route.
+
+## Verified engine builds
+
+Windows and Ubuntu CI use QPDF 12.4.3 to exercise JPEG recompression on both platforms. An older system QPDF can still process supported lossless PDF operations. On Ubuntu 24.04, extract the [upstream QPDF Linux archive](https://github.com/qpdf/qpdf/releases/tag/v12.4.3) and set `BYTECRAFT_QPDF` to its absolute `bin/qpdf` path. Keep the archive's `lib` directory alongside `bin`.
+
+The Windows workflow uses [FFmpeg 9.0.2 Essentials](https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2) and installs LibreOffice for the Office round-trip tests. For a staged Windows installation on NTFS, the following script reduces the disk allocation of the FFmpeg binaries while retaining the same files and codecs. It applies only to the two executables in the supplied directory and accepts `-Restore` to reverse the change.
+
+```powershell
+.\scripts\compact_windows_engines.ps1 -FfmpegDirectory 'C:\path\to\ByteCraft\engines\ffmpeg'
+```

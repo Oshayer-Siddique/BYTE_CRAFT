@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { PageCanvas, type Preview } from "./pdf-preview";
 import { findPageMatches, maxMatches, type PdfMatch } from "./pdf-find";
 import { Icon } from "./studio-icon";
@@ -35,7 +35,7 @@ export default function PdfReader({ name, readerKey, preview: { pdf, error }, on
   const [jump, setJump] = useState<string | null>(null);
   const [mode, setMode] = useState(preferredView);
   const [zoom, setZoom] = useState<Zoom>("page");
-  const [ratios, setRatios] = useState<{ doc: NonNullable<Preview["pdf"]>; values: number[] } | null>(null);
+  const [ratios, setRatios] = useState<{ doc: NonNullable<Preview["pdf"]>; values: Record<number, number> } | null>(null);
   const [space, setSpace] = useState({ width: 0, height: 0 });
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -48,11 +48,14 @@ export default function PdfReader({ name, readerKey, preview: { pdf, error }, on
   const scale = zoom === "page" || zoom === "width" ? 1 : Number(zoom);
   const width = space.width * scale;
   const pageSizes = zoom === "width" && ratios?.doc === pdf ? ratios.values : null;
-  const heights = Array.from({ length: total }, (_, index) => zoom === "width"
-    ? Math.min(5200, Math.ceil(width * (pageSizes?.[index] || Math.SQRT2)))
-    : Math.ceil(space.height * scale));
-  const offsets = [0];
-  for (const height of heights) offsets.push(offsets[offsets.length - 1] + height + GAP);
+  const { heights, offsets } = useMemo(() => {
+    const heights = Array.from({ length: total }, (_, index) => zoom === "width"
+      ? Math.min(5200, Math.ceil(width * (pageSizes?.[index] || Math.SQRT2)))
+      : Math.ceil(space.height * scale));
+    const offsets = [0];
+    for (const height of heights) offsets.push(offsets[offsets.length - 1] + height + GAP);
+    return { heights, offsets };
+  }, [total, zoom, width, pageSizes, space.height, scale]);
   const pageOffset = offsets[Math.max(0, page - 1)] ?? 0;
   const layoutKey = `${mode}-${zoom}-${space.width}-${space.height}-${total}`;
 
@@ -73,28 +76,38 @@ export default function PdfReader({ name, readerKey, preview: { pdf, error }, on
   useEffect(() => {
     if (!pdf || zoom !== "width") return;
     let live = true;
-    async function measure(doc: NonNullable<Preview["pdf"]>) {
-      const values = [];
-      for (let number = 1; live && number <= doc.numPages; number++) {
+    const radius = mode === "scroll" ? 2 : 0;
+    const missing = Array.from({ length: 2 * radius + 1 }, (_, i) => page - radius + i)
+      .filter(n => n >= 1 && n <= total && pageSizes?.[n - 1] === undefined);
+    if (missing.length) {
+      void Promise.all(missing.map(async (number) => {
         try {
-          const { width, height } = (await doc.getPage(number)).getViewport({ scale: 1 });
-          values.push(width > 0 && height > 0 ? height / width : Math.SQRT2);
-        } catch { values.push(Math.SQRT2); }
-      }
-      if (live) setRatios({ doc, values });
+          const { width, height } = (await pdf.getPage(number)).getViewport({ scale: 1 });
+          return [number - 1, width > 0 && height > 0 ? height / width : Math.SQRT2];
+        } catch { return [number - 1, Math.SQRT2]; }
+      })).then((items) => {
+        if (live) setRatios(current => ({ doc: pdf, values: {
+          ...(current?.doc === pdf ? current.values : {}),
+          ...Object.fromEntries(items),
+        } }));
+      });
     }
-    void measure(pdf);
     return () => { live = false; };
-  }, [pdf, zoom]);
-  const previousLayout = useRef("");
-  const previousSizes = useRef<number[] | null>(null);
+  }, [pdf, zoom, mode, page, total, pageSizes]);
+  const previousLayout = useRef({ key: "", sizes: pageSizes, offsets });
   useLayoutEffect(() => {
-    if (previousLayout.current === layoutKey && previousSizes.current === pageSizes && activePage.current === page) return;
-    previousLayout.current = layoutKey;
-    previousSizes.current = pageSizes;
-    activePage.current = page;
-    area.current?.scrollTo(0, mode === "scroll" ? pageOffset : 0);
-  }, [layoutKey, pageSizes, mode, page, pageOffset]);
+    const previous = previousLayout.current;
+    previousLayout.current = { key: layoutKey, sizes: pageSizes, offsets };
+    const element = area.current;
+    if (!element) return;
+    if (previous.key !== layoutKey || activePage.current !== page) {
+      activePage.current = page;
+      element.scrollTo(0, mode === "scroll" ? pageOffset : 0);
+    } else if (mode === "scroll" && previous.sizes !== pageSizes) {
+      const previousOffset = previous.offsets[page - 1] ?? pageOffset;
+      if (previousOffset !== pageOffset) element.scrollTop += pageOffset - previousOffset;
+    }
+  }, [layoutKey, pageSizes, mode, page, pageOffset, offsets]);
   useLayoutEffect(() => { if (searchOpen) searchField.current?.focus(); }, [searchOpen]);
   useEffect(() => {
     if (!readerKey || !total) return;

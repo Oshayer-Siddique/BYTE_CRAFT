@@ -105,6 +105,11 @@
             #bc-document :is(p,li,blockquote,td,th) { overflow-wrap: anywhere !important; }
             #bc-document .bc-stacked-caption { font-weight: 650; margin: 0.7em 0 0.3em; break-after: avoid; }
             #bc-document .bc-stacked-table { margin: 0.7em 0; }
+            #bc-document .bc-stacked-record { display: flow-root; break-inside: avoid-page; }
+            #bc-document table.bc-stacked-continuation { table-layout: fixed; width: 100%; margin: 0.75em 0; }
+            #bc-document .bc-stacked-continuation thead { break-inside: avoid !important; }
+            #bc-document .bc-stacked-continuation :is(tr,td) { break-inside: auto !important; }
+            #bc-document .bc-stacked-continuation :is(td,th) { padding: 0; border: 0; text-align: start; }
             #bc-document .bc-stacked-heading {
                 margin: 0.75em 0 0.25em; padding: 4px 8px; border-top: 1px solid #b9c2cc;
                 background: #eef1f4; font-weight: 650; break-after: avoid;
@@ -151,11 +156,14 @@
             for (const [rowIndex, row] of [...table.rows].entries()) {
                 const header = headerRows.includes(row);
                 const footer = row.parentElement === table.tFoot;
+                const record = document.createElement("div");
+                record.className = "bc-stacked-record";
                 const title = document.createElement("div");
                 title.className = "bc-stacked-heading";
                 if (!header) {
                     title.textContent = footer ? "Table summary" : `Row ${++bodyRow}`;
-                    block.append(title);
+                    record.append(title);
+                    block.append(record);
                 }
                 let column = 0;
                 for (const cell of [...row.cells]) {
@@ -179,7 +187,7 @@
                         const name = document.createElement("strong");
                         name.textContent = `${stackLabels.get(column) || `Column ${column + 1}`}:`;
                         field.append(name, ...cell.childNodes);
-                        block.append(field);
+                        record.append(field);
                     }
                     column += span;
                 }
@@ -248,6 +256,21 @@
                 description.append(title, code);
                 figure.after(description);
             }
+        }
+        // Give records taller than a sheet a repeating heading. Each field is its own
+        // table row so the print engine can also fragment a single long field.
+        for (const record of [...root.querySelectorAll(".bc-stacked-record")].reverse()) {
+            if (record.getBoundingClientRect().height <= portraitHeight - 4) continue;
+            const [heading, ...fields] = record.children;
+            const table = document.createElement("table");
+            table.className = "bc-stacked-continuation";
+            const label = document.createElement("th");
+            label.scope = "col";
+            label.append(heading);
+            table.createTHead().insertRow().append(label);
+            const body = table.createTBody();
+            for (const field of fields) body.insertRow().insertCell().append(field);
+            record.replaceWith(table);
         }
         root.style.removeProperty("width");
         return "ready";

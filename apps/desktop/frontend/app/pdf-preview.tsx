@@ -16,21 +16,29 @@ export function usePdfPreview(enabled: boolean, revision: number, comparisonInde
     if (!request.enabled) return;
     let live = true;
     let task: PDFDocumentLoadingTask | undefined;
+    let fileId: number | undefined;
+    function release() {
+      if (fileId !== undefined) {
+        void invoke("close_pdf_preview", { id: fileId }).catch(() => {});
+        fileId = undefined;
+      }
+      if (task) {
+        void task.destroy().catch(() => {});
+        task = undefined;
+      }
+    }
+    function fail(error: unknown) {
+      if (live) setLoaded({ pdf: null, error: error instanceof Error ? error.message : String(error), request });
+      live = false;
+      release();
+    }
     async function load() {
       if (!live) return;
-      const [pdfjs, data] = await Promise.all([
-        import("pdfjs-dist/legacy/build/pdf.mjs"),
-        request.paper ? invoke<ArrayBuffer>("preview_document_pdf", { paper: request.paper })
-          : request.comparisonIndex === undefined
-          ? invoke<ArrayBuffer>("preview_pdf")
-          : invoke<ArrayBuffer>("preview_comparison_pdf", { index: request.comparisonIndex }),
-      ]);
+      const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
       if (!live) return;
-
       const assets = new URL("/pdf-preview/", window.location.href).href;
       pdfjs.GlobalWorkerOptions.workerSrc = `${assets}pdf.worker.mjs`;
-      task = pdfjs.getDocument({
-        data: new Uint8Array(data),
+      const options = {
         cMapUrl: `${assets}cmaps/`,
         cMapPacked: true,
         standardFontDataUrl: `${assets}standard_fonts/`,
@@ -38,22 +46,47 @@ export function usePdfPreview(enabled: boolean, revision: number, comparisonInde
         useWasm: false,
         enableXfa: false,
         maxImageSize: 16_000_000,
-      });
+        canvasMaxAreaInBytes: 16 * 1024 * 1024,
+      };
+      if (request.paper) {
+        const data = await invoke<ArrayBuffer>("preview_document_pdf", { paper: request.paper });
+        if (!live) return;
+        task = pdfjs.getDocument({ ...options, data: new Uint8Array(data) });
+      } else {
+        const { id, length } = await invoke<{ id: number; length: number }>("open_pdf_preview", { index: request.comparisonIndex });
+        fileId = id;
+        if (!live) { release(); return; }
+        const transport = new pdfjs.PDFDataRangeTransport(length, null, true);
+        transport.requestDataRange = (begin, end) => {
+          async function read() {
+            const bytes = new Uint8Array(end - begin);
+            for (let at = begin; live && at < end; at += 1024 * 1024) {
+              const chunk = await invoke<ArrayBuffer>("read_pdf_preview", { id, begin: at, end: Math.min(end, at + 1024 * 1024) });
+              bytes.set(new Uint8Array(chunk), at - begin);
+            }
+            if (live) transport.onDataRange(begin, bytes);
+          }
+          void read().catch(fail);
+        };
+        task = pdfjs.getDocument({
+          ...options,
+          range: transport,
+          rangeChunkSize: 256 * 1024,
+          disableStream: true,
+          disableAutoFetch: true,
+        });
+      }
       const pdf = await task.promise;
       if (!live) return;
       if (pdf.numPages < 1 || pdf.numPages > MAX_PREVIEW_PAGES) {
         throw new Error("Preview supports documents with 1 to 1,000 pages.");
       }
-
       setLoaded({ pdf, error: "", request });
     }
-    void Promise.resolve().then(load).catch((error: unknown) => {
-      if (live) setLoaded({ pdf: null, error: error instanceof Error ? error.message : String(error), request });
-      if (task) void task.destroy().catch(() => {});
-    });
+    void Promise.resolve().then(load).catch(fail);
     return () => {
       live = false;
-      if (task) void task.destroy().catch(() => {});
+      release();
     };
   }, [request]);
   return loaded?.request === request ? loaded : loading;
@@ -84,7 +117,13 @@ export function PageCanvas({ pdf, page, width = 136, height = 172, overlay }: { 
       await task.promise;
       if (live) setStatus("ready");
     }).catch(() => { if (live) setStatus("failed"); });
-    return () => { live = false; task?.cancel(); };
+    return () => {
+      live = false;
+      task?.cancel();
+      // Release the backing store immediately even if the DOM node still exists.
+      canvas.width = 0;
+      canvas.height = 0;
+    };
   }, [pdf, page, width, height]);
   const view = <canvas ref={canvasRef} aria-label={`Preview of page ${page}`} hidden={status !== "ready"} />;
   return <>{overlay ? <div className="reader-render" hidden={status !== "ready"}>{view}{overlay}</div> : view}

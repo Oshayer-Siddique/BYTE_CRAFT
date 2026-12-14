@@ -28,7 +28,46 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev qpdf poppler-utils webp libreoffice-writer libreoffice-calc libreoffice-impress xvfb xauth xdotool python3-gi python3-pyatspi at-spi2-core tesseract-ocr tesseract-ocr-ben
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config libssl-dev libayatana-appindicator3-dev librsvg2-dev ffmpeg poppler-utils webp libreoffice-writer libreoffice-calc libreoffice-impress xvfb xauth xdotool python3-gi python3-pyatspi at-spi2-core tesseract-ocr tesseract-ocr-ben
+      - name: Install pinned QPDF on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          archive="$RUNNER_TEMP/qpdf-12.4.3-bin-linux-x86_64.zip"
+          curl --fail --location --retry 3 --output "$archive" https://github.com/qpdf/qpdf/releases/download/v12.4.3/qpdf-12.4.3-bin-linux-x86_64.zip
+          echo "03de273657212297dd27d1c7d827e30b181a96dac7f0ce8466f20b38455c1781  $archive" | sha256sum --check
+          directory="$RUNNER_TEMP/bytecraft-qpdf"
+          unzip -q "$archive" -d "$directory"
+          "$directory/bin/qpdf" --help=--jpeg-quality
+          echo "BYTECRAFT_QPDF=$directory/bin/qpdf" >> "$GITHUB_ENV"
+      - name: Install pinned FFmpeg on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = 'ffmpeg-9.0.2-essentials_build'
+          $archive = Join-Path $env:RUNNER_TEMP "$name.7z"
+          Invoke-WebRequest -Uri "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/$name.7z" -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne '4705843CCAAF54257C16AD90F3E952ECE33C17DF964ECF7BFDBB0F49C7171077') {
+            throw 'FFmpeg archive checksum mismatch.'
+          }
+          & "$env:WINDIR/System32/tar.exe" -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg extraction failed.' }
+          $bin = Join-Path $env:RUNNER_TEMP "$name/bin"
+          & (Join-Path $bin 'ffmpeg.exe') -version
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg version check failed.' }
+          & (Join-Path $bin 'ffprobe.exe') -version
+          if ($LASTEXITCODE -ne 0) { throw 'FFprobe version check failed.' }
+          "BYTECRAFT_FFMPEG=$(Join-Path $bin 'ffmpeg.exe')" >> $env:GITHUB_ENV
+          "BYTECRAFT_FFPROBE=$(Join-Path $bin 'ffprobe.exe')" >> $env:GITHUB_ENV
+          $bin >> $env:GITHUB_PATH
+      - name: Install LibreOffice on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install libreoffice-fresh --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'LibreOffice installation failed.' }
+          $soffice = Join-Path $env:ProgramFiles 'LibreOffice/program/soffice.com'
+          if (!(Test-Path $soffice)) { throw 'LibreOffice console executable not found.' }
+          "BYTECRAFT_SOFFICE=$soffice" >> $env:GITHUB_ENV
       - name: Install QPDF on Windows for integration tests
         if: runner.os == 'Windows'
         shell: pwsh
@@ -138,10 +177,10 @@ jobs:
           "BYTECRAFT_DOCUMENT_TEST_OUTPUT=$env:RUNNER_TEMP/document-export" >> $env:GITHUB_ENV
       - name: Verify PDF operations against QPDF on Linux
         if: runner.os == 'Linux'
-        run: BYTECRAFT_QPDF="$(command -v qpdf)" BYTECRAFT_POPPLER=/usr/bin BYTECRAFT_CWEBP=/usr/bin/cwebp BYTECRAFT_SOFFICE=/usr/bin/soffice BYTECRAFT_TESSERACT=/usr/bin/tesseract cargo test --locked -p bytecraft-core -- --ignored
+        run: BYTECRAFT_POPPLER=/usr/bin BYTECRAFT_CWEBP=/usr/bin/cwebp BYTECRAFT_SOFFICE=/usr/bin/soffice BYTECRAFT_TESSERACT=/usr/bin/tesseract cargo test --locked -p bytecraft-core -- --ignored
       - name: Verify PDF operations against QPDF on Windows
         if: runner.os == 'Windows'
-        run: cargo test --locked -p bytecraft-core -- --ignored --skip converts_office
+        run: cargo test --locked -p bytecraft-core -- --ignored
       - name: Inspect text and layout in the exported document PDFs
         shell: bash
         run: |

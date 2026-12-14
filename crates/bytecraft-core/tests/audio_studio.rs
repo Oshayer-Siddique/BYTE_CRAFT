@@ -197,7 +197,7 @@ fn audio_tools_create_verified_outputs() -> Result<(), Box<dyn std::error::Error
 #[ignore = "requires FFmpeg and FFprobe with the Audio Studio codecs"]
 fn verifies_lossless_samples_and_previews_before_polishing()
 -> Result<(), Box<dyn std::error::Error>> {
-    use bytecraft_core::video::AudioCompressionSettings;
+    use bytecraft_core::video::{AudioCompressionSettings, FlacEffort};
     let directory = tempfile::tempdir()?;
     let source = directory.path().join("padded.wav");
     let ffmpeg = env::var_os("BYTECRAFT_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
@@ -246,6 +246,21 @@ fn verifies_lossless_samples_and_previews_before_polishing()
         Ok(output.stdout)
     };
     assert_eq!(decode(&source)?, decode(&lossless)?);
+    let fast = directory.path().join("fast.flac");
+    let fast_result = engine.export_audio_studio(
+        std::slice::from_ref(&source),
+        &fast,
+        AudioJob::Lossless {
+            effort: FlacEffort::Fast,
+        },
+        None,
+        || false,
+        |_| {},
+    )?;
+    assert!(matches!(fast_result, ExportResult::Saved { .. }));
+    assert_eq!(decode(&source)?, decode(&fast)?);
+    assert!(fs::metadata(&lossless)?.len() <= fs::metadata(&fast)?.len());
+
     let comparison = engine.compare_audio_sample(
         &source,
         0.5,

@@ -119,43 +119,49 @@ impl VideoEngine {
         seconds: f64,
         job: &Job<'_>,
     ) -> io::Result<()> {
-        let mut command = self.seek_command(input, Some(start));
-        command
-            .args(["-map", "0:v:0", "-an", "-t"])
-            .arg(format!("{seconds:.6}"))
-            .args([
-                "-vf",
-                "scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2",
-                "-filter_threads",
-                "2",
-                "-c:v",
-                "libvpx-vp9",
-                "-lossless",
-                "1",
-                "-pix_fmt",
-                "yuv420p",
-                "-deadline",
-                "good",
-                "-cpu-used",
-                "4",
-                "-threads:v",
-                "4",
-                "-fps_mode",
-                "passthrough",
-                "-f",
-                "webm",
-                "-y",
-            ])
-            .arg(output);
-        if job
-            .run(&mut command, 1024, Some((output, PREVIEW_BYTES)))?
-            .is_none()
-            || output.metadata()?.len() == 0
-        {
-            return Err(invalid(
-                "The preview is too large. Choose a different point in the video.",
-            ));
+        // Realtime mode preserves the same preview pixels at a much lower CPU cost.
+        // Fall back to the denser encoder settings only when the fast proxy hits the size cap.
+        for (deadline, speed) in [("realtime", "6"), ("good", "4")] {
+            let mut command = self.seek_command(input, Some(start));
+            command
+                .args(["-map", "0:v:0", "-an", "-t"])
+                .arg(format!("{seconds:.6}"))
+                .args([
+                    "-vf",
+                    "scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                    "-filter_threads",
+                    "2",
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-lossless",
+                    "1",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-deadline",
+                    deadline,
+                    "-cpu-used",
+                    speed,
+                    "-threads:v",
+                    "4",
+                    "-row-mt",
+                    "1",
+                    "-fps_mode",
+                    "passthrough",
+                    "-f",
+                    "webm",
+                    "-y",
+                ])
+                .arg(output);
+            if job
+                .run(&mut command, 1024, Some((output, PREVIEW_BYTES)))?
+                .is_some()
+                && output.metadata()?.len() != 0
+            {
+                return Ok(());
+            }
         }
-        Ok(())
+        Err(invalid(
+            "The preview is too large. Choose a different point in the video.",
+        ))
     }
 }

@@ -73,6 +73,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
   const [end, setEnd] = useState("0");
   const [copy, setCopy] = useState(false);
   const [format, setFormat] = useState<Format>("mp3");
+  const [effort, setEffort] = useState<"fast" | "maximum">("fast");
   const [kbps, setKbps] = useState(128);
   const [rate, setRate] = useState("");
   const [channels, setChannels] = useState("");
@@ -224,7 +225,7 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
     if (!source || !startWork("export")) return;
     const action = (() => {
       switch (tool) {
-        case "lossless": return { tool };
+        case "lossless": return { tool, effort };
         case "convert": return { tool, format };
         case "compress": return { tool, format, kbps, rate: format === "opus" ? 48000 : rate ? Number(rate) : null, channels: channels ? Number(channels) : null };
         case "polish": return { tool, start: Number(start), end: Number(end), fade_in: Number(fadeIn), fade_out: Number(fadeOut) };
@@ -339,9 +340,14 @@ export default function AudioStudio({ desktop, onBusy }: { desktop: boolean; onB
           }}>
             {(tool === "compress" ? compressed : formats).map(value => <option key={value} value={value}>{value.toUpperCase()}</option>)}
           </select></label>}
-          {tool === "lossless" && <p className="crop-help">{source?.lossless_eligible
-            ? "Compares three FLAC settings and saves the smallest copy that matches the original decoded samples."
-            : "Choose compatible integer PCM (WAV or AIFF), FLAC, or ALAC audio."}</p>}
+          {tool === "lossless" && <>
+            <label>Compression effort<select value={effort} onChange={(event) => setEffort(event.target.value === "maximum" ? "maximum" : "fast")}>
+              <option value="fast">Fast lossless</option><option value="maximum">Maximum compression</option>
+            </select></label>
+            <p className="crop-help">{!source?.lossless_eligible
+              ? "Choose compatible integer PCM (WAV or AIFF), FLAC, or ALAC audio."
+              : effort === "maximum" ? "Compare three FLAC levels for the smallest verified copy." : "Encode once and verify every decoded sample."}</p>
+          </>}
           {tool === "compress" && <>
             <label>Bitrate<select value={kbps} onChange={event => setKbps(Number(event.target.value))}>
               {[48, 64, 96, 128, 160, 192, 256, 320].map(value => <option key={value} value={value} disabled={format === "opus" && value > 256}>{value} kb/s{value === 64 ? " · voice" : value === 128 ? " · everyday" : ""}</option>)}

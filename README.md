@@ -92,7 +92,7 @@ A job accepts up to 128 images, with limits of 64 MiB per image, 16 megapixels a
 
 ## Export HTML, Markdown, or text to PDF
 
-Open **Convert → HTML, Markdown & Text to PDF**, choose one UTF-8 document, select A4 or US Letter, and click **Export PDF**. Wide tables and charts can use landscape or larger pages within the same PDF. Long tables continue vertically with repeated header rows. Markdown supports fenced Mermaid diagrams, and HTML supports static SVG and images. Export runs locally with QPDF and an installed Chromium, Chrome, or Edge browser. Set `BYTECRAFT_CHROMIUM` to the absolute executable path for a custom browser installation.
+Open **Convert → HTML, Markdown & Text to PDF**, choose one UTF-8 document, select A4 or US Letter, and click **Export PDF**. Markdown exports use portrait pages throughout. Wide tables stack their fields into records and oversized records repeat their heading when they continue. HTML exports can use larger pages for wide content. Markdown supports fenced Mermaid diagrams, and HTML supports static SVG and images. Export runs locally with QPDF and an installed Chromium, Chrome, or Edge browser. Set `BYTECRAFT_CHROMIUM` to the absolute executable path for a custom browser installation.
 
 Place linked images beside the source document or in one of its subfolders. Remote assets and browser scripts in the source are blocked. Export script-driven charts as SVG or PNG first. If a table or chart still exceeds the maximum page area after layout, ByteCraft reports an error before saving the PDF.
 
