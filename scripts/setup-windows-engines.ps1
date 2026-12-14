@@ -6,6 +6,29 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 if (!$env:LOCALAPPDATA) { throw 'Run this script from a Windows user account.' }
+# When PowerShell 7 starts Windows PowerShell, the child inherits a module path
+# that hides its own modules. Use the Windows PowerShell defaults instead, and
+# rely on .NET for hashing and ZIP extraction rather than script modules.
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    $env:PSModulePath = @(
+        (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules'),
+        (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules'),
+        (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\Modules')
+    ) -join ';'
+}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function Get-Sha256 {
+    param([string]$Path)
+    $stream = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+        $stream.Dispose()
+    }
+}
 
 $root = Join-Path $env:LOCALAPPDATA 'ByteCraft/beta-engines'
 New-Item -Path $root -ItemType Directory -Force | Out-Null
@@ -46,7 +69,7 @@ function Install-Engine {
                 Start-Sleep -Seconds (5 * $attempt)
             }
         }
-        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $Hash) {
+        if ((Get-Sha256 $archive) -ne $Hash) {
             throw "$Name did not match the expected SHA-256 checksum."
         }
         $extract = Join-Path $work 'extracted'
@@ -55,7 +78,8 @@ function Install-Engine {
             & "$env:WINDIR/System32/tar.exe" -xf $archive -C $extract
             if ($LASTEXITCODE -ne 0) { throw "Could not extract $Name." }
         } else {
-            Expand-Archive -LiteralPath $archive -DestinationPath $extract
+            # .NET rejects entries that would extract outside the destination.
+            [IO.Compression.ZipFile]::ExtractToDirectory($archive, $extract)
         }
         $programs = @(Get-ChildItem -LiteralPath $extract -Filter $Executable -Recurse -File |
             Where-Object { $_.Directory.Name -eq 'bin' })
