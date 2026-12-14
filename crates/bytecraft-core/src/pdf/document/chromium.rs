@@ -11,7 +11,10 @@ use std::{
     time::Duration,
 };
 use tungstenite::{
-    Message, WebSocket, client::client_with_config, error::Error, protocol::WebSocketConfig,
+    HandshakeError, Message, WebSocket,
+    client::client_with_config,
+    error::{Error, ProtocolError},
+    protocol::WebSocketConfig,
 };
 
 const MAX_PDF_BYTES: usize = 128 * 1024 * 1024;
@@ -239,22 +242,8 @@ impl Browser {
                         && let Some(path) = lines
                             .next()
                             .filter(|line| line.starts_with("/devtools/browser/"))
+                        && let Some(socket) = connect_debugger(port, path, message_limit)?
                     {
-                        let socket = TcpStream::connect_timeout(
-                            &(Ipv4Addr::LOCALHOST, port).into(),
-                            Duration::from_secs(2),
-                        )?;
-                        socket.set_read_timeout(Some(Duration::from_secs(2)))?;
-                        socket.set_write_timeout(Some(Duration::from_secs(2)))?;
-                        let request = format!("ws://127.0.0.1:{port}{path}");
-                        let config = WebSocketConfig::default()
-                            .max_message_size(Some(message_limit))
-                            .max_frame_size(Some(message_limit));
-                        let (socket, _) = client_with_config(request, socket, Some(config))
-                            .map_err(io::Error::other)?;
-                        socket
-                            .get_ref()
-                            .set_read_timeout(Some(Duration::from_millis(100)))?;
                         return Ok(Cdp {
                             check,
                             socket,
@@ -278,6 +267,65 @@ impl Browser {
             thread::sleep(Duration::from_millis(25));
         }
     }
+}
+
+fn connect_debugger(
+    port: u16,
+    path: &str,
+    message_limit: usize,
+) -> io::Result<Option<WebSocket<TcpStream>>> {
+    let socket = match TcpStream::connect_timeout(
+        &(Ipv4Addr::LOCALHOST, port).into(),
+        Duration::from_millis(500),
+    ) {
+        Ok(socket) => socket,
+        Err(error) if startup_interrupted(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+    socket.set_write_timeout(Some(Duration::from_secs(2)))?;
+    let request = format!("ws://127.0.0.1:{port}{path}");
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(message_limit))
+        .max_frame_size(Some(message_limit));
+    // Chromium can publish DevToolsActivePort before it can complete the upgrade.
+    let socket = match client_with_config(request, socket, Some(config)) {
+        Ok((socket, _)) => socket,
+        Err(HandshakeError::Interrupted(_))
+        | Err(HandshakeError::Failure(Error::Protocol(ProtocolError::HandshakeIncomplete))) => {
+            return Ok(None);
+        }
+        Err(HandshakeError::Failure(Error::Io(error))) if startup_interrupted(&error) => {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(io::Error::other(format!(
+                "Chromium debugging handshake: {error}"
+            )));
+        }
+    };
+    socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(100)))?;
+    Ok(Some(socket))
+}
+
+fn socket_idle(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    ) || cfg!(windows) && error.raw_os_error() == Some(10060)
+}
+
+fn startup_interrupted(error: &io::Error) -> bool {
+    socket_idle(error)
+        || matches!(
+            error.kind(),
+            io::ErrorKind::ConnectionRefused
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::UnexpectedEof
+        )
 }
 
 impl Drop for Browser {
@@ -331,7 +379,7 @@ impl Cdp<'_> {
         }
         self.socket
             .send(Message::Text(request.to_string().into()))
-            .map_err(io::Error::other)?;
+            .map_err(|error| io::Error::other(format!("Document renderer {method}: {error}")))?;
         Ok(self.next_id)
     }
 
@@ -345,15 +393,12 @@ impl Cdp<'_> {
                     return Err(PdfError::InvalidOutput("Document renderer disconnected"));
                 }
                 Ok(_) => continue,
-                Err(Error::Io(error))
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    continue;
+                Err(Error::Io(error)) if socket_idle(&error) => continue,
+                Err(error) => {
+                    return Err(
+                        io::Error::other(format!("Document renderer {method}: {error}")).into(),
+                    );
                 }
-                Err(error) => return Err(io::Error::other(error).into()),
             };
             let mut response: Value =
                 serde_json::from_str(text.as_str()).map_err(io::Error::other)?;
@@ -391,4 +436,28 @@ fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str, PdfError> {
     value[key].as_str().ok_or(PdfError::InvalidOutput(
         "Document renderer returned an incomplete response",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::Read, net::TcpListener};
+
+    #[test]
+    fn retries_when_the_debugger_closes_during_startup() -> io::Result<()> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let attempt = thread::spawn(move || connect_debugger(port, "/devtools/browser/test", 1024));
+        let (mut socket, _) = listener.accept()?;
+        socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+        socket.read_exact(&mut [0; 4])?;
+        drop(socket);
+        assert!(
+            attempt
+                .join()
+                .expect("debugger connection thread")?
+                .is_none()
+        );
+        Ok(())
+    }
 }
