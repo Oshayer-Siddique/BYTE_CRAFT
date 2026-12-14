@@ -130,6 +130,8 @@ BYCR-126 rewrites the README for end users with the Windows download, a one-comm
 
 BYCR-127 moves the app to version 0.1.1. Installers compare app versions, and a pre-release such as 0.1.0-beta.3 sorts below the installed 0.1.0, so the Windows installer would refuse it. Each beta now raises the patch version, and its tag takes the form `v<version>-beta.<n>`. CI checks that the Tauri, npm and Cargo versions agree and that a release tag matches them before building.
 
+The owner chose the MIT License and SignPath Foundation code signing on BYCR-128. The release workflow signs the Windows installer through SignPath once its token is configured, checks the Authenticode signature and otherwise publishes unsigned. The [code signing page](code-signing.md) records the policy, privacy statement and setup steps.
+
 ## Delivery milestones
 
 | Milestone | Evidence required |

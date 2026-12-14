@@ -71,13 +71,17 @@ Restart ByteCraft after installing an extra.
 
 ## Troubleshooting
 
-- **"Windows protected your PC" warning:** click **More info → Run anyway**. The beta installer isn't code-signed yet.
+- **"Windows protected your PC" warning:** click **More info → Run anyway**. The beta installer isn't code-signed yet. See the [code signing page](docs/code-signing.md) for the plan.
 - **A tool says an engine "is not set up yet" (Windows):** the engine download didn't finish. Connect to the Internet and run the installer again. It downloads only what's missing.
 - **The Ubuntu command fails with "Unable to locate package" or dependency errors:** run `sudo apt update`, then run the install command again.
 - **Uninstall on Windows:** **Settings → Apps → Installed apps → ByteCraft → Uninstall**. Tick **Delete the application data** to also remove the downloaded engines.
 - **Uninstall on Ubuntu:** run `sudo apt remove byte-craft`.
 
 More details are in the [installation guide](docs/install.md).
+
+## License and privacy
+
+ByteCraft is free and open source under the [MIT License](LICENSE). It doesn't collect or send your files or any usage information. See the [code signing policy and privacy statement](docs/code-signing.md).
 
 ## For developers
 
